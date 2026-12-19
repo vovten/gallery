@@ -58,6 +58,8 @@ Open <http://localhost:8091> and log in. Press ↻ in the UI to run the first sc
 | `ADMIN_USER` / `ADMIN_PASS` | `admin` / generated | Bootstrap admin account |
 | `COOKIE_SECURE` | `0` | Set the session cookie `Secure` flag |
 | `TRUSTED_PROXIES` | `192.168.1.1` | Proxies whose `X-Real-IP` / `X-Forwarded-For` is trusted |
+| `SEARCH_URL` | _(empty)_ | Base URL of the semantic search service; empty disables it |
+| `SEARCH_TIMEOUT` | `8` | Timeout in seconds for calls to the search service |
 
 > **Behind a reverse proxy**, the app sees every client as the proxy address. Set
 > `TRUSTED_PROXIES` to the proxy IP so the login rate limiter keys on the real client
@@ -66,6 +68,11 @@ Open <http://localhost:8091> and log in. Press ↻ in the UI to run the first sc
 > **`SCAN_ON_START=0` on small hosts.** Walking a large library (tens of thousands of
 > files, tens of GB) at boot can exceed available RAM on a low-memory NAS. Trigger the
 > scan manually from the UI instead.
+
+> **Semantic search is optional.** It needs a separate service holding a text encoder
+> (~640 MB RSS). The gallery container only proxies to it and re-filters results against
+> the caller's roots, so the service never needs to know about users or permissions.
+> Leave `SEARCH_URL` empty and the search toggle stays hidden.
 
 ## API
 
@@ -78,6 +85,7 @@ Open <http://localhost:8091> and log in. Press ↻ in the UI to run the first sc
 | `GET /api/timeline?dir&q` | Year → 12 months tree with counts |
 | `GET /api/folders?parent=` | Subfolders with photo counts |
 | `GET /api/photos?offset&limit&dir&q&sort&year&month` | Photo list |
+| `GET /api/search?q&limit&offset&dir` | Semantic search, ranked by meaning (needs `SEARCH_URL`) |
 | `GET /img/thumb/?p=` | 400 px thumbnail |
 | `GET /img/preview/?p=` | 1600 px preview |
 | `GET /img/full/?p=` | Original file, supports `Range` |
@@ -85,6 +93,11 @@ Open <http://localhost:8091> and log in. Press ↻ in the UI to run the first sc
 | `GET /share/<token>` | Public page, no login required |
 
 Sort orders: `taken_desc`, `taken_asc`, `name_asc`, `size_desc`.
+
+`/api/search` returns the same photo shape plus `score` (0–100, relative: top hit =
+100, p99 = 0) and the raw cosine under a separate key in the search service's own
+response. Rank order is decided by the encoder, never by SQL; the gallery only
+filters the ranked IDs down to what the caller may see.
 
 ## Design notes
 
