@@ -10,7 +10,7 @@
     status: document.getElementById("status"),
     search: document.getElementById("search"),
     searchForm: document.getElementById("searchForm"),
-    searchMode: document.getElementById("searchMode"),
+    searchGo: document.getElementById("searchGo"),
     sort: document.getElementById("sort"),
     rescan: document.getElementById("rescan"),
     more: document.getElementById("more"),
@@ -56,8 +56,9 @@
     loading: false,
     pendingReset: null,
     timeline: null,
-    semantic: false,      // режим поиска: false = по имени файла, true = по смыслу
-    searchReady: false    // сервис поиска доступен, переключатель имеет смысл
+    // Поиск теперь только смысловой: имена файлов в архиве нечитаемые,
+    // искать по ним бессмысленно. Флаг — только для деградации.
+    searchReady: false    // сервис поиска доступен
   };
 
   var MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
@@ -397,9 +398,8 @@
     state.loading = true;
     el.status.textContent = "Загрузка…";
 
-    // в режиме смысла идём в другой эндпоинт и сортировка там не работает:
-    // порядок задаёт косинус
-    var useSem = state.semantic && state.q;
+    // поиск только по смыслу — имён файлов в архиве всё равно не запомнить
+    var useSem = !!state.q;
     var url;
     if (useSem) {
       url = "/api/search?limit=" + state.limit +
@@ -409,11 +409,13 @@
       url = "/api/photos?limit=" + state.limit +
         "&offset=" + state.offset +
         "&sort=" + encodeURIComponent(state.sort);
-      if (state.q) { url += "&q=" + encodeURIComponent(state.q); }
     }
     if (state.dir) { url += "&dir=" + encodeURIComponent(state.dir); }
     if (state.year) { url += "&year=" + encodeURIComponent(state.year); }
     if (state.month) { url += "&month=" + encodeURIComponent(state.month); }
+
+    // при поиске по описанию порядок задаёт косинус, сортировка бессильна — прячем её
+    el.sort.hidden = !!state.q;
 
     api(url).then(function (data) {
       state.total = data.total;
@@ -428,8 +430,8 @@
         // Показываем число выданных и намёк, что есть ещё.
         var tail = data.truncated ? " · есть ещё" : "";
         el.status.textContent = state.items.length
-          ? "По смыслу · показано " + state.items.length + tail
-          : "По смыслу ничего не нашлось";
+          ? "По описанию · показано " + state.items.length + tail
+          : "По описанию ничего не нашлось";
       } else {
         el.status.textContent = state.total
           ? "Найдено: " + state.total + " · показано " + state.items.length
@@ -442,9 +444,10 @@
       state.loading = false;
       var msg = (err && err.message) || "сервер не ответил";
       if (useSem && /50[03]/.test(msg)) {
-        el.status.textContent = "Сервис поиска по смыслу недоступен — ищу по имени";
-        state.semantic = false;
-        syncSearchMode();
+        el.status.textContent = "Поиск по описанию недоступен — показываю все фото";
+        state.q = "";
+        el.search.value = "";
+        writeHash();
         loadPhotos(true);
         return;
       }
@@ -482,7 +485,7 @@
 
     // в режиме поиска по смыслу показываем относительную похожесть:
     // сырой косинус SigLIP (0.12–0.17) человеку ничего не говорит
-    if (state.semantic && p.score) {
+    if (p.score) {
       var badge = document.createElement("div");
       badge.className = "tile__score";
       badge.textContent = Math.round(p.score) + "%";
@@ -672,24 +675,6 @@
     refreshAll();
   });
 
-  if (el.searchMode) {
-    el.searchMode.addEventListener("click", function () {
-      state.semantic = !state.semantic;
-      syncSearchMode();
-      if (state.q) { refreshAll(); } else { el.search.focus(); }
-    });
-  }
-
-  function syncSearchMode() {
-    if (!el.searchMode) { return; }
-    el.searchMode.hidden = !state.searchReady;
-    el.searchMode.textContent = state.semantic ? "смысл" : "имя";
-    el.searchMode.classList.toggle("search__mode--on", !!state.semantic);
-    el.search.placeholder = state.semantic
-      ? "Опишите, что на фото…"
-      : "Поиск по имени файла…";
-  }
-
   el.search.addEventListener("input", function () {
     if (!el.search.value.trim() && state.q) {
       state.q = "";
@@ -828,7 +813,17 @@
       }
     }
     state.searchReady = !!d.search;
-    syncSearchMode();
+    // кнопка «Найти» — обычный submit формы; без сервиса гасим и поле, и кнопку
+    if (el.searchGo) {
+      el.searchGo.disabled = !state.searchReady;
+      el.searchGo.title = state.searchReady
+        ? "Найти по описанию"
+        : "Поиск по описанию недоступен";
+    }
+    el.search.disabled = !state.searchReady;
+    el.search.placeholder = state.searchReady
+      ? "Опишите, что на фото…"
+      : "Поиск по описанию недоступен";
   }).catch(function () {});
 
   applyHash();
