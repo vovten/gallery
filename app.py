@@ -1,0 +1,1252 @@
+#!/usr/bin/env python3
+"""Photo gallery: indexes image trees, serves thumbnails and originals."""
+import hashlib
+import html as html_mod
+import io
+import json
+import os
+import secrets
+import sqlite3
+import threading
+import time
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import auth
+from urllib.parse import parse_qs, quote as urlquote, urlparse
+
+try:
+    from PIL import Image, ImageFile, ImageOps
+
+    ImageFile.LOAD_TRUNCATED_IMAGES = True
+    Image.MAX_IMAGE_PIXELS = 400_000_000  # большие панорамы
+    HAVE_PIL = True
+except ImportError:  # pragma: no cover
+    HAVE_PIL = False
+
+try:
+    import pillow_heif
+
+    pillow_heif.register_heif_opener()
+    HAVE_HEIF = True
+except Exception:  # pragma: no cover
+    HAVE_HEIF = False
+
+ROOTS = [p.rstrip("/") for p in os.environ.get("PHOTO_ROOTS", "/photos").split(":") if p.strip()]
+DB_PATH = os.environ.get("PHOTO_DB", "/data/gallery.db")
+CACHE_DIR = os.environ.get("PHOTO_CACHE", "/cache")
+THUMB_SIZE = int(os.environ.get("THUMB_SIZE", "400"))
+PREVIEW_SIZE = int(os.environ.get("PREVIEW_SIZE", "1600"))
+PORT = int(os.environ.get("PORT", "80"))
+SCAN_ON_START = os.environ.get("SCAN_ON_START", "1") == "1"
+# Срок жизни публичной ссылки на фото (дни). 0 = бессрочно.
+SHARE_TTL_DAYS = int(os.environ.get("SHARE_TTL_DAYS", "30"))
+RESCAN_SECONDS = int(os.environ.get("RESCAN_SECONDS", "0"))
+# Кука сессии: на LAN по http без Secure, иначе браузер её не отдаст.
+COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "0") == "1"
+
+# Грубая защита от перебора: 8 промахов с одного IP — пауза на 60 с.
+LOGIN_FAILS = {}
+LOGIN_LOCK = threading.Lock()
+LOGIN_MAX_FAILS = 8
+LOGIN_WINDOW = 60.0
+
+# Адреса обратных прокси, которым можно верить в заголовках X-Real-IP /
+# X-Forwarded-For. За прокси иначе все клиенты выглядят как один IP и лимит
+# попыток входа становится общим на весь интернет.
+TRUSTED_PROXIES = {
+    p.strip()
+    for p in os.environ.get("TRUSTED_PROXIES", "192.168.1.1").split(":")
+    if p.strip()
+}
+
+# Рендер миниатюр ограничен 3 одновременно: иначе сетка из 120 плиток даёт
+# 120 потоков, и каждый держит распакованный кадр (3456×4608 RGB ≈ 47 МБ).
+RENDER_SEM = threading.BoundedSemaphore(3)
+
+IMG_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif",
+            ".tif", ".tiff", ".avif", ".jfif"}
+SKIP_DIRS = {"@DockerData", "@apps", "@cache", "@system", "@thumbnail", "@videoframe",
+             "@TerraSyncTrash", "@desktop", "@zlog", "lost+found", "@RecycleBox"}
+SKIP_FILE_PREFIXES = (".trashed-", ".@__thumb", "@eaDir", "._")
+SKIP_FILE_NAMES = {"Thumbs.db", "desktop.ini"}
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
+SCAN = {
+    "running": False, "seen": 0, "added": 0, "updated": 0, "removed": 0,
+    "errors": 0, "started": None, "finished": None, "current": "", "last_error": "",
+}
+SCAN_LOCK = threading.Lock()
+FOLDER_CACHE = {"ts": 0.0, "data": {}}
+
+
+# ---------------------------------------------------------------- database ---
+def db():
+    conn = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    return conn
+
+
+def init_db():
+    parent = os.path.dirname(DB_PATH)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with db() as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS photos (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   path TEXT NOT NULL UNIQUE,
+                   root TEXT NOT NULL,
+                   rel TEXT NOT NULL,
+                   name TEXT NOT NULL,
+                   ext TEXT NOT NULL,
+                   size INTEGER NOT NULL,
+                   mtime REAL NOT NULL,
+                   taken REAL,
+                   w INTEGER,
+                   h INTEGER,
+                   err TEXT
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_taken ON photos(taken)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_mtime ON photos(mtime)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_root ON photos(root)")
+        # Публичные ссылки на отдельные фото: живут вне сессии, отдаются без входа.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS shares (
+                   token TEXT PRIMARY KEY,
+                   path TEXT NOT NULL,
+                   name TEXT NOT NULL,
+                   created REAL NOT NULL,
+                   expires REAL NOT NULL,
+                   created_by INTEGER,
+                   views INTEGER NOT NULL DEFAULT 0
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_shares_path ON shares(path)")
+        conn.commit()
+    with db() as conn:
+        auth.init_auth(conn)
+
+
+# ------------------------------------------------------------ permissions ---
+def user_roots(user):
+    """Корни, доступные пользователю. Админ видит всё.
+
+    Всегда пересекаем с ROOTS: выданный путь вне корней — невалидный
+    (защита от того, что админ по ошибке выдал /etc).
+    """
+    if user is None:
+        return []
+    if user["is_admin"]:
+        return list(ROOTS)
+    out = []
+    for p in user["roots"]:
+        for root in ROOTS:
+            if p == root or p.startswith(root + "/"):
+                out.append(p)
+                break
+    return out
+
+
+def allowed_path(real, user):
+    """Лежит ли resolved-путь внутри доступных пользователю корней."""
+    if not real:
+        return False
+    for root in user_roots(user):
+        rroot = os.path.realpath(root)
+        if real == rroot or real.startswith(rroot + os.sep):
+            return True
+    return False
+
+
+def valid_root_path(path):
+    """Путь допускается, если это корень или его потомок (и реально существует)."""
+    if not isinstance(path, str) or not path:
+        return False
+    for root in ROOTS:
+        if path == root or path.startswith(root + "/"):
+            return True
+    return False
+
+
+def visible_sql(user):
+    """SQL-фильтр по допустимым корням: (clause, params) или (None, None) если ничего."""
+    roots = user_roots(user)
+    if not roots:
+        return None, None
+    parts, params = [], []
+    for root in roots:
+        parts.append("path LIKE ? ESCAPE '\\'")
+        params.append(like_prefix(os.path.realpath(root)) + "/%")
+        if root in ROOTS:
+            parts.append("path = ?")
+            params.append(os.path.realpath(root))
+    return "(" + " OR ".join(parts) + ")", params
+
+
+# ----------------------------------------------------------------- scanner ---
+def walk_images():
+    for root in ROOTS:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
+            for fn in filenames:
+                if fn in SKIP_FILE_NAMES or fn.startswith(SKIP_FILE_PREFIXES):
+                    continue
+                if os.path.splitext(fn)[1].lower() in IMG_EXTS:
+                    yield os.path.join(dirpath, fn)
+
+
+def read_meta(path):
+    if not HAVE_PIL:
+        return {}
+    try:
+        with Image.open(path) as im:
+            w, h = im.size
+            taken = None
+            try:
+                ex = im.getexif()
+                raw = ex.get(36867) or ex.get(306)
+                if raw:
+                    taken = datetime.strptime(str(raw).strip()[:19],
+                                              "%Y:%m:%d %H:%M:%S").timestamp()
+            except Exception:
+                pass
+            return {"w": w, "h": h, "taken": taken, "err": None}
+    except Exception as exc:
+        return {"w": None, "h": None, "taken": None, "err": str(exc)[:200]}
+
+
+def scan():
+    with SCAN_LOCK:
+        if SCAN["running"]:
+            return False
+        SCAN.update(running=True, seen=0, added=0, updated=0, removed=0, errors=0,
+                    started=time.time(), finished=None, current="", last_error="")
+    try:
+        conn = db()
+        existing = {}
+        for row in conn.execute("SELECT path, size, mtime, err FROM photos"):
+            existing[row["path"]] = (row["size"], row["mtime"], row["err"])
+        seen = set()
+        roots = [r for r in ROOTS if os.path.isdir(r)]
+        for path in walk_images():
+            SCAN["seen"] += 1
+            SCAN["current"] = path
+            seen.add(path)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            prev = existing.get(path)
+            # файлы с прошлой ошибкой перечитываем всегда — вдруг уже читаются
+            if prev and prev[2] is None and prev[0] == st.st_size \
+                    and abs(prev[1] - st.st_mtime) < 1.0:
+                continue
+            root = next((r for r in roots if path.startswith(r + "/")), "")
+            rel = os.path.relpath(os.path.dirname(path), root) if root else ""
+            meta = read_meta(path)
+            if meta.get("err"):
+                SCAN["errors"] += 1
+            try:
+                conn.execute(
+                    """INSERT INTO photos (path, root, rel, name, ext, size, mtime,
+                                           taken, w, h, err)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(path) DO UPDATE SET
+                           size=excluded.size, mtime=excluded.mtime, taken=excluded.taken,
+                           w=excluded.w, h=excluded.h, err=excluded.err""",
+                    (path, root, rel, os.path.basename(path),
+                     os.path.splitext(path)[1].lower(), st.st_size, st.st_mtime,
+                     meta.get("taken"), meta.get("w"), meta.get("h"), meta.get("err")),
+                )
+                if prev:
+                    SCAN["updated"] += 1
+                else:
+                    SCAN["added"] += 1
+            except sqlite3.Error as exc:
+                SCAN["last_error"] = str(exc)[:200]
+            if SCAN["seen"] % 200 == 0:
+                conn.commit()
+        conn.commit()
+        stale = [p for p in existing if p not in seen]
+        for i in range(0, len(stale), 500):
+            chunk = stale[i:i + 500]
+            conn.executemany("DELETE FROM photos WHERE path = ?", [(p,) for p in chunk])
+            SCAN["removed"] += len(chunk)
+        conn.commit()
+        conn.close()
+    except Exception as exc:  # pragma: no cover
+        SCAN["last_error"] = str(exc)[:300]
+    finally:
+        with SCAN_LOCK:
+            SCAN.update(running=False, finished=time.time(), current="")
+            FOLDER_CACHE["ts"] = 0.0
+    return True
+
+
+def scan_async():
+    with SCAN_LOCK:
+        if SCAN["running"]:
+            return False
+    threading.Thread(target=scan, daemon=True).start()
+    return True
+
+
+def scan_loop():
+    if SCAN_ON_START:
+        scan()
+    if RESCAN_SECONDS > 0:
+        while True:
+            time.sleep(RESCAN_SECONDS)
+            scan()
+
+
+# -------------------------------------------------------------- thumbnails ---
+# Нечитаемые файлы: вместо 500 отдаём серую заглушку с кодом 200,
+# иначе браузер пишет в консоль ошибку на каждую битую фотографию.
+_PLACEHOLDER = [None]
+
+
+def placeholder(size):
+    if _PLACEHOLDER[0] is None:
+        try:
+            im = Image.new("RGB", (size, size), (235, 235, 238))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=70)
+            _PLACEHOLDER[0] = buf.getvalue()
+        except Exception:
+            return None
+    return _PLACEHOLDER[0]
+
+
+def render(path, size):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = hashlib.sha1(("%s|%d|%d|%d" % (path, size, st.st_mtime_ns,
+                                        st.st_size)).encode()).hexdigest()
+    cached = os.path.join(CACHE_DIR, str(size), key[:2], key + ".jpg")
+    if os.path.isfile(cached):
+        try:
+            with open(cached, "rb") as fh:
+                return fh.read()
+        except OSError:
+            pass
+    if not HAVE_PIL:
+        return None
+    # Не больше 3 рендеров одновременно — иначе OOM на слабой машине.
+    with RENDER_SEM:
+        # Пока ждали очередь, файл мог отрендерить соседний поток.
+        if os.path.isfile(cached):
+            try:
+                with open(cached, "rb") as fh:
+                    return fh.read()
+            except OSError:
+                pass
+        try:
+            os.makedirs(os.path.dirname(cached), exist_ok=True)
+            with Image.open(path) as im:
+                # JPEG-декодер умеет отдавать сразу уменьшенную картинку:
+                # 3456×4608 → ~864×1152, экономия памяти в 16 раз.
+                try:
+                    im.draft("RGB", (size * 2, size * 2))
+                except Exception:
+                    pass
+                im = ImageOps.exif_transpose(im)
+                if im.mode not in ("RGB", "L"):
+                    im = im.convert("RGB")
+                im.thumbnail((size, size), Image.LANCZOS)
+                buf = io.BytesIO()
+                im.save(buf, "JPEG", quality=82, optimize=True)
+            data = buf.getvalue()
+        except Exception:
+            return None
+        try:
+            tmp = cached + ".%d.tmp" % os.getpid()
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+            os.replace(tmp, cached)
+        except OSError:
+            pass
+        return data
+
+
+# ------------------------------------------------------------------ helpers ---
+def safe_path(path):
+    try:
+        real = os.path.realpath(path)
+    except OSError:
+        return None
+    for root in ROOTS:
+        rroot = os.path.realpath(root)
+        if real == rroot or real.startswith(rroot + os.sep):
+            return real
+    return None
+
+
+def like_prefix(value):
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def human_size(num):
+    for unit in ("B", "KB", "MB", "GB"):
+        if num < 1024 or unit == "GB":
+            return ("%.0f %s" % (num, unit)) if unit == "B" else ("%.1f %s" % (num, unit))
+        num /= 1024.0
+    return str(num)
+
+
+def dir_size(path):
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(path):
+        for fn in filenames:
+            try:
+                total += os.path.getsize(os.path.join(dirpath, fn))
+            except OSError:
+                pass
+    return total
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Gallery/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        print("%s - %s" % (self.address_string(), fmt % args), flush=True)
+
+    # ---- plumbing
+    def _client_ip(self):
+        """Реальный IP клиента с учётом доверенного обратного прокси."""
+        peer = self.client_address[0]
+        if peer not in TRUSTED_PROXIES:
+            return peer
+        for header in ("X-Real-IP", "X-Forwarded-For"):
+            value = self.headers.get(header)
+            if not value:
+                continue
+            candidate = value.split(",")[0].strip()
+            if candidate:
+                return candidate
+        return peer
+
+    def _cookie(self, name):
+        raw = self.headers.get("Cookie", "")
+        for part in raw.split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name:
+                return v
+        return ""
+
+    def _current_user(self):
+        """Пользователь по куке сессии или None."""
+        token = self._cookie(auth.SESSION_COOKIE)
+        if not token:
+            return None
+        with db() as conn:
+            row = auth.resolve_session(conn, token)
+            if not row:
+                return None
+            user = auth.get_user(conn, row["user_id"])
+            if not user or user["disabled"]:
+                return None
+            return user
+
+    def _auth_ok(self):
+        return self._current_user() is not None
+
+    def _deny(self, code=401):
+        body = json.dumps({"error": "auth required"}).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _set_cookie(self, token, ttl, remember):
+        parts = ["%s=%s" % (auth.SESSION_COOKIE, token), "Path=/",
+                 "HttpOnly", "SameSite=Lax"]
+        if remember:
+            parts.append("Max-Age=%d" % ttl)
+        if COOKIE_SECURE:
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _read_json(self, limit=65536):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None
+        if length <= 0 or length > limit:
+            return None
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return None
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8", cache=False):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "public, max-age=86400" if cache else "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, code, payload):
+        self._send(code, json.dumps(payload, ensure_ascii=False))
+
+    # ---- routes
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        query = parse_qs(parsed.query)
+
+        # публичные маршруты
+        if path == "/health":
+            self._json(200, {"status": "ok", "pil": HAVE_PIL, "heif": HAVE_HEIF})
+            return
+        if path == "/favicon.ico":
+            # Пустой значок: иначе браузер пишет 404 в консоль на каждой странице.
+            self._send(204, b"", "image/x-icon", cache=True)
+            return
+        if path in ("/login", "/login.html"):
+            self._static_file("login.html", "text/html; charset=utf-8")
+            return
+        # Публичная страница расшаренного фото — без входа, только по токену.
+        if path.startswith("/share/"):
+            rest = path[len("/share/"):].strip("/")
+            token, _, sub = rest.partition("/")
+            if sub == "raw":
+                self._share_image(token)
+            elif sub == "download":
+                self._share_image(token, download=True)
+            elif sub == "":
+                self._share_page(token)
+            else:
+                self._json(404, {"error": "not found"})
+            return
+
+        user = self._current_user()
+        if user is None:
+            if path.startswith("/api/"):
+                self._deny(401)
+            elif path in ("/", "/index.html", "/admin", "/admin.html"):
+                self.send_response(302)
+                self.send_header("Location", "/login?next=" +
+                                 urlquote(path))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                self._static(path)
+            return
+
+        if path == "/api/me":
+            self._json(200, {"user": user, "roots": user_roots(user),
+                             "all_roots": ROOTS, "can_scan": user["is_admin"]})
+        elif path == "/api/scan":
+            self._json(200, dict(SCAN, total=self._total(user), roots=user_roots(user),
+                                 all_roots=ROOTS))
+        elif path == "/api/stats":
+            self._json(200, self._stats(user))
+        elif path == "/api/folders":
+            self._json(200, self._folders(query.get("parent", [""])[0], user))
+        elif path == "/api/timeline":
+            self._json(200, self._timeline(query, user))
+        elif path == "/api/photos":
+            self._json(200, self._photos(query, user))
+        elif path == "/api/admin/users":
+            if not self._admin_guard(user):
+                return
+            with db() as conn:
+                self._json(200, {"users": auth.list_users(conn), "all_roots": ROOTS})
+        elif path == "/api/admin/tree":
+            if not self._admin_guard(user):
+                return
+            self._json(200, self._tree(query.get("parent", [""])[0]))
+        elif path.startswith("/img/"):
+            self._image(path, query, user)
+        elif path == "/api/share":
+            self._share_info(query.get("p", [""])[0], user)
+        else:
+            self._static(path)
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+
+        if path == "/api/login":
+            self._login()
+            return
+        if path == "/api/logout":
+            with db() as conn:
+                auth.delete_session(conn, self._cookie(auth.SESSION_COOKIE))
+            body = b'{"ok": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Set-Cookie",
+                             "%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
+                             % auth.SESSION_COOKIE)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        user = self._current_user()
+        if user is None:
+            self._deny(401)
+            return
+
+        if path == "/api/scan":
+            if not user["is_admin"]:
+                self._json(403, {"error": "только для администратора"})
+                return
+            started = scan_async()
+            self._json(200 if started else 409, {"started": started, "scan": dict(SCAN)})
+        elif path == "/api/password":
+            self._change_password(user)
+        elif path == "/api/share":
+            self._share_create(user)
+        elif path.startswith("/api/admin/users"):
+            if not self._admin_guard(user):
+                return
+            self._admin_users(path, user)
+        elif path == "/api/admin/roots":
+            if not self._admin_guard(user):
+                return
+            self._admin_roots(user)
+        else:
+            self._json(404, {"error": "not found"})
+
+    # ---- auth handlers
+    def _admin_guard(self, user):
+        if not user["is_admin"]:
+            self._json(403, {"error": "только для администратора"})
+            return False
+        return True
+
+    def _login(self):
+        data = self._read_json() or {}
+        username = (data.get("username") or "").strip()
+        password = data.get("password") or ""
+        remember = bool(data.get("remember"))
+
+        ip = self._client_ip()
+        now = time.time()
+        with LOGIN_LOCK:
+            hits = [t for t in LOGIN_FAILS.get(ip, []) if now - t < LOGIN_WINDOW]
+            LOGIN_FAILS[ip] = hits
+            if len(hits) >= LOGIN_MAX_FAILS:
+                wait = int(LOGIN_WINDOW - (now - hits[0])) + 1
+                self._json(429, {"error": "Слишком много попыток. Подождите %d с." % wait})
+                return
+
+        def failed():
+            with LOGIN_LOCK:
+                LOGIN_FAILS.setdefault(ip, []).append(time.time())
+            time.sleep(0.4)  # ровный темп на перебор паролей
+            self._json(401, {"error": "Неверный логин или пароль"})
+
+        with db() as conn:
+            user = auth.get_user_by_name(conn, username)
+            stored = conn.execute(
+                "SELECT pass_hash FROM users WHERE username = ? COLLATE NOCASE",
+                (username,)).fetchone()
+            ok = bool(stored) and auth.verify_password(password, stored[0])
+            if not ok or user is None or user["disabled"]:
+                failed()
+                return
+            with LOGIN_LOCK:
+                LOGIN_FAILS.pop(ip, None)
+            token, ttl = auth.create_session(
+                conn, user["id"], remember=remember,
+                ua=self.headers.get("User-Agent", ""),
+                ip=ip)
+            payload = {"user": user, "roots": user_roots(user), "all_roots": ROOTS,
+                       "can_scan": user["is_admin"]}
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Set-Cookie", self._set_cookie(token, ttl, remember))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _change_password(self, user):
+        data = self._read_json() or {}
+        old = data.get("old") or ""
+        new = data.get("new") or ""
+        with db() as conn:
+            row = conn.execute("SELECT pass_hash FROM users WHERE id = ?",
+                               (user["id"],)).fetchone()
+            if not row or not auth.verify_password(old, row[0]):
+                self._json(400, {"error": "Текущий пароль неверен"})
+                return
+            try:
+                auth.update_user(conn, user["id"], password=new)
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+                return
+            # сессии сброшены — выдаём новую, чтобы текущий браузер не вылетел
+            token, ttl = auth.create_session(
+                conn, user["id"], remember=True,
+                ua=self.headers.get("User-Agent", ""),
+                ip=self._client_ip())
+        body = json.dumps({"ok": True}, ensure_ascii=False).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Set-Cookie", self._set_cookie(token, ttl, True))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _admin_users(self, path, self_user):
+        data = self._read_json() or {}
+        action = data.get("action") or ""
+        with db() as conn:
+            try:
+                if action == "create":
+                    user = auth.create_user(conn, data.get("username"),
+                                            data.get("password"),
+                                            bool(data.get("is_admin")))
+                    roots = [r for r in (data.get("roots") or [])
+                             if valid_root_path(r)]
+                    auth.set_roots(conn, user["id"], roots)
+                elif action == "update":
+                    uid = int(data.get("id") or 0)
+                    target = auth.get_user(conn, uid)
+                    if not target:
+                        raise ValueError("Пользователь не найден")
+                    if uid == self_user["id"] and data.get("is_admin") is False:
+                        raise ValueError("Нельзя снять админа с самого себя")
+                    pwd = data.get("password") or None
+                    auth.update_user(conn, uid, password=pwd,
+                                     is_admin=data.get("is_admin"),
+                                     disabled=data.get("disabled"))
+                    if data.get("roots") is not None:
+                        roots = [r for r in (data.get("roots") or [])
+                                 if valid_root_path(r)]
+                        auth.set_roots(conn, uid, roots)
+                elif action == "delete":
+                    uid = int(data.get("id") or 0)
+                    if uid == self_user["id"]:
+                        raise ValueError("Нельзя удалить самого себя")
+                    auth.delete_user(conn, uid)
+                elif action == "logout_all":
+                    uid = int(data.get("id") or 0)
+                    conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+                    conn.commit()
+                else:
+                    raise ValueError("Неизвестное действие")
+                users = auth.list_users(conn)
+            except (ValueError, sqlite3.Error) as exc:
+                self._json(400, {"error": str(exc)})
+                return
+        self._json(200, {"users": users, "all_roots": ROOTS})
+
+    # ---- implementations
+    def _total(self, user=None):
+        clause, params = visible_sql(user)
+        if clause is None:
+            return 0
+        with db() as conn:
+            return conn.execute("SELECT COUNT(*) FROM photos WHERE " + clause,
+                                params).fetchone()[0]
+
+    def _stats(self, user):
+        clause, params = visible_sql(user)
+        if clause is None:
+            return {"photos": 0, "bytes": 0, "human_bytes": human_size(0),
+                    "roots": [], "cache_bytes": dir_size(CACHE_DIR),
+                    "scan": dict(SCAN)}
+        with db() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n, COALESCE(SUM(size),0) AS bytes FROM photos"
+                " WHERE " + clause, params
+            ).fetchone()
+            roots = conn.execute(
+                "SELECT root, COUNT(*) AS n FROM photos WHERE " + clause +
+                " GROUP BY root ORDER BY n DESC", params
+            ).fetchall()
+        return {
+            "photos": row["n"],
+            "bytes": row["bytes"],
+            "human_bytes": human_size(row["bytes"]),
+            "roots": [{"root": r["root"], "count": r["n"]} for r in roots],
+            "cache_bytes": dir_size(CACHE_DIR),
+            "scan": dict(SCAN),
+        }
+
+    def _folders(self, parent, user):
+        parent = parent or ""
+        roots = user_roots(user)
+        if not roots:
+            return {"parent": parent, "folders": []}
+        if parent:
+            real = safe_path(parent)
+            if not real or not os.path.isdir(real) or not allowed_path(real, user):
+                return {"parent": parent, "folders": []}
+        else:
+            real = ""
+        now = time.time()
+        cache_key = (user["id"], parent)
+        cached = FOLDER_CACHE["data"].get(cache_key)
+        if cached is not None and now - FOLDER_CACHE["ts"] < 60:
+            return cached
+        bases = [real] if real else roots
+        entries = []
+        for base in bases:
+            try:
+                subs = sorted(d for d in os.listdir(base)
+                              if os.path.isdir(os.path.join(base, d))
+                              and d not in SKIP_DIRS and not d.startswith("."))
+            except OSError:
+                subs = []
+            with db() as conn:
+                for name in subs:
+                    full = os.path.join(base, name)
+                    pattern = like_prefix(full) + "/%"
+                    cnt = conn.execute(
+                        "SELECT COUNT(*) FROM photos WHERE path LIKE ? ESCAPE '\\'",
+                        (pattern,),
+                    ).fetchone()[0]
+                    if cnt:
+                        entries.append({"name": name, "path": full, "count": cnt})
+        result = {"parent": parent, "folders": entries}
+        FOLDER_CACHE["data"][cache_key] = result
+        FOLDER_CACHE["ts"] = now
+        return result
+
+    def _filters(self, query, user):
+        """Общие фильтры: права + папка + поиск. (where, params) или (None, None)."""
+        vis, vparams = visible_sql(user)
+        if vis is None:
+            return None, None
+        where, params = [vis], list(vparams)
+        dir_filter = query.get("dir", [""])[0]
+        if dir_filter:
+            real = safe_path(dir_filter)
+            if not real or not allowed_path(real, user):
+                return None, None
+            where.append("path LIKE ? ESCAPE '\\'")
+            params.append(like_prefix(real) + "/%")
+        text = (query.get("q", [""])[0] or "").strip()
+        if text:
+            where.append("name LIKE ? ESCAPE '\\'")
+            params.append("%" + like_prefix(text) + "%")
+        return where, params
+
+    def _year_month_filters(self, where, params, query, with_month=True):
+        """Добавляет фильтр по году (и опционально месяцу) из EXIF/mtime."""
+        ts = "COALESCE(taken, mtime)"
+        year = (query.get("year", [""])[0] or "").strip()
+        month = (query.get("month", [""])[0] or "").strip()
+        if year.isdigit():
+            where.append("CAST(strftime('%Y', " + ts +
+                         ", 'unixepoch', 'localtime') AS INTEGER) = ?")
+            params.append(int(year))
+            if with_month and month.isdigit() and 1 <= int(month) <= 12:
+                where.append("CAST(strftime('%m', " + ts +
+                             ", 'unixepoch', 'localtime') AS INTEGER) = ?")
+                params.append(int(month))
+        return where, params
+
+    def _timeline(self, query, user):
+        """Дерево год → 12 месяцев со счётчиками (с учётом прaв/папки/поиска)."""
+        where, params = self._filters(query, user)
+        if where is None:
+            return {"years": [], "total": 0}
+        where, params = self._year_month_filters(where, params, query, with_month=False)
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        ts = "COALESCE(taken, mtime)"
+        sql = ("SELECT CAST(strftime('%Y', " + ts + ", 'unixepoch', 'localtime') AS INTEGER) AS y,"
+               " CAST(strftime('%m', " + ts + ", 'unixepoch', 'localtime') AS INTEGER) AS m,"
+               " COUNT(*) AS n FROM photos" + clause +
+               " GROUP BY y, m ORDER BY y DESC, m DESC")
+        with db() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        years = {}
+        for r in rows:
+            y, m, n = r[0], r[1], r[2]
+            if y is None or m is None:
+                continue
+            ent = years.setdefault(y, {"count": 0, "months": {}})
+            ent["count"] += n
+            ent["months"][m] = ent["months"].get(m, 0) + n
+        out = []
+        for y in sorted(years, reverse=True):
+            ent = years[y]
+            out.append({
+                "year": y,
+                "count": ent["count"],
+                "months": [{"month": mm, "count": ent["months"].get(mm, 0)}
+                           for mm in range(1, 13)],
+            })
+        return {"years": out, "total": sum(e["count"] for e in out)}
+
+    def _photos(self, query, user):
+        try:
+            limit = min(int(query.get("limit", ["120"])[0] or 120), 500)
+            offset = max(int(query.get("offset", ["0"])[0] or 0), 0)
+        except ValueError:
+            limit, offset = 120, 0
+        where, params = self._filters(query, user)
+        if where is None:
+            return {"total": 0, "photos": []}
+        where, params = self._year_month_filters(where, params, query)
+        order = {
+            "taken_desc": "COALESCE(taken, mtime) DESC",
+            "taken_asc": "COALESCE(taken, mtime) ASC",
+            "name_asc": "name COLLATE NOCASE ASC",
+            "size_desc": "size DESC",
+        }.get(query.get("sort", ["taken_desc"])[0], "COALESCE(taken, mtime) DESC")
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        with db() as conn:
+            total = conn.execute("SELECT COUNT(*) FROM photos" + clause, params).fetchone()[0]
+            rows = conn.execute(
+                "SELECT id, path, name, size, w, h, COALESCE(taken, mtime) AS ts"
+                " FROM photos" + clause + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+                params + [limit, offset],
+            ).fetchall()
+        return {
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "photos": [
+                {"id": r["id"], "name": r["name"], "size": r["size"],
+                 "w": r["w"], "h": r["h"], "ts": r["ts"], "path": r["path"]}
+                for r in rows
+            ],
+        }
+
+    def _image(self, path, query, user):
+        raw = query.get("p", [""])[0]
+        if not raw:
+            self._json(400, {"error": "missing p"})
+            return
+        real = safe_path(raw)
+        if not real or not os.path.isfile(real) or not allowed_path(real, user):
+            self._json(404, {"error": "not found"})
+            return
+        if path.startswith("/img/full/"):
+            self._serve_file(real)
+            return
+        size = THUMB_SIZE if path.startswith("/img/thumb/") else PREVIEW_SIZE
+        data = render(real, size)
+        if data is None:
+            # Заглушку не кэшируем: файл могут починить.
+            data = placeholder(size)
+            if data is None:
+                self._json(500, {"error": "cannot render"})
+                return
+            self._send(200, data, "image/jpeg", cache=False)
+            return
+        self._send(200, data, "image/jpeg", cache=True)
+
+    def _serve_file(self, real):
+        ext = os.path.splitext(real)[1].lower()
+        ctype = {
+            ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+            ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp",
+            ".heic": "image/heic", ".heif": "image/heif", ".avif": "image/avif",
+            ".tif": "image/tiff", ".tiff": "image/tiff", ".jfif": "image/jpeg",
+        }.get(ext, "application/octet-stream")
+        try:
+            size = os.path.getsize(real)
+            fh = open(real, "rb")
+        except OSError:
+            self._json(404, {"error": "not found"})
+            return
+        start, end = 0, size - 1
+        status = 200
+        rng = self.headers.get("Range", "")
+        if rng.startswith("bytes="):
+            part = rng[6:].split(",")[0]
+            first, _, last = part.partition("-")
+            try:
+                if first:
+                    start = int(first)
+                    end = int(last) if last else size - 1
+                elif last:
+                    start = max(size - int(last), 0)
+                if start > end or start >= size:
+                    raise ValueError
+                status = 206
+            except ValueError:
+                start, end, status = 0, size - 1, 200
+        length = end - start + 1
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "public, max-age=604800")
+        if status == 206:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+        self.end_headers()
+        if self.command == "HEAD":
+            fh.close()
+            return
+        try:
+            fh.seek(start)
+            left = length
+            while left > 0:
+                chunk = fh.read(min(65536, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+        except OSError:
+            pass
+        finally:
+            fh.close()
+
+    # ---- публичные ссылки на фото (без входа)
+    def _abs(self, path):
+        host = self.headers.get("Host") or ("%s:%d" % (self.server.server_address[0],
+                                                        self.server.server_address[1]))
+        proto = self.headers.get("X-Forwarded-Proto") or "http"
+        return "%s://%s%s" % (proto, host, path)
+
+    def _share_lookup(self, token):
+        token = (token or "").strip()
+        if not token or len(token) > 64:
+            return None
+        with db() as conn:
+            row = conn.execute("SELECT token, path, name, created, expires, views"
+                               " FROM shares WHERE token = ?", (token,)).fetchone()
+        if row is None or row["expires"] < time.time():
+            return None
+        return row
+
+    def _share_create(self, user):
+        data = self._read_json() or {}
+        revoke = (data.get("revoke") or "").strip()
+        if revoke:
+            with db() as conn:
+                cur = conn.execute("DELETE FROM shares WHERE token = ? AND created_by = ?",
+                                   (revoke, user["id"]))
+                conn.commit()
+                deleted = cur.rowcount
+            self._json(200, {"revoked": bool(deleted), "deleted": deleted})
+            return
+        raw = (data.get("p") or "").strip()
+        real = safe_path(raw)
+        if not real or not os.path.isfile(real) or not allowed_path(real, user):
+            self._json(404, {"error": "not found"})
+            return
+        token = secrets.token_urlsafe(18)
+        now = time.time()
+        ttl = SHARE_TTL_DAYS * 86400 if SHARE_TTL_DAYS > 0 else 100 * 365 * 86400
+        expires = now + ttl
+        name = os.path.basename(real)
+        with db() as conn:
+            conn.execute("DELETE FROM shares WHERE expires <= ?", (now,))
+            # Ссылки на тот же файл от того же пользователя переиспользуем.
+            old = conn.execute(
+                "SELECT token, expires FROM shares WHERE path = ? AND created_by = ? AND expires > ?"
+                " ORDER BY created DESC LIMIT 1", (real, user["id"], now)).fetchone()
+            if old:
+                token, expires = old["token"], old["expires"]
+            else:
+                conn.execute(
+                    "INSERT INTO shares (token, path, name, created, expires, created_by)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (token, real, name, now, expires, user["id"]))
+                conn.commit()
+        self._json(200, {"token": token, "name": name, "expires": expires,
+                         "url": self._abs("/share/" + token)})
+
+    def _share_info(self, raw, user):
+        real = safe_path(raw)
+        if not real or not allowed_path(real, user):
+            self._json(200, {"shares": []})
+            return
+        now = time.time()
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT token, created, expires, views FROM shares"
+                " WHERE path = ? AND expires > ? ORDER BY created DESC",
+                (real, now)).fetchall()
+        self._json(200, {"shares": [{"token": r["token"], "url": self._abs("/share/" + r["token"]),
+                                     "created": r["created"], "expires": r["expires"],
+                                     "views": r["views"]} for r in rows]})
+
+    def _share_page(self, token):
+        row = self._share_lookup(token)
+        if row is None:
+            body = ("<!DOCTYPE html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+                    "<title>Ссылка недоступна</title></head><body style=\"font-family:sans-serif;"
+                    "padding:40px;background:#0b0d12;color:#e7ecf5\">"
+                    "<h1>Ссылка недоступна</h1><p>Фото удалено или срок действия ссылки истёк.</p>"
+                    "</body></html>").encode("utf-8")
+            self._send(404, body, "text/html; charset=utf-8")
+            return
+        if not os.path.isfile(row["path"]):
+            self._send(404, b"gone", "text/plain; charset=utf-8")
+            return
+        with db() as conn:
+            conn.execute("UPDATE shares SET views = views + 1 WHERE token = ?", (row["token"],))
+            conn.commit()
+        name = html_mod.escape(row["name"])
+        title = html_mod.escape(os.path.splitext(row["name"])[0])
+        img = html_mod.escape(self._abs("/share/%s/raw" % row["token"]))
+        page = """<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>%(title)s</title>
+<meta property="og:type" content="website">
+<meta property="og:title" content="%(title)s">
+<meta property="og:description" content="Фотография · %(name)s">
+<meta property="og:image" content="%(img)s">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="%(img)s">
+<style>
+ html,body{margin:0;height:100%%;background:#0b0d12;color:#e7ecf5;
+   font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
+ body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:18px;box-sizing:border-box}
+ img{max-width:100%%;max-height:calc(100vh - 130px);object-fit:contain;border-radius:8px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+ .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center}
+ a.btn{color:#0b0d12;background:#8fb6ff;text-decoration:none;padding:9px 16px;border-radius:9px;font-size:14px;font-weight:600}
+ a.ghost{color:#cfd6e4;text-decoration:none;font-size:13px;opacity:.75}
+ .cap{font-size:13px;color:#93a0b8;text-align:center;word-break:break-word}
+</style></head><body>
+<img src="%(img)s" alt="%(name)s">
+<div class="cap">%(name)s</div>
+<div class="row">
+  <a class="btn" href="/share/%(token)s/download">Скачать</a>
+  <a class="ghost" href="/login">Открыть галерею</a>
+</div>
+</body></html>""" % {"title": title, "name": name, "img": img, "token": html_mod.escape(row["token"])}
+        self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+
+    def _share_image(self, token, download=False):
+        row = self._share_lookup(token)
+        if row is None or not os.path.isfile(row["path"]):
+            self._json(404, {"error": "not found"})
+            return
+        if download:
+            real = row["path"]
+            name = os.path.basename(real)
+            ext = os.path.splitext(real)[1].lower()
+            ctype = {".png": "image/png", ".gif": "image/gif", ".webp": "image/webp"}.get(
+                ext, "image/jpeg")
+            try:
+                size = os.path.getsize(real)
+                fh = open(real, "rb")
+            except OSError:
+                self._json(404, {"error": "not found"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Disposition",
+                             "attachment; filename*=UTF-8''%s" % urlquote(name))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if self.command != "HEAD":
+                try:
+                    while True:
+                        chunk = fh.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                except OSError:
+                    pass
+                finally:
+                    fh.close()
+            else:
+                fh.close()
+            return
+        data = render(row["path"], PREVIEW_SIZE)
+        if data is None:
+            data = placeholder(PREVIEW_SIZE)
+        if data is None:
+            self._json(500, {"error": "cannot render"})
+            return
+        self._send(200, data, "image/jpeg", cache=True)
+
+    def _tree(self, parent):
+        """Список подпапок в корнях — для выбора прав в админке."""
+        parent = parent or ""
+        if parent:
+            real = safe_path(parent)
+            if not real or not os.path.isdir(real):
+                return {"parent": parent, "folders": []}
+            bases = [real]
+        else:
+            bases = list(ROOTS)
+        out = []
+        for base in bases:
+            try:
+                subs = sorted(d for d in os.listdir(base)
+                              if os.path.isdir(os.path.join(base, d))
+                              and d not in SKIP_DIRS and not d.startswith("."))
+            except OSError:
+                subs = []
+            for name in subs:
+                out.append(os.path.join(base, name))
+        return {"parent": parent, "folders": out}
+
+    def _admin_roots(self, admin):
+        """Добавить/удалить путь из корней сканирования нельзя на лету (нужен рестарт),
+        поэтому отдаём просто подтверждение — оставлено как заготовка."""
+        self._json(200, {"all_roots": ROOTS})
+
+    def _static_file(self, name, ctype):
+        full = os.path.join(STATIC_DIR, name)
+        if not os.path.isfile(full):
+            self._json(404, {"error": "not found"})
+            return
+        with open(full, "rb") as fh:
+            self._send(200, fh.read(), ctype)
+
+    def _static(self, path):
+        mapping = {"/": "index.html", "/index.html": "index.html",
+                   "/styles.css": "styles.css", "/app.js": "app.js",
+                   "/auth.css": "auth.css",
+                   "/admin": "admin.html", "/admin.html": "admin.html",
+                   "/admin.js": "admin.js",
+                   "/login": "login.html", "/login.html": "login.html"}
+        name = mapping.get(path)
+        if not name:
+            self._json(404, {"error": "not found"})
+            return
+        full = os.path.join(STATIC_DIR, name)
+        if not os.path.isfile(full):
+            self._json(404, {"error": "not found"})
+            return
+        ctype = {"html": "text/html; charset=utf-8",
+                 "css": "text/css; charset=utf-8",
+                 "js": "application/javascript; charset=utf-8"}[name.rsplit(".", 1)[1]]
+        with open(full, "rb") as fh:
+            self._send(200, fh.read(), ctype)
+
+
+def main():
+    init_db()
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    with db() as conn:
+        auth.ensure_admin(conn, log=lambda m: print(m, flush=True))
+    threading.Thread(target=scan_loop, daemon=True).start()
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    print("gallery listening on :%d, roots=%s" % (PORT, ROOTS), flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,257 @@
+"""Auth for the gallery: users, sessions, per-user directory permissions.
+
+Stdlib only. Password hashing via hashlib.scrypt, session tokens are random
+secrets whose SHA-256 (never the token itself) is stored in SQLite.
+"""
+import hashlib
+import hmac
+import os
+import secrets
+import sqlite3
+import time
+
+SESSION_COOKIE = "gallery_sid"
+SESSION_TTL = 12 * 3600          # без «запомнить» — сессионная кука + 12 ч на сервере
+SESSION_TTL_REMEMBER = 30 * 86400
+
+# scrypt: n=2**14, r=8, p=1 — ~50 мс на проверку, память 16 МБ. Разумный дефолт.
+SCRYPT_N = 1 << 14
+SCRYPT_R = 8
+SCRYPT_P = 1
+SCRYPT_DKLEN = 32
+
+
+# ------------------------------------------------------------- passwords ---
+def hash_password(password):
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=SCRYPT_N,
+                        r=SCRYPT_R, p=SCRYPT_P, dklen=SCRYPT_DKLEN,
+                        maxmem=64 * 1024 * 1024)
+    return "scrypt$%d$%d$%d$%s$%s" % (SCRYPT_N, SCRYPT_R, SCRYPT_P,
+                                      salt.hex(), dk.hex())
+
+
+def verify_password(password, stored):
+    try:
+        algo, n, r, p, salt_hex, hash_hex = (stored or "").split("$")
+        if algo != "scrypt":
+            return False
+        dk = hashlib.scrypt(password.encode("utf-8"), salt=bytes.fromhex(salt_hex),
+                            n=int(n), r=int(r), p=int(p),
+                            dklen=len(bytes.fromhex(hash_hex)),
+                            maxmem=64 * 1024 * 1024)
+        return hmac.compare_digest(dk.hex(), hash_hex)
+    except (ValueError, TypeError):
+        return False
+
+
+# ---------------------------------------------------------------- schema ---
+def init_auth(conn):
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS users (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+               pass_hash TEXT NOT NULL,
+               is_admin INTEGER NOT NULL DEFAULT 0,
+               disabled INTEGER NOT NULL DEFAULT 0,
+               created_at REAL NOT NULL
+           )"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS sessions (
+               token TEXT PRIMARY KEY,
+               user_id INTEGER NOT NULL,
+               created REAL NOT NULL,
+               expires REAL NOT NULL,
+               remember INTEGER NOT NULL DEFAULT 0,
+               ua TEXT,
+               ip TEXT
+           )"""
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)")
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS user_roots (
+               user_id INTEGER NOT NULL,
+               path TEXT NOT NULL,
+               PRIMARY KEY (user_id, path)
+           )"""
+    )
+    conn.commit()
+
+
+# ---------------------------------------------------------------- users ---
+def _row_to_user(row, roots):
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "is_admin": bool(row["is_admin"]),
+        "disabled": bool(row["disabled"]),
+        "created_at": row["created_at"],
+        "roots": list(roots),
+    }
+
+
+def get_user(conn, user_id):
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not row:
+        return None
+    roots = [r[0] for r in conn.execute(
+        "SELECT path FROM user_roots WHERE user_id = ? ORDER BY path", (user_id,))]
+    return _row_to_user(row, roots)
+
+
+def get_user_by_name(conn, username):
+    row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    if not row:
+        return None
+    roots = [r[0] for r in conn.execute(
+        "SELECT path FROM user_roots WHERE user_id = ? ORDER BY path", (row["id"],))]
+    return _row_to_user(row, roots)
+
+
+def list_users(conn):
+    out = []
+    for row in conn.execute("SELECT * FROM users ORDER BY username COLLATE NOCASE"):
+        roots = [r[0] for r in conn.execute(
+            "SELECT path FROM user_roots WHERE user_id = ? ORDER BY path", (row["id"],))]
+        out.append(_row_to_user(row, roots))
+    return out
+
+
+def count_users(conn):
+    return conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+
+
+def create_user(conn, username, password, is_admin=False):
+    username = (username or "").strip()
+    if not (2 <= len(username) <= 32):
+        raise ValueError("Имя пользователя: от 2 до 32 символов")
+    if len(password or "") < 6:
+        raise ValueError("Пароль: минимум 6 символов")
+    try:
+        cur = conn.execute(
+            "INSERT INTO users (username, pass_hash, is_admin, created_at)"
+            " VALUES (?,?,?,?)",
+            (username, hash_password(password), 1 if is_admin else 0, time.time()),
+        )
+        conn.commit()
+    except sqlite3.IntegrityError:
+        raise ValueError("Такое имя уже занято")
+    return get_user(conn, cur.lastrowid)
+
+
+def update_user(conn, user_id, password=None, is_admin=None, disabled=None):
+    if password is not None:
+        if len(password) < 6:
+            raise ValueError("Пароль: минимум 6 символов")
+        conn.execute("UPDATE users SET pass_hash = ? WHERE id = ?",
+                     (hash_password(password), user_id))
+        # смена пароля разлогинивает все устройства
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    if is_admin is not None:
+        conn.execute("UPDATE users SET is_admin = ? WHERE id = ?",
+                     (1 if is_admin else 0, user_id))
+    if disabled is not None:
+        conn.execute("UPDATE users SET disabled = ? WHERE id = ?",
+                     (1 if disabled else 0, user_id))
+        if disabled:
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    conn.commit()
+
+
+def delete_user(conn, user_id):
+    conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM user_roots WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    conn.commit()
+
+
+def set_roots(conn, user_id, roots):
+    conn.execute("DELETE FROM user_roots WHERE user_id = ?", (user_id,))
+    for path in roots:
+        conn.execute("INSERT OR IGNORE INTO user_roots (user_id, path) VALUES (?,?)",
+                     (user_id, path))
+    conn.commit()
+
+
+def add_root(conn, user_id, path):
+    conn.execute("INSERT OR IGNORE INTO user_roots (user_id, path) VALUES (?,?)",
+                 (user_id, path))
+    conn.commit()
+
+
+def remove_root(conn, user_id, path):
+    conn.execute("DELETE FROM user_roots WHERE user_id = ? AND path = ?",
+                 (user_id, path))
+    conn.commit()
+
+
+# ------------------------------------------------------------- sessions ---
+def _token_hash(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def create_session(conn, user_id, remember=False, ua="", ip=""):
+    purge_sessions(conn)
+    token = secrets.token_urlsafe(32)
+    ttl = SESSION_TTL_REMEMBER if remember else SESSION_TTL
+    now = time.time()
+    conn.execute(
+        "INSERT INTO sessions (token, user_id, created, expires, remember, ua, ip)"
+        " VALUES (?,?,?,?,?,?,?)",
+        (_token_hash(token), user_id, now, now + ttl,
+         1 if remember else 0, (ua or "")[:200], (ip or "")[:64]),
+    )
+    conn.commit()
+    return token, ttl
+
+
+def resolve_session(conn, token):
+    if not token:
+        return None
+    row = conn.execute("SELECT * FROM sessions WHERE token = ?",
+                       (_token_hash(token),)).fetchone()
+    if not row:
+        return None
+    if row["expires"] < time.time():
+        conn.execute("DELETE FROM sessions WHERE token = ?", (row["token"],))
+        conn.commit()
+        return None
+    return row
+
+
+def delete_session(conn, token):
+    if token:
+        conn.execute("DELETE FROM sessions WHERE token = ?",
+                     (_token_hash(token),))
+        conn.commit()
+
+
+def purge_sessions(conn):
+    conn.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
+    conn.commit()
+
+
+# ------------------------------------------------------------- bootstrap ---
+def ensure_admin(conn, log=print):
+    """Первый запуск: если пользователей нет — создаём админа.
+
+    Пароль берём из ADMIN_PASS, иначе генерируем и печатаем в лог контейнера.
+    """
+    if count_users(conn):
+        return None
+    username = (os.environ.get("ADMIN_USER") or "admin").strip() or "admin"
+    password = os.environ.get("ADMIN_PASS") or ""
+    generated = False
+    if not password:
+        password = secrets.token_urlsafe(12)
+        generated = True
+    user = create_user(conn, username, password, is_admin=True)
+    if generated:
+        log("=" * 68)
+        log("  СОЗДАН АДМИНИСТРАТОР")
+        log("  логин:  %s" % username)
+        log("  пароль: %s" % password)
+        log("  Смените пароль после первого входа (/admin).")
+        log("=" * 68)
+    return user

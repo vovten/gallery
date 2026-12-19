@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вход · Фото</title>
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/auth.css">
+</head>
+<body class="authpage">
+<main class="authcard">
+  <h1 class="authcard__title">Фотогалерея</h1>
+  <p class="authcard__sub">Войдите, чтобы смотреть фото</p>
+
+  <form id="loginform" class="authform" autocomplete="on">
+    <label class="field">
+      <span class="field__label">Логин</span>
+      <input id="username" name="username" type="text" autocomplete="username"
+             autocapitalize="none" spellcheck="false" required autofocus>
+    </label>
+    <label class="field">
+      <span class="field__label">Пароль</span>
+      <input id="password" name="password" type="password"
+             autocomplete="current-password" required>
+    </label>
+    <label class="check">
+      <input id="remember" type="checkbox" checked>
+      <span>Запомнить меня на 30 дней</span>
+    </label>
+    <div class="authmsg" id="msg"></div>
+    <button class="btn btn--primary" type="submit" id="submit">Войти</button>
+  </form>
+</main>
+<script>
+(function () {
+  var form = document.getElementById("loginform");
+  var msg = document.getElementById("msg");
+  var btn = document.getElementById("submit");
+
+  function fail(text) {
+    msg.textContent = text || "Неверный логин или пароль";
+    msg.className = "authmsg authmsg--error";
+    btn.disabled = false;
+    btn.textContent = "Войти";
+  }
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    btn.disabled = true;
+    btn.textContent = "Проверяю…";
+    msg.textContent = "";
+    msg.className = "authmsg";
+
+    fetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({
+        username: document.getElementById("username").value.trim(),
+        password: document.getElementById("password").value,
+        remember: document.getElementById("remember").checked
+      })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        return { ok: r.ok, data: d };
+      });
+    }).then(function (res) {
+      if (res.ok) {
+        var next = new URLSearchParams(location.search).get("next");
+        location.href = next && next.charAt(0) === "/" ? next : "/";
+      } else {
+        fail(res.data && res.data.error);
+      }
+    }).catch(function () {
+      fail("Сервер недоступен");
+    });
+  });
+})();
+</script>
+</body>
+</html>

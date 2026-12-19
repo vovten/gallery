@@ -1,0 +1,563 @@
+/* Админка: пользователи, пароли, права на каталоги. */
+(function () {
+  "use strict";
+
+  var el = {
+    me: document.getElementById("me"),
+    list: document.getElementById("userlist"),
+    editor: document.getElementById("editor"),
+    logout: document.getElementById("logout"),
+    newuser: document.getElementById("newuser")
+  };
+
+  var state = {
+    users: [],
+    allRoots: [],
+    selected: null,      // id выбранного пользователя
+    creating: false,
+    tree: {},            // parent -> [paths]
+    open: {},            // раскрытые узлы
+    checked: {},         // path -> true для выбранного пользователя
+    notice: null
+  };
+
+  function api(url, opts) {
+    return fetch(url, Object.assign({ credentials: "same-origin" }, opts || {}))
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          if (!r.ok) { throw new Error(d.error || ("HTTP " + r.status)); }
+          return d;
+        });
+      });
+  }
+
+  function post(url, body) {
+    return api(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {})
+    });
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s);
+  }
+
+  function toast(text, kind) {
+    state.notice = { text: text, kind: kind || "ok" };
+    render();
+    setTimeout(function () {
+      if (state.notice && state.notice.text === text) {
+        state.notice = null;
+        render();
+      }
+    }, 4000);
+  }
+
+  /* ---------------------------------------------------------------- boot */
+  api("/api/me").then(function (d) {
+    if (!d.user || !d.user.is_admin) {
+      location.href = "/login?next=/admin";
+      return;
+    }
+    el.me.textContent = d.user.username;
+    state.allRoots = d.all_roots || [];
+    loadUsers();
+  }).catch(function () { location.href = "/login?next=/admin"; });
+
+  el.logout.addEventListener("click", function () {
+    post("/api/logout").then(function () { location.href = "/login"; });
+  });
+
+  el.newuser.addEventListener("click", function () {
+    state.creating = true;
+    state.selected = null;
+    state.checked = {};
+    render();
+  });
+
+  function loadUsers() {
+    api("/api/admin/users").then(function (d) {
+      state.users = d.users || [];
+      state.allRoots = d.all_roots || state.allRoots;
+      if (state.selected && !findUser(state.selected)) { state.selected = null; }
+      render();
+    }).catch(function (e) { toast(e.message, "err"); });
+  }
+
+  function findUser(id) {
+    for (var i = 0; i < state.users.length; i++) {
+      if (state.users[i].id === id) { return state.users[i]; }
+    }
+    return null;
+  }
+
+  /* -------------------------------------------------------------- render */
+  function render() {
+    renderList();
+    renderEditor();
+  }
+
+  function renderList() {
+    el.list.textContent = "";
+    state.users.forEach(function (u) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "userrow" + (u.id === state.selected ? " userrow--active" : "");
+      var name = document.createElement("span");
+      name.className = "userrow__name";
+      name.textContent = u.username;
+      b.appendChild(name);
+      if (u.is_admin) {
+        var adm = document.createElement("span");
+        adm.className = "badge badge--admin";
+        adm.textContent = "админ";
+        b.appendChild(adm);
+      }
+      if (u.disabled) {
+        var off = document.createElement("span");
+        off.className = "badge badge--off";
+        off.textContent = "выкл";
+        b.appendChild(off);
+      }
+      b.addEventListener("click", function () {
+        state.creating = false;
+        state.selected = u.id;
+        state.checked = {};
+        (u.roots || []).forEach(function (p) { state.checked[p] = true; });
+        state.tree = {};
+        state.open = {};
+        render();
+        loadTree("");
+      });
+      el.list.appendChild(b);
+    });
+  }
+
+  function field(label, input) {
+    var wrap = document.createElement("label");
+    wrap.className = "field";
+    var span = document.createElement("span");
+    span.className = "field__label";
+    span.textContent = label;
+    wrap.appendChild(span);
+    wrap.appendChild(input);
+    return wrap;
+  }
+
+  function textInput(value, type, placeholder) {
+    var inp = document.createElement("input");
+    inp.type = type || "text";
+    inp.value = value == null ? "" : value;
+    if (placeholder) { inp.placeholder = placeholder; }
+    inp.autocomplete = type === "password" ? "new-password" : "off";
+    inp.spellcheck = false;
+    return inp;
+  }
+
+  function renderEditor() {
+    el.editor.textContent = "";
+
+    if (state.notice) {
+      var n = document.createElement("div");
+      n.className = "notice notice--" + (state.notice.kind === "err" ? "err" : "ok");
+      n.textContent = state.notice.text;
+      el.editor.appendChild(n);
+    }
+
+    if (state.creating) {
+      renderCreate();
+      return;
+    }
+    var u = findUser(state.selected);
+    if (!u) {
+      var p = document.createElement("div");
+      p.className = "notice";
+      p.textContent = "Выберите пользователя слева или создайте нового.";
+      el.editor.appendChild(p);
+      return;
+    }
+    renderEdit(u);
+  }
+
+  function renderCreate() {
+    var panel = document.createElement("div");
+    panel.className = "panel";
+    panel.innerHTML = "<h2 class=\"panel__title\">Новый пользователь</h2>";
+
+    var username = textInput("", "text", "например, ksusha");
+    var password = textInput("", "password", "минимум 6 символов");
+    var isAdmin = document.createElement("input");
+    isAdmin.type = "checkbox";
+
+    var row = document.createElement("div");
+    row.className = "grid2";
+    row.appendChild(field("Логин", username));
+    row.appendChild(field("Пароль", password));
+    panel.appendChild(row);
+
+    var admWrap = document.createElement("label");
+    admWrap.className = "check";
+    admWrap.style.margin = "14px 0";
+    admWrap.appendChild(isAdmin);
+    var admText = document.createElement("span");
+    admText.textContent = "Администратор (видит все фото и может менять доступы)";
+    admWrap.appendChild(admText);
+    panel.appendChild(admWrap);
+
+    var hint = document.createElement("p");
+    hint.className = "panel__hint";
+    hint.textContent = "Каталоги можно будет выдать сразу после создания.";
+    panel.appendChild(hint);
+
+    var actions = document.createElement("div");
+    actions.className = "formrow";
+    var save = document.createElement("button");
+    save.className = "btn btn--primary";
+    save.type = "button";
+    save.textContent = "Создать";
+    var cancel = document.createElement("button");
+    cancel.className = "btn";
+    cancel.type = "button";
+    cancel.textContent = "Отмена";
+    cancel.addEventListener("click", function () {
+      state.creating = false;
+      render();
+    });
+    save.addEventListener("click", function () {
+      save.disabled = true;
+      post("/api/admin/users", {
+        action: "create",
+        username: username.value.trim(),
+        password: password.value,
+        is_admin: isAdmin.checked
+      }).then(function (d) {
+        state.users = d.users || state.users;
+        state.creating = false;
+        var created = null;
+        state.users.forEach(function (x) {
+          if (x.username.toLowerCase() === username.value.trim().toLowerCase()) { created = x; }
+        });
+        if (created) {
+          state.selected = created.id;
+          state.checked = {};
+          state.tree = {};
+          state.open = {};
+          loadTree("");
+        }
+        toast("Пользователь создан");
+      }).catch(function (e) {
+        save.disabled = false;
+        toast(e.message, "err");
+      });
+    });
+    actions.appendChild(save);
+    actions.appendChild(cancel);
+    panel.appendChild(actions);
+
+    el.editor.appendChild(panel);
+  }
+
+  function renderEdit(u) {
+    /* --- смена пароля --- */
+    var pwdPanel = document.createElement("div");
+    pwdPanel.className = "panel";
+    pwdPanel.innerHTML = "<h2 class=\"panel__title\">" + esc(u.username) + "</h2>";
+
+    var meta = document.createElement("p");
+    meta.className = "panel__hint";
+    meta.textContent = "Создан: " + new Date(u.created_at * 1000).toLocaleDateString("ru-RU");
+    pwdPanel.appendChild(meta);
+
+    var newPwd = textInput("", "password", "оставьте пустым, чтобы не менять");
+    var rowPwd = document.createElement("div");
+    rowPwd.className = "formrow";
+    rowPwd.appendChild(field("Новый пароль", newPwd));
+
+    var savePwd = document.createElement("button");
+    savePwd.className = "btn";
+    savePwd.type = "button";
+    savePwd.textContent = "Сменить пароль";
+    savePwd.addEventListener("click", function () {
+      if (!newPwd.value) { toast("Введите пароль", "err"); return; }
+      post("/api/admin/users", {
+        action: "update", id: u.id, password: newPwd.value
+      }).then(function () {
+        newPwd.value = "";
+        toast("Пароль изменён, все сессии сброшены");
+      }).catch(function (e) { toast(e.message, "err"); });
+    });
+    rowPwd.appendChild(savePwd);
+    pwdPanel.appendChild(rowPwd);
+
+    var sep1 = document.createElement("div");
+    sep1.className = "sep";
+    pwdPanel.appendChild(sep1);
+
+    /* --- флаги --- */
+    var flags = document.createElement("div");
+    flags.className = "formrow";
+
+    var admBox = document.createElement("input");
+    admBox.type = "checkbox";
+    admBox.checked = u.is_admin;
+    var admLabel = document.createElement("label");
+    admLabel.className = "check";
+    admLabel.appendChild(admBox);
+    var admSpan = document.createElement("span");
+    admSpan.textContent = "Администратор";
+    admLabel.appendChild(admSpan);
+    flags.appendChild(admLabel);
+
+    var disBox = document.createElement("input");
+    disBox.type = "checkbox";
+    disBox.checked = u.disabled;
+    var disLabel = document.createElement("label");
+    disLabel.className = "check";
+    disLabel.appendChild(disBox);
+    var disSpan = document.createElement("span");
+    disSpan.textContent = "Заблокирован";
+    disLabel.appendChild(disSpan);
+    flags.appendChild(disLabel);
+
+    var saveFlags = document.createElement("button");
+    saveFlags.className = "btn";
+    saveFlags.type = "button";
+    saveFlags.textContent = "Сохранить флаги";
+    saveFlags.addEventListener("click", function () {
+      post("/api/admin/users", {
+        action: "update", id: u.id,
+        is_admin: admBox.checked, disabled: disBox.checked
+      }).then(function (d) {
+        state.users = d.users || state.users;
+        toast("Сохранено");
+      }).catch(function (e) { toast(e.message, "err"); });
+    });
+    flags.appendChild(saveFlags);
+    pwdPanel.appendChild(flags);
+
+    var sep2 = document.createElement("div");
+    sep2.className = "sep";
+    pwdPanel.appendChild(sep2);
+
+    /* --- опасные действия --- */
+    var danger = document.createElement("div");
+    danger.className = "formrow";
+
+    var kill = document.createElement("button");
+    kill.className = "btn";
+    kill.type = "button";
+    kill.textContent = "Выйти на всех устройствах";
+    kill.addEventListener("click", function () {
+      post("/api/admin/users", { action: "logout_all", id: u.id })
+        .then(function () { toast("Сессии завершены"); })
+        .catch(function (e) { toast(e.message, "err"); });
+    });
+    danger.appendChild(kill);
+
+    var del = document.createElement("button");
+    del.className = "btn";
+    del.type = "button";
+    del.textContent = "Удалить пользователя";
+    del.style.color = "#ff9d96";
+    del.addEventListener("click", function () {
+      if (!confirm("Удалить " + u.username + "? Действие необратимо.")) { return; }
+      post("/api/admin/users", { action: "delete", id: u.id })
+        .then(function (d) {
+          state.users = d.users || [];
+          state.selected = null;
+          toast("Пользователь удалён");
+        }).catch(function (e) { toast(e.message, "err"); });
+    });
+    danger.appendChild(del);
+    pwdPanel.appendChild(danger);
+
+    el.editor.appendChild(pwdPanel);
+
+    /* --- каталоги --- */
+    var rootsPanel = document.createElement("div");
+    rootsPanel.className = "panel";
+    rootsPanel.innerHTML =
+      "<h2 class=\"panel__title\">Доступные каталоги</h2>" +
+      "<p class=\"panel__hint\">Отметьте папки, которые видит " + esc(u.username) + "." +
+      (u.is_admin ? " Администратор видит всё независимо от галочек." : "") + "</p>";
+
+    var toolrow = document.createElement("div");
+    toolrow.className = "roottree__tools";
+
+    var btnAll = document.createElement("button");
+    btnAll.type = "button";
+    btnAll.className = "btn btn--small";
+    btnAll.id = "roots-all";
+    btnAll.textContent = "✓ Выбрать всё";
+    btnAll.title = "Отметить все корневые каталоги — доступ ко всем фото";
+
+    var btnNone = document.createElement("button");
+    btnNone.type = "button";
+    btnNone.className = "btn btn--small";
+    btnNone.id = "roots-none";
+    btnNone.textContent = "✕ Снять всё";
+
+    var counter = document.createElement("span");
+    counter.className = "roottree__count";
+    counter.id = "roots-count";
+
+    toolrow.appendChild(btnAll);
+    toolrow.appendChild(btnNone);
+    toolrow.appendChild(counter);
+    rootsPanel.appendChild(toolrow);
+
+    var tree = document.createElement("div");
+    tree.className = "roottree";
+    tree.id = "roottree";
+    rootsPanel.appendChild(tree);
+
+    if (u && u.is_admin) {
+      btnAll.disabled = true;
+      btnNone.disabled = true;
+    }
+
+    btnAll.addEventListener("click", function () {
+      state.checked = {};
+      var bases = state.allRoots.length ? state.allRoots : [""];
+      bases.forEach(function (p) { state.checked[p] = true; });
+      renderTree();
+      updateCount();
+    });
+
+    btnNone.addEventListener("click", function () {
+      state.checked = {};
+      renderTree();
+      updateCount();
+    });
+
+    var actions2 = document.createElement("div");
+    actions2.className = "formrow";
+    actions2.style.marginTop = "14px";
+    var saveRoots = document.createElement("button");
+    saveRoots.className = "btn btn--primary";
+    saveRoots.type = "button";
+    saveRoots.textContent = "Сохранить доступы";
+    saveRoots.addEventListener("click", function () {
+      var checked = selectedRoots();
+      /* оставить только верхние: потомки уже покрыты родителем */
+      var roots = checked.filter(function (p) {
+        return !checked.some(function (q) {
+          return q !== p && p.indexOf(q + "/") === 0;
+        });
+      });
+      post("/api/admin/users", { action: "update", id: u.id, roots: roots })
+        .then(function (d) {
+          state.users = d.users || state.users;
+          toast("Доступы сохранены");
+        }).catch(function (e) { toast(e.message, "err"); });
+    });
+    actions2.appendChild(saveRoots);
+    rootsPanel.appendChild(actions2);
+
+    el.editor.appendChild(rootsPanel);
+
+    renderTree();
+  }
+
+  /* ---------------------------------------------------------------- tree */
+  function loadTree(parent) {
+    if (state.tree[parent]) { renderTree(); return; }
+    api("/api/admin/tree?parent=" + encodeURIComponent(parent)).then(function (d) {
+      state.tree[parent] = d.folders || [];
+      state.open[parent] = true;
+      renderTree();
+    }).catch(function (e) { toast(e.message, "err"); });
+  }
+
+  /* Путь уже покрыт отмеченным родителем? Возвращает предка или null. */
+  function coveredBy(path) {
+    var parts = path.split("/");
+    for (var i = parts.length - 1; i >= 1; i--) {
+      var p = parts.slice(0, i).join("/");
+      if (state.checked[p]) { return p; }
+    }
+    return null;
+  }
+
+  function selectedRoots() {
+    return Object.keys(state.checked).filter(function (k) { return state.checked[k]; });
+  }
+
+  function updateCount() {
+    var el2 = document.getElementById("roots-count");
+    if (!el2) { return; }
+    var n = selectedRoots().length;
+    if (!n) { el2.textContent = "ничего не выбрано — доступа нет"; }
+    else if (n === 1) { el2.textContent = "выбран 1 каталог (со всеми подпапками)"; }
+    else { el2.textContent = "выбрано " + n + " каталога (со всеми подпапками)"; }
+  }
+
+  function renderTree() {
+    var host = document.getElementById("roottree");
+    if (!host) { return; }
+    host.textContent = "";
+
+    var u = findUser(state.selected);
+    var disabled = u && u.is_admin;
+
+    function node(path, level) {
+      var row = document.createElement("div");
+      row.className = "rootline rootline--lvl" + Math.min(level, 3);
+
+      var isOpen = !!state.open[path];
+      var toggle = document.createElement("span");
+      toggle.className = "roottree__toggle";
+      toggle.textContent = isOpen ? "▾" : "▸";
+      toggle.addEventListener("click", function () {
+        if (isOpen) { state.open[path] = false; renderTree(); }
+        else { loadTree(path); }
+      });
+      row.appendChild(toggle);
+
+      var box = document.createElement("input");
+      box.type = "checkbox";
+      var cov = coveredBy(path);
+      box.checked = !!state.checked[path] || !!cov;
+      box.disabled = !!disabled || !!cov;
+      if (cov) {
+        box.title = "входит в выбранный каталог " + cov;
+        row.className += " rootline--covered";
+      }
+      box.addEventListener("change", function () {
+        if (box.checked) { state.checked[path] = true; }
+        else { delete state.checked[path]; }
+        updateCount();
+      });
+      row.appendChild(box);
+
+      var name = document.createElement("span");
+      name.className = "rootline__name";
+      name.textContent = path.split("/").pop() || path;
+      name.title = path;
+      row.appendChild(name);
+
+      if (level <= 1) {
+        var code = document.createElement("code");
+        code.textContent = path;
+        row.appendChild(code);
+      }
+      host.appendChild(row);
+
+      if (isOpen && state.tree[path]) {
+        state.tree[path].forEach(function (child) { node(child, level + 1); });
+      }
+    }
+
+    var parents = Object.keys(state.tree);
+    if (!parents.length) {
+      var loading = document.createElement("div");
+      loading.className = "notice";
+      loading.textContent = "Загрузка…";
+      host.appendChild(loading);
+      return;
+    }
+    (state.tree[""] || []).forEach(function (p) { node(p, 1); });
+    updateCount();
+  }
+})();

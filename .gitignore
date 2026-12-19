@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Данные и кэш приложения
+/data/
+/cache/
+*.db
+*.db-wal
+*.db-shm
+
+# Локальные настройки
+.env
+*.local
+
+# Служебное
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

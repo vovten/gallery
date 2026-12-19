@@ -1,0 +1,780 @@
+(function () {
+  "use strict";
+
+  var el = {
+    grid: document.getElementById("grid"),
+    folders: document.getElementById("folders"),
+    crumbs: document.getElementById("crumbs"),
+    timeline: document.getElementById("timeline"),
+    months: document.getElementById("months"),
+    status: document.getElementById("status"),
+    search: document.getElementById("search"),
+    searchForm: document.getElementById("searchForm"),
+    sort: document.getElementById("sort"),
+    rescan: document.getElementById("rescan"),
+    more: document.getElementById("more"),
+    scanbar: document.getElementById("scanbar"),
+    scanText: document.getElementById("scanText"),
+    scanFill: document.getElementById("scanFill"),
+    lightbox: document.getElementById("lightbox"),
+    lbImg: document.getElementById("lbImg"),
+    lbMeta: document.getElementById("lbMeta"),
+    lbClose: document.getElementById("lbClose"),
+    lbPrev: document.getElementById("lbPrev"),
+    lbNext: document.getElementById("lbNext"),
+    lbShare: document.getElementById("lbShare"),
+    share: document.getElementById("share"),
+    shareCard: document.querySelector(".share__card"),
+    shareClose: document.getElementById("shareClose"),
+    shareTitle: document.getElementById("shareTitle"),
+    shareThumb: document.getElementById("shareThumb"),
+    shareUrl: document.getElementById("shareUrl"),
+    shareCopy: document.getElementById("shareCopy"),
+    shareHint: document.getElementById("shareHint"),
+    shareTargets: document.getElementById("shareTargets"),
+    shareNative: document.getElementById("shareNative"),
+    shareRevoke: document.getElementById("shareRevoke"),
+    whoami: document.getElementById("whoami"),
+    adminlink: document.getElementById("adminlink"),
+    logout: document.getElementById("logout"),
+    sidebar: document.getElementById("sidebar"),
+    foldersToggle: document.getElementById("foldersToggle"),
+    foldersShow: document.getElementById("foldersShow")
+  };
+
+  var state = {
+    dir: "",
+    q: "",
+    sort: "taken_desc",
+    year: "",
+    month: "",
+    offset: 0,
+    limit: 120,
+    total: 0,
+    items: [],
+    loading: false,
+    pendingReset: null,
+    timeline: null
+  };
+
+  var MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+    "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+
+  var scanTimer = null;
+
+  /* ------------------------------------------------------ сворачивание панели */
+  var SIDEBAR_KEY = "gallery.sidebar";
+
+  function setSidebarCollapsed(collapsed, remember) {
+    document.body.classList.toggle("sidebar-collapsed", collapsed);
+    el.foldersShow.hidden = !collapsed;
+    el.foldersToggle.title = collapsed ? "Показать папки (Ctrl+B)" : "Свернуть папки (Ctrl+B)";
+    el.foldersToggle.setAttribute("aria-label", collapsed ? "Показать папки" : "Свернуть папки");
+    if (remember) {
+      try { localStorage.setItem(SIDEBAR_KEY, collapsed ? "1" : "0"); } catch (e) {}
+    }
+  }
+
+  function toggleSidebar() {
+    setSidebarCollapsed(!document.body.classList.contains("sidebar-collapsed"), true);
+  }
+
+  function initSidebar() {
+    var saved = null;
+    try { saved = localStorage.getItem(SIDEBAR_KEY); } catch (e) {}
+    setSidebarCollapsed(saved === "1", false);
+
+    el.foldersToggle.addEventListener("click", toggleSidebar);
+    el.foldersShow.addEventListener("click", toggleSidebar);
+    // Клик по заголовку «ПАПКИ» — тоже сворачивает: привычная зона.
+    var title = el.sidebar.querySelector(".sidebar__title");
+    if (title) { title.addEventListener("click", toggleSidebar); }
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "b" && (e.ctrlKey || e.metaKey) && !e.altKey) {
+        e.preventDefault();
+        toggleSidebar();
+      }
+    });
+  }
+
+  function api(url) {
+    return fetch(url, { credentials: "same-origin", headers: { "Accept": "application/json" } })
+      .then(function (r) {
+        if (r.status === 401) {
+          location.href = "/login?next=" + encodeURIComponent(location.pathname + location.hash);
+          throw new Error("unauthorized");
+        }
+        if (!r.ok) { throw new Error("HTTP " + r.status); }
+        return r.json();
+      });
+  }
+
+  function fmtSize(bytes) {
+    var units = ["Б", "КБ", "МБ", "ГБ"];
+    var i = 0;
+    while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
+    return bytes.toFixed(i === 0 ? 0 : 1) + " " + units[i];
+  }
+
+  function fmtDate(ts) {
+    var d = new Date(ts * 1000);
+    return d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" });
+  }
+
+  /* ------------------------------------------------------------- folders */
+  function renderFolders(data) {
+    el.folders.textContent = "";
+    if (state.dir) {
+      el.folders.appendChild(makeFolder({
+        name: "← Наверх",
+        path: parentOf(state.dir),
+        count: "",
+        up: true
+      }));
+      el.folders.appendChild(makeFolder({
+        name: "Вся папка (рекурсивно)",
+        path: state.dir,
+        count: "",
+        self: true
+      }));
+    }
+    (data.folders || []).forEach(function (f) {
+      el.folders.appendChild(makeFolder({
+        name: f.name,
+        path: f.path,
+        count: f.count
+      }));
+    });
+    if (!el.folders.children.length) {
+      var empty = document.createElement("div");
+      empty.className = "folder";
+      empty.style.color = "var(--muted)";
+      empty.style.cursor = "default";
+      empty.textContent = "Нет папок с фото";
+      el.folders.appendChild(empty);
+    }
+  }
+
+  function parentOf(path) {
+    var idx = path.lastIndexOf("/");
+    return idx > 0 ? path.slice(0, idx) : "";
+  }
+
+  function makeFolder(opt) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "folder" + (opt.up ? " folder--up" : "") +
+      (opt.self ? " folder--active" : "");
+    var icon = document.createElement("span");
+    icon.className = "folder__icon";
+    icon.textContent = opt.up ? "↰" : "📁";
+    var name = document.createElement("span");
+    name.className = "folder__name";
+    name.textContent = opt.name;
+    name.title = opt.path || opt.name;
+    b.appendChild(icon);
+    b.appendChild(name);
+    if (opt.count !== "" && opt.count !== undefined) {
+      var c = document.createElement("span");
+      c.className = "folder__count";
+      c.textContent = opt.count;
+      b.appendChild(c);
+    }
+    b.addEventListener("click", function () {
+      state.dir = opt.path || "";
+      state.year = "";
+      state.month = "";
+      refreshAll();
+    });
+    return b;
+  }
+
+  function loadFolders() {
+    var url = "/api/folders";
+    if (state.dir) { url += "?parent=" + encodeURIComponent(state.dir); }
+    api(url).then(renderFolders).catch(function () {});
+  }
+
+  /* -------------------------------------------------------------- crumbs */
+  function renderCrumbs() {
+    el.crumbs.textContent = "";
+    var root = document.createElement("button");
+    root.type = "button";
+    root.textContent = "Все фото";
+    root.addEventListener("click", function () {
+      state.dir = "";
+      refreshAll();
+    });
+    el.crumbs.appendChild(root);
+
+    if (state.dir) {
+      var parts = state.dir.split("/").filter(Boolean);
+      var acc = "";
+      parts.forEach(function (p) {
+        acc += "/" + p;
+        var sep = document.createElement("span");
+        sep.textContent = "›";
+        el.crumbs.appendChild(sep);
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = p;
+        var target = acc;
+        btn.addEventListener("click", function () {
+          state.dir = target;
+          refreshAll();
+        });
+        el.crumbs.appendChild(btn);
+      });
+    }
+
+    if (state.year) {
+      var sepY = document.createElement("span");
+      sepY.textContent = "·";
+      el.crumbs.appendChild(sepY);
+      var yBtn = document.createElement("button");
+      yBtn.type = "button";
+      yBtn.textContent = state.year;
+      yBtn.addEventListener("click", function () {
+        state.month = "";
+        refreshAll();
+      });
+      el.crumbs.appendChild(yBtn);
+
+      if (state.month) {
+        var sepM = document.createElement("span");
+        sepM.textContent = "›";
+        el.crumbs.appendChild(sepM);
+        var mBtn = document.createElement("button");
+        mBtn.type = "button";
+        mBtn.textContent = MONTHS[parseInt(state.month, 10) - 1];
+        mBtn.addEventListener("click", function () {
+          state.month = "";
+          refreshAll();
+        });
+        el.crumbs.appendChild(mBtn);
+      }
+    }
+  }
+
+  function fmtNum(n) {
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  }
+
+  /* -------------------------------------------------------------- timeline */
+  function loadTimeline() {
+    var url = "/api/timeline";
+    var qs = [];
+    if (state.dir) { qs.push("dir=" + encodeURIComponent(state.dir)); }
+    if (state.q) { qs.push("q=" + encodeURIComponent(state.q)); }
+    if (qs.length) { url += "?" + qs.join("&"); }
+    api(url).then(function (data) {
+      state.timeline = data;
+      renderTimeline();
+      renderMonths();
+    }).catch(function () {});
+  }
+
+  function currentYear() {
+    if (!state.timeline || !state.year) { return null; }
+    var y = parseInt(state.year, 10);
+    var found = null;
+    (state.timeline.years || []).forEach(function (e) {
+      if (e.year === y) { found = e; }
+    });
+    return found;
+  }
+
+  function renderTimeline() {
+    el.timeline.textContent = "";
+    var years = (state.timeline && state.timeline.years) || [];
+    if (!years.length) { return; }
+
+    var all = document.createElement("button");
+    all.type = "button";
+    all.className = "year" + (state.year ? "" : " year--active");
+    var allLabel = document.createElement("span");
+    allLabel.className = "year__label";
+    allLabel.textContent = "Все";
+    var allCount = document.createElement("span");
+    allCount.className = "year__count";
+    allCount.textContent = fmtNum((state.timeline && state.timeline.total) || 0);
+    all.appendChild(allLabel);
+    all.appendChild(allCount);
+    all.addEventListener("click", function () {
+      state.year = "";
+      state.month = "";
+      refreshAll();
+    });
+    el.timeline.appendChild(all);
+
+    years.forEach(function (e) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "year" + (String(e.year) === state.year ? " year--active" : "");
+      var label = document.createElement("span");
+      label.className = "year__label";
+      label.textContent = e.year;
+      var cnt = document.createElement("span");
+      cnt.className = "year__count";
+      cnt.textContent = fmtNum(e.count);
+      b.appendChild(label);
+      b.appendChild(cnt);
+      b.addEventListener("click", function () {
+        if (state.year === String(e.year)) {
+          state.year = "";
+          state.month = "";
+        } else {
+          state.year = String(e.year);
+          state.month = "";
+        }
+        refreshAll();
+      });
+      el.timeline.appendChild(b);
+    });
+  }
+
+  function renderMonths() {
+    el.months.textContent = "";
+    var ent = currentYear();
+    if (!ent) { return; }
+
+    var allBtn = document.createElement("button");
+    allBtn.type = "button";
+    allBtn.className = "month" + (state.month ? "" : " month--active");
+    var allName = document.createElement("span");
+    allName.className = "month__name";
+    allName.textContent = "Весь " + ent.year;
+    var allCnt = document.createElement("span");
+    allCnt.className = "month__count";
+    allCnt.textContent = fmtNum(ent.count);
+    allBtn.appendChild(allName);
+    allBtn.appendChild(allCnt);
+    allBtn.addEventListener("click", function () {
+      state.month = "";
+      refreshAll();
+    });
+    el.months.appendChild(allBtn);
+
+    (ent.months || []).forEach(function (m) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.disabled = m.count === 0;
+      b.className = "month" + (String(m.month) === state.month ? " month--active" : "");
+      var name = document.createElement("span");
+      name.className = "month__name";
+      name.textContent = MONTHS[m.month - 1];
+      var cnt = document.createElement("span");
+      cnt.className = "month__count";
+      cnt.textContent = m.count ? fmtNum(m.count) : "—";
+      b.appendChild(name);
+      b.appendChild(cnt);
+      b.addEventListener("click", function () {
+        var val = String(m.month);
+        state.month = state.month === val ? "" : val;
+        refreshAll();
+      });
+      el.months.appendChild(b);
+    });
+  }
+
+  function loadPhotos(reset) {
+    // Раньше быстрый клик по фильтру (год → месяц) молча терялся:
+    // запрос ещё летел, второй клик отбрасывался. Теперь запомним
+    // последнюю просьбу и выполним её сразу после текущего ответа.
+    if (state.loading) {
+      state.pendingReset = state.pendingReset || reset;
+      return;
+    }
+    if (reset) {
+      state.offset = 0;
+      state.items = [];
+      el.grid.textContent = "";
+    }
+    state.loading = true;
+    el.status.textContent = "Загрузка…";
+
+    var url = "/api/photos?limit=" + state.limit +
+      "&offset=" + state.offset +
+      "&sort=" + encodeURIComponent(state.sort);
+    if (state.dir) { url += "&dir=" + encodeURIComponent(state.dir); }
+    if (state.q) { url += "&q=" + encodeURIComponent(state.q); }
+    if (state.year) { url += "&year=" + encodeURIComponent(state.year); }
+    if (state.month) { url += "&month=" + encodeURIComponent(state.month); }
+
+    api(url).then(function (data) {
+      state.total = data.total;
+      var added = data.photos || [];
+      var base = state.items.length;
+      state.items = state.items.concat(added);
+      state.offset = state.items.length;
+      added.forEach(function (p, i) { appendTile(p, base + i); });
+      renderCrumbs();
+      el.status.textContent = state.total
+        ? "Найдено: " + state.total + " · показано " + state.items.length
+        : "Ничего не найдено";
+      el.more.hidden = state.items.length >= state.total;
+      if (reset) { el.grid.scrollIntoView({ block: "nearest" }); }
+    }).catch(function (err) {
+      el.status.textContent = "Ошибка загрузки: " +
+        ((err && err.message) || "сервер не ответил") + " — попробуйте ещё раз";
+    }).then(function () {
+      state.loading = false;
+      if (state.pendingReset !== null) {
+        var again = state.pendingReset;
+        state.pendingReset = null;
+        loadPhotos(again);
+      }
+    });
+  }
+
+  function appendTile(p, index) {
+    var tile = document.createElement("div");
+    tile.className = "tile";
+    tile.title = p.name + " · " + fmtSize(p.size) + " · " + fmtDate(p.ts);
+
+    var img = document.createElement("img");
+    img.loading = "lazy";
+    img.alt = p.name;
+    img.src = "/img/thumb/?p=" + encodeURIComponent(p.path);
+
+    img.addEventListener("error", function () {
+      img.remove();
+      var fb = document.createElement("div");
+      fb.className = "tile__fallback";
+      fb.textContent = p.name;
+      tile.appendChild(fb);
+    });
+
+    tile.appendChild(img);
+
+    var nm = document.createElement("div");
+    nm.className = "tile__name";
+    nm.textContent = p.name;
+    tile.appendChild(nm);
+
+    tile.addEventListener("click", function () { openLightbox(index); });
+
+    el.grid.appendChild(tile);
+  }
+
+  /* ------------------------------------------------------------ lightbox */
+  function openLightbox(index) {
+    el.lightbox.hidden = false;
+    el.lightbox.dataset.index = String(index);
+    showLightbox(index);
+  }
+
+  function showLightbox(index) {
+    var item = state.items[index];
+    if (!item) { return; }
+    el.lightbox.dataset.index = String(index);
+    el.lbImg.src = "/img/preview/?p=" + encodeURIComponent(item.path);
+    el.lbMeta.textContent = item.name + " · " + fmtSize(item.size) +
+      " · " + fmtDate(item.ts) + " (" + (index + 1) + "/" + state.items.length + ")";
+    el.lbPrev.style.visibility = index > 0 ? "visible" : "hidden";
+    el.lbNext.style.visibility = index < state.items.length - 1 ? "visible" : "hidden";
+  }
+
+  function closeLightbox() {
+    el.lightbox.hidden = true;
+    el.lbImg.removeAttribute("src");
+    closeShare();
+  }
+
+  /* --------------------------------------------------------------- share */
+  var shareState = { url: "", token: "", item: null };
+
+  function shareHint(text, kind) {
+    el.shareHint.textContent = text || "";
+    el.shareHint.className = "share__hint" + (kind ? " share__hint--" + kind : "");
+  }
+
+  function shareTargets(link, title) {
+    var u = encodeURIComponent(link);
+    var t = encodeURIComponent(title);
+    var both = encodeURIComponent(title + " " + link);
+    return [
+      { label: "Telegram", glyph: "✈️", href: "https://t.me/share/url?url=" + u + "&text=" + t },
+      { label: "WhatsApp", glyph: "💬", href: "https://wa.me/?text=" + both },
+      { label: "Viber", glyph: "📞", href: "viber://forward?text=" + both },
+      { label: "ВКонтакте", glyph: "🅥", href: "https://vk.com/share.php?url=" + u + "&title=" + t },
+      { label: "Одноклассники", glyph: "🟠", href: "https://connect.ok.ru/offer?url=" + u + "&title=" + t },
+      { label: "E-mail", glyph: "✉️", href: "mailto:?subject=" + t + "&body=" + both }
+    ];
+  }
+
+  function renderShareTargets(link, title) {
+    el.shareTargets.innerHTML = "";
+    shareTargets(link, title).forEach(function (t) {
+      var a = document.createElement("a");
+      a.className = "share__tile";
+      a.href = t.href;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      var g = document.createElement("span");
+      g.textContent = t.glyph;
+      var n = document.createElement("span");
+      n.textContent = t.label;
+      a.appendChild(g);
+      a.appendChild(n);
+      el.shareTargets.appendChild(a);
+    });
+  }
+
+  function openShare() {
+    var idx = parseInt(el.lightbox.dataset.index || "0", 10);
+    var item = state.items[idx];
+    if (!item) { return; }
+    shareState.item = item;
+    el.share.hidden = false;
+    el.shareUrl.value = "";
+    shareHint("Готовлю ссылку…");
+    el.shareThumb.innerHTML = "";
+    var img = document.createElement("img");
+    img.src = "/img/preview/?p=" + encodeURIComponent(item.path);
+    img.alt = "";
+    el.shareThumb.appendChild(img);
+    el.shareTitle.textContent = item.name;
+    el.shareRevoke.hidden = true;
+    el.shareNative.hidden = !(navigator.share);
+
+    fetch("/api/share", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ p: item.path })
+    }).then(function (r) {
+      if (!r.ok) { throw new Error("HTTP " + r.status); }
+      return r.json();
+    }).then(function (d) {
+      shareState.url = d.url;
+      shareState.token = d.token;
+      el.shareUrl.value = d.url;
+      renderShareTargets(d.url, item.name);
+      el.shareRevoke.hidden = false;
+      var days = Math.max(1, Math.round((d.expires - Date.now() / 1000) / 86400));
+      shareHint("Ссылка работает без входа, срок — " + days + " дн.");
+    }).catch(function () {
+      shareHint("Не удалось создать ссылку", "err");
+    });
+  }
+
+  function closeShare() {
+    if (el.share.hidden) { return; }
+    el.share.hidden = true;
+    el.shareThumb.innerHTML = "";
+    shareState.url = "";
+  }
+
+  function copyShareLink() {
+    if (!shareState.url) { return; }
+    var done = function () { shareHint("Ссылка скопирована", "ok"); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(shareState.url).then(done).catch(fallbackCopy);
+      return;
+    }
+    fallbackCopy();
+
+    function fallbackCopy() {
+      el.shareUrl.focus();
+      el.shareUrl.removeAttribute("readonly");
+      el.shareUrl.select();
+      try { el.shareUrl.setSelectionRange(0, el.shareUrl.value.length); } catch (e) { /* ignore */ }
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+      el.shareUrl.setAttribute("readonly", "readonly");
+      if (ok) { done(); } else { el.shareUrl.select(); shareHint("Выделено — нажмите Ctrl+C", "err"); }
+    }
+  }
+
+  function step(delta) {
+    var idx = parseInt(el.lightbox.dataset.index || "0", 10);
+    var next = idx + delta;
+    if (next < 0 || next >= state.items.length) {
+      if (delta > 0 && state.items.length < state.total) {
+        loadPhotos(false);
+        setTimeout(function () { showLightbox(idx); }, 700);
+      }
+      return;
+    }
+    showLightbox(next);
+    el.lbImg.scrollIntoView({ block: "nearest" });
+  }
+
+  /* ---------------------------------------------------------------- scan */
+  function pollScan() {
+    api("/api/scan").then(function (s) {
+      if (s.running) {
+        el.scanbar.hidden = false;
+        el.scanText.textContent = "Сканирование: " + s.seen + " файлов · " +
+          (s.added + s.updated) + " в базе";
+        el.scanFill.style.width = "100%";
+        scanTimer = setTimeout(pollScan, 1500);
+      } else {
+        el.scanbar.hidden = true;
+        clearTimeout(scanTimer);
+        loadFolders();
+        loadPhotos(true);
+      }
+    }).catch(function () {
+      scanTimer = setTimeout(pollScan, 3000);
+    });
+  }
+
+  /* -------------------------------------------------------------- eventos */
+  el.searchForm.addEventListener("submit", function (e) {
+    e.preventDefault();
+    state.q = el.search.value.trim();
+    state.year = "";
+    state.month = "";
+    refreshAll();
+  });
+
+  el.search.addEventListener("input", function () {
+    if (!el.search.value.trim() && state.q) {
+      state.q = "";
+      state.year = "";
+      state.month = "";
+      refreshAll();
+    }
+  });
+
+  el.sort.addEventListener("change", function () {
+    state.sort = el.sort.value;
+    loadPhotos(true);
+  });
+
+  el.more.addEventListener("click", function () { loadPhotos(false); });
+
+  el.rescan.addEventListener("click", function () {
+    el.rescan.disabled = true;
+    fetch("/api/scan", { method: "POST" }).then(function () {
+      el.rescan.disabled = false;
+      el.scanbar.hidden = false;
+      el.scanText.textContent = "Запущено сканирование…";
+      pollScan();
+    }).catch(function () {
+      el.rescan.disabled = false;
+    });
+  });
+
+  el.lbClose.addEventListener("click", closeLightbox);
+  el.lbPrev.addEventListener("click", function () { step(-1); });
+  el.lbNext.addEventListener("click", function () { step(1); });
+  el.lbShare.addEventListener("click", openShare);
+  el.shareClose.addEventListener("click", closeShare);
+  el.shareCopy.addEventListener("click", copyShareLink);
+  el.shareUrl.addEventListener("click", function () { el.shareUrl.select(); });
+  el.share.addEventListener("click", function (e) {
+    if (e.target === el.share) { closeShare(); }
+  });
+  el.shareNative.addEventListener("click", function () {
+    var item = shareState.item;
+    if (!item || !navigator.share) { return; }
+    var url = shareState.url || location.href;
+    navigator.share({ title: item.name, text: item.name, url: url })
+      .then(function () { shareHint("Отправлено", "ok"); })
+      .catch(function () { /* пользователь отменил — молчим */ });
+  });
+  el.shareRevoke.addEventListener("click", function () {
+    if (!shareState.token) { return; }
+    fetch("/api/share", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revoke: shareState.token })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.revoked) { shareHint("Ссылка уже неактуальна", "err"); return; }
+      shareState.url = "";
+      shareState.token = "";
+      el.shareUrl.value = "";
+      el.shareTargets.innerHTML = "";
+      el.shareRevoke.hidden = true;
+      shareHint("Ссылка удалена", "ok");
+    }).catch(function () { shareHint("Не удалось удалить", "err"); });
+  });
+  el.lightbox.addEventListener("click", function (e) {
+    if (e.target === el.lightbox) { closeLightbox(); }
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (!el.share.hidden) {
+      if (e.key === "Escape") { closeShare(); }
+      return;
+    }
+    if (el.lightbox.hidden) { return; }
+    if (e.key === "Escape") { closeLightbox(); }
+    if (e.key === "ArrowLeft") { step(-1); }
+    if (e.key === "ArrowRight") { step(1); }
+    if (e.key === "s" || e.key === "S" || e.key === "ы" || e.key === "Ы") { openShare(); }
+  });
+
+  /* ------------------------------------------------------------ hash sync */
+  function readHash() {
+    var h = (location.hash || "").replace(/^#/, "");
+    if (!h) { return {}; }
+    var out = {};
+    h.split("&").forEach(function (kv) {
+      var i = kv.indexOf("=");
+      if (i > 0) { out[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); }
+    });
+    return out;
+  }
+
+  function writeHash() {
+    var parts = [];
+    if (state.dir) { parts.push("dir=" + encodeURIComponent(state.dir)); }
+    if (state.q) { parts.push("q=" + encodeURIComponent(state.q)); }
+    if (state.year) { parts.push("year=" + state.year); }
+    if (state.month) { parts.push("month=" + state.month); }
+    var next = parts.length ? "#" + parts.join("&") : "";
+    if (location.hash !== next) {
+      history.replaceState(null, "", location.pathname + location.search + next);
+    }
+  }
+
+  function applyHash() {
+    var h = readHash();
+    state.dir = h.dir || "";
+    state.q = h.q || "";
+    state.year = h.year || "";
+    state.month = h.month || "";
+    el.search.value = state.q;
+  }
+
+  function refreshAll() {
+    state.offset = 0;
+    writeHash();
+    renderTimeline();
+    renderMonths();
+    loadFolders();
+    loadTimeline();
+    renderCrumbs();
+    loadPhotos(true);
+  }
+
+  el.logout.addEventListener("click", function () {
+    fetch("/api/logout", { method: "POST", credentials: "same-origin" })
+      .then(function () { location.href = "/login"; });
+  });
+
+  /* ----------------------------------------------------------------- init */
+  api("/api/me").then(function (d) {
+    if (d.user) {
+      el.whoami.textContent = d.user.username;
+      if (d.user.is_admin) {
+        el.adminlink.hidden = false;
+        el.rescan.hidden = false;
+      }
+    }
+  }).catch(function () {});
+
+  applyHash();
+  initSidebar();
+  loadFolders();
+  loadTimeline();
+  renderCrumbs();
+  loadPhotos(true);
+  pollScan();
+})();

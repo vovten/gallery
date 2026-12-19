@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Админка · Фото</title>
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/auth.css">
+</head>
+<body class="admin">
+<header class="admintop">
+  <a class="btn" href="/">← К фото</a>
+  <div class="admintop__title">Пользователи и доступы</div>
+  <span class="admintop__user" id="me"></span>
+  <button class="btn" id="logout">Выйти</button>
+</header>
+
+<main class="adminwrap">
+  <aside class="userlist">
+    <div class="userlist__title">Пользователи</div>
+    <div id="userlist"></div>
+    <div class="sep"></div>
+    <button class="btn btn--primary" id="newuser" style="width:100%">+ Новый пользователь</button>
+  </aside>
+
+  <section id="editor">
+    <div class="notice">Выберите пользователя слева или создайте нового.</div>
+  </section>
+</main>
+
+<script src="/admin.js"></script>
+</body>
+</html>

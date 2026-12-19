@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Фотографии</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand__logo" aria-hidden="true">📷</span>
+      <span class="brand__name">Фотографии</span>
+    </div>
+    <form id="searchForm" class="search" autocomplete="off">
+      <input id="search" class="search__input" type="search" placeholder="Поиск по имени файла…">
+    </form>
+    <div class="topbar__right">
+      <select id="sort" class="select" title="Сортировка">
+        <option value="taken_desc">Сначала новые</option>
+        <option value="taken_asc">Сначала старые</option>
+        <option value="name_asc">По имени</option>
+        <option value="size_desc">По размеру</option>
+      </select>
+      <button id="rescan" class="btn btn--ghost" title="Пересканировать" hidden>↻</button>
+      <a id="adminlink" class="btn btn--ghost" href="/admin" title="Пользователи" hidden>⚙</a>
+      <span id="whoami" class="whoami"></span>
+      <button id="logout" class="btn btn--ghost" title="Выйти">Выйти</button>
+    </div>
+  </header>
+
+  <div id="scanbar" class="scanbar" hidden>
+    <div class="scanbar__text" id="scanText">Идёт сканирование…</div>
+    <div class="scanbar__bar"><div class="scanbar__fill" id="scanFill"></div></div>
+  </div>
+
+  <main class="layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar__head">
+        <span class="sidebar__title">Папки</span>
+        <button id="foldersToggle" class="sidebar__toggle" type="button"
+                title="Свернуть папки (Ctrl+B)" aria-label="Свернуть папки">‹</button>
+      </div>
+      <nav class="folders" id="folders"></nav>
+    </aside>
+    <button id="foldersShow" class="folders-show" type="button"
+            title="Показать папки (Ctrl+B)" aria-label="Показать папки" hidden>📁</button>
+
+    <section class="content">
+      <div class="crumbs" id="crumbs"></div>
+      <div class="timeline" id="timeline"></div>
+      <div class="months" id="months"></div>
+      <div class="gridstatus" id="status"></div>
+      <div class="grid" id="grid"></div>
+      <div class="gridactions">
+        <button id="more" class="btn" hidden>Показать ещё</button>
+      </div>
+    </section>
+  </main>
+
+  <div class="lightbox" id="lightbox" hidden>
+    <button class="lb__close" id="lbClose" aria-label="Закрыть">✕</button>
+    <button class="lb__nav lb__nav--prev" id="lbPrev" aria-label="Назад">‹</button>
+    <img class="lb__img" id="lbImg" alt="">
+    <button class="lb__nav lb__nav--next" id="lbNext" aria-label="Вперёд">›</button>
+    <div class="lb__bottom">
+      <div class="lb__meta" id="lbMeta"></div>
+      <div class="lb__actions">
+        <button class="lb__act" id="lbShare" type="button" title="Поделиться (S)">
+          <span aria-hidden="true">🔗</span> Поделиться
+        </button>
+      </div>
+    </div>
+
+    <div class="share" id="share" hidden>
+      <div class="share__card" role="dialog" aria-modal="true" aria-label="Поделиться фотографией">
+        <button class="share__close" id="shareClose" aria-label="Закрыть">✕</button>
+        <div class="share__title" id="shareTitle">Поделиться</div>
+        <div class="share__thumb" id="shareThumb"></div>
+        <div class="share__label">Ссылка на фото</div>
+        <div class="share__linkrow">
+          <input class="share__input" id="shareUrl" type="text" readonly>
+          <button class="btn share__copy" id="shareCopy" type="button">Копировать</button>
+        </div>
+        <div class="share__hint" id="shareHint"></div>
+        <div class="share__label">Отправить через</div>
+        <div class="share__grid" id="shareTargets"></div>
+        <div class="share__foot">
+          <button class="btn btn--ghost" id="shareNative" type="button" hidden>📲 Системное меню…</button>
+          <button class="btn btn--ghost" id="shareRevoke" type="button" hidden>Удалить ссылку</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

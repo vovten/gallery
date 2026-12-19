@@ -1,2 +1,102 @@
-# gallery
-A photo gallery for a home server. Scans the folders, sorts photos by the date they were taken, and lets you share a single shot with a link. Plain Python, no frameworks.
+# Photo Gallery
+
+Self-hosted photo gallery: scans a directory tree on a NAS/server, builds a SQLite
+index, and serves a fast web UI with folders, a year → month timeline, lightbox,
+per-user folder permissions and public share links.
+
+Written with the Python 3.12 standard library plus Pillow — no web framework,
+no ORM, no build step. The frontend is vanilla JS + CSS.
+
+## Features
+
+- **Incremental scanning** — unchanged files are skipped (keyed on path + mtime + size),
+  removed files are purged from the index. Progress is exposed over the API.
+- **Year/month timeline** — photos grouped by EXIF `DateTimeOriginal`, falling back to
+  file mtime. Twelve months always rendered so the grid never jumps.
+- **Thumbnails on demand** — 400 px for the grid, 1600 px for the lightbox, JPEG q82,
+  EXIF orientation applied. Cache key includes mtime, so editing a file invalidates it.
+- **HEIC/HEIF** support via `pillow-heif`.
+- **Authentication** — scrypt password hashing, session cookies (HttpOnly, SameSite=Lax),
+  per-user access limited to path prefixes, brute-force rate limiting.
+- **Admin panel** — create users, grant/revoke folder access with a tree picker.
+- **Share links** — a public `/share/<token>` page that opens without login, with
+  OpenGraph tags so messengers render a preview. TTL configurable, revocable, view counter.
+- **Progressive rendering** — bounded semaphore + `Image.draft()` keep memory flat
+  when the grid requests many large photos at once.
+
+## Quick start
+
+```bash
+docker build -t gallery:latest .
+docker run -d --name gallery \
+  -p 8091:80 \
+  -e ADMIN_USER=admin -e ADMIN_PASS='change-me' \
+  -e PHOTO_ROOTS=/photos \
+  -e SCAN_ON_START=0 \
+  -v /path/to/photos:/photos:ro \
+  -v ./data:/data \
+  -v ./cache:/cache \
+  gallery:latest
+```
+
+Open <http://localhost:8091> and log in. Press ↻ in the UI to run the first scan
+(or set `SCAN_ON_START=1` — see the memory note below).
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PHOTO_ROOTS` | `/photos` | Colon-separated list of roots to index |
+| `PHOTO_DB` | `/data/gallery.db` | SQLite index path |
+| `PHOTO_CACHE` | `/cache` | Thumbnail cache directory |
+| `PORT` | `80` | Listen port |
+| `THUMB_SIZE` | `400` | Grid thumbnail size |
+| `PREVIEW_SIZE` | `1600` | Lightbox preview size |
+| `SCAN_ON_START` | `1` | Run a scan at startup |
+| `RESCAN_SECONDS` | `0` | Periodic rescan interval (0 = off) |
+| `SHARE_TTL_DAYS` | `30` | Share link lifetime (0 = unlimited) |
+| `ADMIN_USER` / `ADMIN_PASS` | `admin` / generated | Bootstrap admin account |
+| `COOKIE_SECURE` | `0` | Set the session cookie `Secure` flag |
+| `TRUSTED_PROXIES` | `192.168.1.1` | Proxies whose `X-Real-IP` / `X-Forwarded-For` is trusted |
+
+> **Behind a reverse proxy**, the app sees every client as the proxy address. Set
+> `TRUSTED_PROXIES` to the proxy IP so the login rate limiter keys on the real client
+> IP instead of becoming a single global counter.
+
+> **`SCAN_ON_START=0` on small hosts.** Walking a large library (tens of thousands of
+> files, tens of GB) at boot can exceed available RAM on a low-memory NAS. Trigger the
+> scan manually from the UI instead.
+
+## API
+
+| Endpoint | Description |
+|---|---|
+| `GET /health` | Liveness + Pillow/HEIF availability (public, used by healthcheck) |
+| `GET /api/scan` | Scan progress |
+| `POST /api/scan` | Start a rescan |
+| `GET /api/stats` | Count, size, per-root breakdown |
+| `GET /api/timeline?dir&q` | Year → 12 months tree with counts |
+| `GET /api/folders?parent=` | Subfolders with photo counts |
+| `GET /api/photos?offset&limit&dir&q&sort&year&month` | Photo list |
+| `GET /img/thumb/?p=` | 400 px thumbnail |
+| `GET /img/preview/?p=` | 1600 px preview |
+| `GET /img/full/?p=` | Original file, supports `Range` |
+| `POST /api/share` | Create (or reuse) a public link for a photo |
+| `GET /share/<token>` | Public page, no login required |
+
+Sort orders: `taken_desc`, `taken_asc`, `name_asc`, `size_desc`.
+
+## Design notes
+
+- **Path safety** — `safe_path()` requires the resolved real path to sit under one of
+  the configured roots, so `/img/full/?p=/etc/passwd` returns 404. Permissions are
+  checked as path *prefixes*, not exact matches.
+- **Sessions** — only a SHA-256 hash of the token is stored in SQLite, never the token.
+- **Index** — a single `photos` table (`path` unique) plus `users`, `sessions`,
+  `user_roots`, `shares`. WAL mode, `check_same_thread=False` with a per-request connection.
+- **Corrupt files** — files that fail to decode render a placeholder with the filename
+  rather than breaking the grid.
+
+## License
+
+MIT
