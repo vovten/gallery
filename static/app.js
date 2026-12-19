@@ -73,7 +73,7 @@
     document.body.classList.toggle("folders-collapsed", collapsed);
     if (el.foldersToggle) {
       el.foldersToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
-      el.foldersToggle.title = collapsed ? "Показать папки (Ctrl+B)" : "Свернуть папки (Ctrl+B)";
+      el.foldersToggle.title = collapsed ? "Показать папки (Ctrl+B)" : "Скрыть папки (Ctrl+B)";
     }
     if (remember) {
       try { localStorage.setItem(FOLDERS_KEY, collapsed ? "1" : "0"); } catch (e) {}
@@ -87,7 +87,8 @@
   function initFoldersBar() {
     var saved = null;
     try { saved = localStorage.getItem(FOLDERS_KEY); } catch (e) {}
-    setFoldersCollapsed(saved === "1", false);
+    // по умолчанию папки скрыты: строка появляется только по кнопке 📁
+    setFoldersCollapsed(saved !== "0", false);
 
     if (el.foldersToggle) {
       el.foldersToggle.addEventListener("click", toggleFolders);

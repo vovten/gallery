@@ -158,6 +158,9 @@ body { display: flex; flex-direction: column; }
 }
 
 /* -------------------------------------------------- строка папок под поиском */
+/* По умолчанию папки скрыты целиком: раскрываются кнопкой 📁 в шапке. */
+body.folders-collapsed .folderbar { display: none; }
+
 .folderbar {
   display: flex;
   align-items: flex-start;
@@ -168,35 +171,26 @@ body { display: flex; flex-direction: column; }
   flex: 0 0 auto;
 }
 
-.folderbar__toggle {
-  flex: 0 0 auto;
+/* кнопка-папка в шапке, рядом с логотипом */
+.foldersBtn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 11px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--panel-2);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: border-color .15s, color .15s;
+  gap: 3px;
+  padding: 5px 7px;
+  flex: 0 0 auto;
 }
-.folderbar__toggle:hover { border-color: var(--accent); color: var(--accent); }
-.folderbar__icon { font-size: 14px; line-height: 1; }
-.folderbar__chev {
+.foldersBtn__icon { font-size: 15px; line-height: 1; }
+.foldersBtn__chev {
   display: inline-block;
-  transition: transform .18s ease;
   color: var(--muted);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1;
+  transition: transform .18s ease;
+  transform: rotate(-90deg);
 }
-/* свёрнуто: стрелка смотрит вправо, список исчезает */
-body.folders-collapsed .folderbar__chev { transform: rotate(-90deg); }
-body.folders-collapsed .folderbar__list { display: none; }
+/* раскрыто: стрелка смотрит вниз */
+body:not(.folders-collapsed) .foldersBtn__chev { transform: rotate(0deg); }
+body:not(.folders-collapsed) .foldersBtn { border-color: var(--accent); color: var(--accent); }
 
 /* список папок — горизонтальная лента, переносится по строкам */
 .folderbar__list {

@@ -6,12 +6,17 @@
   <title>Фотографии</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
-<body>
+<body class="folders-collapsed">
   <header class="topbar">
     <div class="brand">
       <span class="brand__logo" aria-hidden="true">📷</span>
       <span class="brand__name">Фотографии</span>
     </div>
+    <button id="foldersToggle" class="btn btn--ghost foldersBtn" type="button"
+            aria-expanded="false" aria-controls="folders" title="Показать папки (Ctrl+B)">
+      <span class="foldersBtn__icon" aria-hidden="true">📁</span>
+      <span class="foldersBtn__chev" aria-hidden="true">‹</span>
+    </button>
     <form id="searchForm" class="search" autocomplete="off">
       <div class="search__field">
         <button id="modeToggle" class="search__toggle" type="button"
@@ -34,14 +39,8 @@
     </div>
   </header>
 
-  <!-- папки живут отдельной строкой под поиском: сворачиваются целиком -->
+  <!-- папки: строка появляется только когда их раскрыли кнопкой 📁 сверху -->
   <div class="folderbar" id="folderbar">
-    <button id="foldersToggle" class="folderbar__toggle" type="button"
-            aria-expanded="true" title="Свернуть папки (Ctrl+B)">
-      <span class="folderbar__icon" aria-hidden="true">📁</span>
-      <span class="folderbar__label">Папки</span>
-      <span class="folderbar__chev" aria-hidden="true">‹</span>
-    </button>
     <nav class="folderbar__list" id="folders"></nav>
   </div>
 
