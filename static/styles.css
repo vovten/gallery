@@ -39,9 +39,10 @@ body { display: flex; flex-direction: column; }
 .brand__logo { font-size: 20px; }
 .brand__name { letter-spacing: -0.01em; white-space: nowrap; }
 
-.search { flex: 1 1 auto; max-width: 560px; }
+.search { flex: 1 1 auto; max-width: 560px; display: flex; gap: 6px; align-items: center; }
 .search__input {
   width: 100%;
+  flex: 1 1 auto;
   background: var(--panel-2);
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -51,6 +52,42 @@ body { display: flex; flex-direction: column; }
   outline: none;
 }
 .search__input:focus { border-color: var(--accent); }
+
+/* переключатель «имя / смысл» — виден только если сервис поиска жив */
+.search__mode {
+  flex: 0 0 auto;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: .02em;
+  padding: 9px 11px;
+  cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.search__mode:hover { color: var(--text); border-color: var(--accent); }
+.search__mode--on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #08110c;
+  font-weight: 600;
+}
+
+/* бейдж похожести в режиме смыслового поиска */
+.tile__score {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: rgba(0, 0, 0, .62);
+  color: #b8f5cf;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 6px;
+  border-radius: 6px;
+  pointer-events: none;
+}
 
 .topbar__right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 

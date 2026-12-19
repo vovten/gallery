@@ -10,6 +10,7 @@
     status: document.getElementById("status"),
     search: document.getElementById("search"),
     searchForm: document.getElementById("searchForm"),
+    searchMode: document.getElementById("searchMode"),
     sort: document.getElementById("sort"),
     rescan: document.getElementById("rescan"),
     more: document.getElementById("more"),
@@ -54,7 +55,9 @@
     items: [],
     loading: false,
     pendingReset: null,
-    timeline: null
+    timeline: null,
+    semantic: false,      // режим поиска: false = по имени файла, true = по смыслу
+    searchReady: false    // сервис поиска доступен, переключатель имеет смысл
   };
 
   var MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
@@ -394,11 +397,21 @@
     state.loading = true;
     el.status.textContent = "Загрузка…";
 
-    var url = "/api/photos?limit=" + state.limit +
-      "&offset=" + state.offset +
-      "&sort=" + encodeURIComponent(state.sort);
+    // в режиме смысла идём в другой эндпоинт и сортировка там не работает:
+    // порядок задаёт косинус
+    var useSem = state.semantic && state.q;
+    var url;
+    if (useSem) {
+      url = "/api/search?limit=" + state.limit +
+        "&offset=" + state.offset +
+        "&q=" + encodeURIComponent(state.q);
+    } else {
+      url = "/api/photos?limit=" + state.limit +
+        "&offset=" + state.offset +
+        "&sort=" + encodeURIComponent(state.sort);
+      if (state.q) { url += "&q=" + encodeURIComponent(state.q); }
+    }
     if (state.dir) { url += "&dir=" + encodeURIComponent(state.dir); }
-    if (state.q) { url += "&q=" + encodeURIComponent(state.q); }
     if (state.year) { url += "&year=" + encodeURIComponent(state.year); }
     if (state.month) { url += "&month=" + encodeURIComponent(state.month); }
 
@@ -410,14 +423,33 @@
       state.offset = state.items.length;
       added.forEach(function (p, i) { appendTile(p, base + i); });
       renderCrumbs();
-      el.status.textContent = state.total
-        ? "Найдено: " + state.total + " · показано " + state.items.length
-        : "Ничего не найдено";
-      el.more.hidden = state.items.length >= state.total;
+      if (useSem) {
+        // у смыслового поиска нет честного «всего» — это ранжирование.
+        // Показываем число выданных и намёк, что есть ещё.
+        var tail = data.truncated ? " · есть ещё" : "";
+        el.status.textContent = state.items.length
+          ? "По смыслу · показано " + state.items.length + tail
+          : "По смыслу ничего не нашлось";
+      } else {
+        el.status.textContent = state.total
+          ? "Найдено: " + state.total + " · показано " + state.items.length
+          : "Ничего не найдено";
+      }
+      el.more.hidden = useSem ? !data.truncated
+                             : (state.items.length >= state.total);
       if (reset) { el.grid.scrollIntoView({ block: "nearest" }); }
     }).catch(function (err) {
+      state.loading = false;
+      var msg = (err && err.message) || "сервер не ответил";
+      if (useSem && /50[03]/.test(msg)) {
+        el.status.textContent = "Сервис поиска по смыслу недоступен — ищу по имени";
+        state.semantic = false;
+        syncSearchMode();
+        loadPhotos(true);
+        return;
+      }
       el.status.textContent = "Ошибка загрузки: " +
-        ((err && err.message) || "сервер не ответил") + " — попробуйте ещё раз";
+        msg + " — попробуйте ещё раз";
     }).then(function () {
       state.loading = false;
       if (state.pendingReset !== null) {
@@ -447,6 +479,15 @@
     });
 
     tile.appendChild(img);
+
+    // в режиме поиска по смыслу показываем относительную похожесть:
+    // сырой косинус SigLIP (0.12–0.17) человеку ничего не говорит
+    if (state.semantic && p.score) {
+      var badge = document.createElement("div");
+      badge.className = "tile__score";
+      badge.textContent = Math.round(p.score) + "%";
+      tile.appendChild(badge);
+    }
 
     var nm = document.createElement("div");
     nm.className = "tile__name";
@@ -631,6 +672,24 @@
     refreshAll();
   });
 
+  if (el.searchMode) {
+    el.searchMode.addEventListener("click", function () {
+      state.semantic = !state.semantic;
+      syncSearchMode();
+      if (state.q) { refreshAll(); } else { el.search.focus(); }
+    });
+  }
+
+  function syncSearchMode() {
+    if (!el.searchMode) { return; }
+    el.searchMode.hidden = !state.searchReady;
+    el.searchMode.textContent = state.semantic ? "смысл" : "имя";
+    el.searchMode.classList.toggle("search__mode--on", !!state.semantic);
+    el.search.placeholder = state.semantic
+      ? "Опишите, что на фото…"
+      : "Поиск по имени файла…";
+  }
+
   el.search.addEventListener("input", function () {
     if (!el.search.value.trim() && state.q) {
       state.q = "";
@@ -768,6 +827,8 @@
         el.rescan.hidden = false;
       }
     }
+    state.searchReady = !!d.search;
+    syncSearchMode();
   }).catch(function () {});
 
   applyHash();

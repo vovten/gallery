@@ -9,6 +9,8 @@ import secrets
 import sqlite3
 import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -38,6 +40,16 @@ CACHE_DIR = os.environ.get("PHOTO_CACHE", "/cache")
 THUMB_SIZE = int(os.environ.get("THUMB_SIZE", "400"))
 PREVIEW_SIZE = int(os.environ.get("PREVIEW_SIZE", "1600"))
 PORT = int(os.environ.get("PORT", "80"))
+
+# --- семантический поиск -----------------------------------------------------
+# Отдельный сервис на хосте считает текстовый вектор (SigLIP 2). Здесь его
+# держать нельзя: модели нужно ~700 МБ RSS, а контейнеру выделено 550 МБ.
+# Пусто -> поиск выключен, интерфейс просто не показывает переключатель.
+SEARCH_URL = (os.environ.get("SEARCH_URL", "") or "").rstrip("/")
+SEARCH_TIMEOUT = float(os.environ.get("SEARCH_TIMEOUT", "8"))
+SEARCH_MAX_K = 1000
+SEARCH_HEALTH = {"ok": None, "ts": 0.0}
+SEARCH_HEALTH_TTL = 30.0
 SCAN_ON_START = os.environ.get("SCAN_ON_START", "1") == "1"
 # Срок жизни публичной ссылки на фото (дни). 0 = бессрочно.
 SHARE_TTL_DAYS = int(os.environ.get("SHARE_TTL_DAYS", "30"))
@@ -553,7 +565,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/me":
             self._json(200, {"user": user, "roots": user_roots(user),
-                             "all_roots": ROOTS, "can_scan": user["is_admin"]})
+                             "all_roots": ROOTS, "can_scan": user["is_admin"],
+                             "search": self._search_alive()})
         elif path == "/api/scan":
             self._json(200, dict(SCAN, total=self._total(user), roots=user_roots(user),
                                  all_roots=ROOTS))
@@ -565,6 +578,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self._timeline(query, user))
         elif path == "/api/photos":
             self._json(200, self._photos(query, user))
+        elif path == "/api/search":
+            if not self._search_alive():
+                self._json(503, {"enabled": False, "total": 0, "photos": [],
+                                 "error": "поиск по смыслу выключен"})
+                return
+            self._json(200, self._semantic_search(query, user))
         elif path == "/api/admin/users":
             if not self._admin_guard(user):
                 return
@@ -831,6 +850,104 @@ class Handler(BaseHTTPRequestHandler):
         FOLDER_CACHE["data"][cache_key] = result
         FOLDER_CACHE["ts"] = now
         return result
+
+        # ------------------------------------------------------- семантика ---
+    def _search_alive(self):
+        """Быстрая проверка сервиса с кэшем на 30 с: не дёргаем его на каждый запрос."""
+        if not SEARCH_URL:
+            return False
+        now = time.time()
+        if SEARCH_HEALTH["ok"] is not None and now - SEARCH_HEALTH["ts"] < SEARCH_HEALTH_TTL:
+            return SEARCH_HEALTH["ok"]
+        ok = False
+        try:
+            with urllib.request.urlopen(SEARCH_URL + "/health", timeout=2) as r:
+                ok = r.status == 200
+        except Exception:
+            ok = False
+        SEARCH_HEALTH["ok"] = ok
+        SEARCH_HEALTH["ts"] = now
+        return ok
+
+    def _semantic_search(self, query, user):
+        """Ранжированный поиск по смыслу. Возвращает тот же формат, что _photos()."""
+        if not SEARCH_URL:
+            return {"enabled": False, "total": 0, "photos": []}
+        text = (query.get("q", [""])[0] or "").strip()
+        if not text:
+            return {"enabled": True, "total": 0, "photos": []}
+        try:
+            limit = min(int(query.get("limit", ["120"])[0] or 120), 500)
+            offset = max(int(query.get("offset", ["0"])[0] or 0), 0)
+        except ValueError:
+            limit, offset = 120, 0
+        want = min(offset + limit, SEARCH_MAX_K)
+
+        try:
+            req = urllib.request.Request(
+                SEARCH_URL + "/search",
+                data=json.dumps({"q": text, "k": want, "offset": 0}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST")
+            with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT) as r:
+                payload = json.loads(r.read().decode("utf-8"))
+        except Exception as e:  # noqa: BLE001
+            SEARCH_HEALTH["ok"] = False
+            SEARCH_HEALTH["ts"] = time.time()
+            return {"enabled": True, "total": 0, "photos": [],
+                    "error": "сервис поиска недоступен: %s" % type(e).__name__}
+
+        hits = payload.get("results") or []
+        scores = {int(h["photo_id"]): h.get("score", 0.0) for h in hits}
+        order = [int(h["photo_id"]) for h in hits]
+        if not order:
+            return {"enabled": True, "total": 0, "photos": [],
+                    "top1": payload.get("top1")}
+
+        vis, vparams = visible_sql(user)
+        if vis is None:
+            return {"enabled": True, "total": 0, "photos": []}
+
+        # фильтр прав и папки — на стороне галереи, сервис о правах не знает
+        where, params = [vis], list(vparams)
+        dir_filter = query.get("dir", [""])[0]
+        if dir_filter:
+            real = safe_path(dir_filter)
+            if not real or not allowed_path(real, user):
+                return {"enabled": True, "total": 0, "photos": []}
+            where.append("path LIKE ? ESCAPE '\\'")
+            params.append(like_prefix(real) + "/%")
+
+        marks = ",".join("?" * len(order))
+        sql = ("SELECT id, path, name, size, w, h, COALESCE(taken, mtime) AS ts"
+               " FROM photos WHERE " + " AND ".join(where) + " AND id IN (" + marks + ")")
+        with db() as conn:
+            rows = conn.execute(sql, params + order).fetchall()
+        by_id = {r["id"]: r for r in rows}
+
+        # порядок задаёт семантический сервис, а не база
+        ranked = [by_id[i] for i in order if i in by_id]
+        total = len(ranked)
+        page = ranked[offset:offset + limit]
+        return {
+            "enabled": True,
+            "semantic": True,
+            # у смыслового поиска нет «всего»: это ранжирование, а не выборка.
+            # Отдаём флаг усечения вместо обманчивого тотала.
+            "truncated": total >= want,
+            "ranked": total,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "top1": payload.get("top1"),
+            "ms": payload.get("ms"),
+            "photos": [
+                {"id": r["id"], "name": r["name"], "size": r["size"],
+                 "w": r["w"], "h": r["h"], "ts": r["ts"], "path": r["path"],
+                 "score": scores.get(r["id"], 0.0)}
+                for r in page
+            ],
+        }
 
     def _filters(self, query, user):
         """Общие фильтры: права + папка + поиск. (where, params) или (None, None)."""
