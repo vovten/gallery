@@ -12,8 +12,7 @@
     search: document.getElementById("search"),
     searchForm: document.getElementById("searchForm"),
     searchGo: document.getElementById("searchGo"),
-    modeSem: document.getElementById("modeSem"),
-    modeName: document.getElementById("modeName"),
+    modeToggle: document.getElementById("modeToggle"),
     sort: document.getElementById("sort"),
     rescan: document.getElementById("rescan"),
     more: document.getElementById("more"),
@@ -697,21 +696,29 @@
   });
 
   /* ---------------------------------------------------------- режим поиска */
+  // Одна крошечная тыкалка внутри поля: ✨ — по описанию, «Аа» — по названию.
+  // Режим виден по иконке и по подсказке в поле, места в строке не занимает.
   function syncMode() {
     var sem = state.mode === "sem";
-    if (el.modeSem) {
-      el.modeSem.classList.toggle("search__mode--on", sem);
+    var t = el.modeToggle;
+    if (t) {
+      t.textContent = sem ? "✨" : "Аа";
+      t.classList.toggle("search__toggle--name", !sem);
+      t.title = sem
+        ? "Сейчас: по описанию. Нажмите — искать по названию файла"
+        : "Сейчас: по названию. Нажмите — искать по описанию";
+      t.setAttribute("aria-label", t.title);
+      // смысловой режим недоступен — переключаться некуда
+      t.disabled = !state.searchReady;
     }
-    if (el.modeName) {
-      el.modeName.classList.toggle("search__mode--on", !sem);
+    if (el.searchGo) {
+      // без сервиса смысловой поиск не работает, но именной — всегда
+      el.searchGo.disabled = sem && !state.searchReady;
     }
-    // сервис лежит — смысловой режим недоступен, но именной работает
-    if (el.modeSem) { el.modeSem.disabled = !state.searchReady; }
-    if (el.searchGo) { el.searchGo.disabled = sem && !state.searchReady; }
     if (sem) {
       el.search.placeholder = state.searchReady
         ? "Опишите, что на фото…"
-        : "Поиск по описанию недоступен";
+        : "Поиск по описанию недоступен — нажмите ✨";
     } else {
       el.search.placeholder = "Часть названия файла, например: ова";
     }
@@ -725,11 +732,10 @@
     if (state.q) { refreshAll(); } else { el.search.focus(); }
   }
 
-  if (el.modeSem) {
-    el.modeSem.addEventListener("click", function () { setMode("sem"); });
-  }
-  if (el.modeName) {
-    el.modeName.addEventListener("click", function () { setMode("name"); });
+  if (el.modeToggle) {
+    el.modeToggle.addEventListener("click", function () {
+      setMode(state.mode === "sem" ? "name" : "sem");
+    });
   }
 
   el.more.addEventListener("click", function () { loadPhotos(false); });
