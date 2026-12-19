@@ -4,6 +4,7 @@
   var el = {
     grid: document.getElementById("grid"),
     folders: document.getElementById("folders"),
+    folderbar: document.getElementById("folderbar"),
     crumbs: document.getElementById("crumbs"),
     timeline: document.getElementById("timeline"),
     months: document.getElementById("months"),
@@ -40,9 +41,7 @@
     whoami: document.getElementById("whoami"),
     adminlink: document.getElementById("adminlink"),
     logout: document.getElementById("logout"),
-    sidebar: document.getElementById("sidebar"),
-    foldersToggle: document.getElementById("foldersToggle"),
-    foldersShow: document.getElementById("foldersShow")
+    foldersToggle: document.getElementById("foldersToggle")
   };
 
   var state = {
@@ -69,38 +68,37 @@
 
   var scanTimer = null;
 
-  /* ------------------------------------------------------ сворачивание панели */
-  var SIDEBAR_KEY = "gallery.sidebar";
+  /* ------------------------------------------------------ сворачивание папок */
+  var FOLDERS_KEY = "gallery.folders";
 
-  function setSidebarCollapsed(collapsed, remember) {
-    document.body.classList.toggle("sidebar-collapsed", collapsed);
-    el.foldersShow.hidden = !collapsed;
-    el.foldersToggle.title = collapsed ? "Показать папки (Ctrl+B)" : "Свернуть папки (Ctrl+B)";
-    el.foldersToggle.setAttribute("aria-label", collapsed ? "Показать папки" : "Свернуть папки");
+  function setFoldersCollapsed(collapsed, remember) {
+    document.body.classList.toggle("folders-collapsed", collapsed);
+    if (el.foldersToggle) {
+      el.foldersToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      el.foldersToggle.title = collapsed ? "Показать папки (Ctrl+B)" : "Свернуть папки (Ctrl+B)";
+    }
     if (remember) {
-      try { localStorage.setItem(SIDEBAR_KEY, collapsed ? "1" : "0"); } catch (e) {}
+      try { localStorage.setItem(FOLDERS_KEY, collapsed ? "1" : "0"); } catch (e) {}
     }
   }
 
-  function toggleSidebar() {
-    setSidebarCollapsed(!document.body.classList.contains("sidebar-collapsed"), true);
+  function toggleFolders() {
+    setFoldersCollapsed(!document.body.classList.contains("folders-collapsed"), true);
   }
 
-  function initSidebar() {
+  function initFoldersBar() {
     var saved = null;
-    try { saved = localStorage.getItem(SIDEBAR_KEY); } catch (e) {}
-    setSidebarCollapsed(saved === "1", false);
+    try { saved = localStorage.getItem(FOLDERS_KEY); } catch (e) {}
+    setFoldersCollapsed(saved === "1", false);
 
-    el.foldersToggle.addEventListener("click", toggleSidebar);
-    el.foldersShow.addEventListener("click", toggleSidebar);
-    // Клик по заголовку «ПАПКИ» — тоже сворачивает: привычная зона.
-    var title = el.sidebar.querySelector(".sidebar__title");
-    if (title) { title.addEventListener("click", toggleSidebar); }
+    if (el.foldersToggle) {
+      el.foldersToggle.addEventListener("click", toggleFolders);
+    }
 
     document.addEventListener("keydown", function (e) {
       if (e.key === "b" && (e.ctrlKey || e.metaKey) && !e.altKey) {
         e.preventDefault();
-        toggleSidebar();
+        toggleFolders();
       }
     });
   }
@@ -872,7 +870,7 @@
   });
 
   applyHash();
-  initSidebar();
+  initFoldersBar();
   loadFolders();
   loadTimeline();
   renderCrumbs();

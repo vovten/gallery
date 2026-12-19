@@ -37,23 +37,23 @@
     </div>
   </header>
 
+  <!-- папки живут отдельной строкой под поиском: сворачиваются целиком -->
+  <div class="folderbar" id="folderbar">
+    <button id="foldersToggle" class="folderbar__toggle" type="button"
+            aria-expanded="true" title="Свернуть папки (Ctrl+B)">
+      <span class="folderbar__icon" aria-hidden="true">📁</span>
+      <span class="folderbar__label">Папки</span>
+      <span class="folderbar__chev" aria-hidden="true">‹</span>
+    </button>
+    <nav class="folderbar__list" id="folders"></nav>
+  </div>
+
   <div id="scanbar" class="scanbar" hidden>
     <div class="scanbar__text" id="scanText">Идёт сканирование…</div>
     <div class="scanbar__bar"><div class="scanbar__fill" id="scanFill"></div></div>
   </div>
 
   <main class="layout">
-    <aside class="sidebar" id="sidebar">
-      <div class="sidebar__head">
-        <span class="sidebar__title">Папки</span>
-        <button id="foldersToggle" class="sidebar__toggle" type="button"
-                title="Свернуть папки (Ctrl+B)" aria-label="Свернуть папки">‹</button>
-      </div>
-      <nav class="folders" id="folders"></nav>
-    </aside>
-    <button id="foldersShow" class="folders-show" type="button"
-            title="Показать папки (Ctrl+B)" aria-label="Показать папки" hidden>📁</button>
-
     <section class="content">
       <div class="crumbs" id="crumbs"></div>
       <div class="timeline" id="timeline"></div>
