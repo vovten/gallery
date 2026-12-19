@@ -90,24 +90,6 @@ body { display: flex; flex-direction: column; }
 .search__toggle--name { color: var(--text); font-weight: 600; }
 .search__toggle[disabled] { opacity: .4; cursor: default; }
 
-/* кнопка «Найти» справа от поля ввода */
-.search__go {
-  flex: 0 0 auto;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  color: var(--text);
-  font: inherit;
-  font-weight: 600;
-  letter-spacing: .01em;
-  padding: 9px 16px;
-  cursor: pointer;
-  transition: background .15s, color .15s, border-color .15s;
-}
-.search__go:hover { border-color: var(--accent); color: var(--accent); }
-.search__go:active { background: var(--accent); color: #08110c; }
-.search__go[disabled] { opacity: .45; cursor: default; }
-
 /* бейдж похожести в режиме смыслового поиска */
 .tile__score {
   position: absolute;

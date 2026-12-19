@@ -11,7 +11,6 @@
     status: document.getElementById("status"),
     search: document.getElementById("search"),
     searchForm: document.getElementById("searchForm"),
-    searchGo: document.getElementById("searchGo"),
     modeToggle: document.getElementById("modeToggle"),
     sort: document.getElementById("sort"),
     rescan: document.getElementById("rescan"),
@@ -672,23 +671,33 @@
     });
   }
 
-  /* -------------------------------------------------------------- eventos */
-  el.searchForm.addEventListener("submit", function (e) {
-    e.preventDefault();
-    state.q = el.search.value.trim();
+  /* -------------------------------------------------------------- поиск */
+  // Кнопки нет: ищем сами, когда человек перестал набирать текст.
+  // Enter по-прежнему срабатывает мгновенно, без ожидания паузы.
+  var SEARCH_DELAY = 1200;
+  var searchTimer = null;
+
+  function runSearch() {
+    if (searchTimer) { clearTimeout(searchTimer); searchTimer = null; }
+    var text = el.search.value.trim();
+    if (text === state.q) { return; }
+    state.q = text;
     state.year = "";
     state.month = "";
     refreshAll();
+  }
+
+  function scheduleSearch() {
+    if (searchTimer) { clearTimeout(searchTimer); }
+    searchTimer = setTimeout(runSearch, SEARCH_DELAY);
+  }
+
+  el.searchForm.addEventListener("submit", function (e) {
+    e.preventDefault();
+    runSearch();
   });
 
-  el.search.addEventListener("input", function () {
-    if (!el.search.value.trim() && state.q) {
-      state.q = "";
-      state.year = "";
-      state.month = "";
-      refreshAll();
-    }
-  });
+  el.search.addEventListener("input", scheduleSearch);
 
   el.sort.addEventListener("change", function () {
     state.sort = el.sort.value;
@@ -711,10 +720,6 @@
       // смысловой режим недоступен — переключаться некуда
       t.disabled = !state.searchReady;
     }
-    if (el.searchGo) {
-      // без сервиса смысловой поиск не работает, но именной — всегда
-      el.searchGo.disabled = sem && !state.searchReady;
-    }
     if (sem) {
       el.search.placeholder = state.searchReady
         ? "Опишите, что на фото…"
@@ -729,7 +734,13 @@
     if (mode === "sem" && !state.searchReady) { return; }
     state.mode = mode;
     syncMode();
-    if (state.q) { refreshAll(); } else { el.search.focus(); }
+    // смена режима — сразу пересчёт, без ожидания паузы
+    if (state.q || el.search.value.trim()) {
+      state.q = el.search.value.trim();
+      refreshAll();
+    } else {
+      el.search.focus();
+    }
   }
 
   if (el.modeToggle) {
