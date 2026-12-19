@@ -13,9 +13,15 @@
       <span class="brand__name">Фотографии</span>
     </div>
     <form id="searchForm" class="search" autocomplete="off">
+      <div class="search__modes" role="group" aria-label="Где искать">
+        <button id="modeSem" class="search__mode" type="button" data-mode="sem"
+                title="Искать по содержанию фото">по описанию</button>
+        <button id="modeName" class="search__mode" type="button" data-mode="name"
+                title="Искать по части названия файла">по названию</button>
+      </div>
       <input id="search" class="search__input" type="search"
              placeholder="Опишите, что на фото…" autocomplete="off">
-      <button id="searchGo" class="search__go" type="submit" title="Найти по описанию">Найти</button>
+      <button id="searchGo" class="search__go" type="submit" title="Найти">Найти</button>
     </form>
     <div class="topbar__right">
       <select id="sort" class="select" title="Сортировка">

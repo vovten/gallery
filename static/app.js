@@ -11,6 +11,8 @@
     search: document.getElementById("search"),
     searchForm: document.getElementById("searchForm"),
     searchGo: document.getElementById("searchGo"),
+    modeSem: document.getElementById("modeSem"),
+    modeName: document.getElementById("modeName"),
     sort: document.getElementById("sort"),
     rescan: document.getElementById("rescan"),
     more: document.getElementById("more"),
@@ -56,9 +58,10 @@
     loading: false,
     pendingReset: null,
     timeline: null,
-    // Поиск теперь только смысловой: имена файлов в архиве нечитаемые,
-    // искать по ним бессмысленно. Флаг — только для деградации.
-    searchReady: false    // сервис поиска доступен
+    // Режим поиска: "sem" — по содержанию, "name" — по части имени файла.
+    // Смысловой требует живого сервиса; именной работает всегда.
+    mode: "sem",
+    searchReady: false    // сервис смыслового поиска доступен
   };
 
   var MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
@@ -398,8 +401,10 @@
     state.loading = true;
     el.status.textContent = "Загрузка…";
 
-    // поиск только по смыслу — имён файлов в архиве всё равно не запомнить
-    var useSem = !!state.q;
+    // Два разных поиска: по содержанию (сервис на хосте) и по части названия
+    // (обычный LIKE по локальной базе). Сортировка имеет смысл только
+    // во втором случае — в смысловом порядок задаёт косинус.
+    var useSem = state.mode === "sem" && !!state.q;
     var url;
     if (useSem) {
       url = "/api/search?limit=" + state.limit +
@@ -409,13 +414,13 @@
       url = "/api/photos?limit=" + state.limit +
         "&offset=" + state.offset +
         "&sort=" + encodeURIComponent(state.sort);
+      if (state.q) { url += "&q=" + encodeURIComponent(state.q); }
     }
     if (state.dir) { url += "&dir=" + encodeURIComponent(state.dir); }
     if (state.year) { url += "&year=" + encodeURIComponent(state.year); }
     if (state.month) { url += "&month=" + encodeURIComponent(state.month); }
 
-    // при поиске по описанию порядок задаёт косинус, сортировка бессильна — прячем её
-    el.sort.hidden = !!state.q;
+    el.sort.hidden = useSem;
 
     api(url).then(function (data) {
       state.total = data.total;
@@ -432,6 +437,10 @@
         el.status.textContent = state.items.length
           ? "По описанию · показано " + state.items.length + tail
           : "По описанию ничего не нашлось";
+      } else if (state.q) {
+        el.status.textContent = state.total
+          ? "По названию · найдено " + state.total + " · показано " + state.items.length
+          : "По названию ничего не нашлось";
       } else {
         el.status.textContent = state.total
           ? "Найдено: " + state.total + " · показано " + state.items.length
@@ -689,6 +698,42 @@
     loadPhotos(true);
   });
 
+  /* ---------------------------------------------------------- режим поиска */
+  function syncMode() {
+    var sem = state.mode === "sem";
+    if (el.modeSem) {
+      el.modeSem.classList.toggle("search__mode--on", sem);
+    }
+    if (el.modeName) {
+      el.modeName.classList.toggle("search__mode--on", !sem);
+    }
+    // сервис лежит — смысловой режим недоступен, но именной работает
+    if (el.modeSem) { el.modeSem.disabled = !state.searchReady; }
+    if (el.searchGo) { el.searchGo.disabled = sem && !state.searchReady; }
+    if (sem) {
+      el.search.placeholder = state.searchReady
+        ? "Опишите, что на фото…"
+        : "Поиск по описанию недоступен";
+    } else {
+      el.search.placeholder = "Часть названия файла, например: ова";
+    }
+  }
+
+  function setMode(mode) {
+    if (mode === state.mode) { return; }
+    if (mode === "sem" && !state.searchReady) { return; }
+    state.mode = mode;
+    syncMode();
+    if (state.q) { refreshAll(); } else { el.search.focus(); }
+  }
+
+  if (el.modeSem) {
+    el.modeSem.addEventListener("click", function () { setMode("sem"); });
+  }
+  if (el.modeName) {
+    el.modeName.addEventListener("click", function () { setMode("name"); });
+  }
+
   el.more.addEventListener("click", function () { loadPhotos(false); });
 
   el.rescan.addEventListener("click", function () {
@@ -770,6 +815,8 @@
     var parts = [];
     if (state.dir) { parts.push("dir=" + encodeURIComponent(state.dir)); }
     if (state.q) { parts.push("q=" + encodeURIComponent(state.q)); }
+    // режим в URL только если он не по умолчанию — чтобы ссылки жили долго
+    if (state.q && state.mode !== "sem") { parts.push("mode=name"); }
     if (state.year) { parts.push("year=" + state.year); }
     if (state.month) { parts.push("month=" + state.month); }
     var next = parts.length ? "#" + parts.join("&") : "";
@@ -784,6 +831,7 @@
     state.q = h.q || "";
     state.year = h.year || "";
     state.month = h.month || "";
+    state.mode = h.mode === "name" ? "name" : "sem";
     el.search.value = state.q;
   }
 
@@ -813,18 +861,15 @@
       }
     }
     state.searchReady = !!d.search;
-    // кнопка «Найти» — обычный submit формы; без сервиса гасим и поле, и кнопку
-    if (el.searchGo) {
-      el.searchGo.disabled = !state.searchReady;
-      el.searchGo.title = state.searchReady
-        ? "Найти по описанию"
-        : "Поиск по описанию недоступен";
-    }
-    el.search.disabled = !state.searchReady;
-    el.search.placeholder = state.searchReady
-      ? "Опишите, что на фото…"
-      : "Поиск по описанию недоступен";
-  }).catch(function () {});
+    // смысловой поиск может быть недоступен — тогда сразу встаём в именной,
+    // чтобы поле было живым и подсказка не врала
+    if (!state.searchReady) { state.mode = "name"; }
+    syncMode();
+  }).catch(function () {
+    state.searchReady = false;
+    state.mode = "name";
+    syncMode();
+  });
 
   applyHash();
   initSidebar();

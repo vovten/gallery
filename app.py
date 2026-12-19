@@ -98,6 +98,7 @@ def db():
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
+    conn.create_function("fold", 1, fold, deterministic=True)
     return conn
 
 
@@ -404,6 +405,17 @@ def safe_path(path):
 
 def like_prefix(value):
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def fold(value):
+    """Регистронезависимая форма для сравнения имён.
+
+    Встроенный LIKE в SQLite понимает регистр только для латиницы: «вова»
+    не найдёт «ВОВА.JPG». Поэтому нормализуем обе стороны сами. Оставляем
+    только буквы и цифры — так «ова» находится и в «Вова.jpg», и в
+    «IMG_2020_ВОВА.JPG», где мешают подчёркивания.
+    """
+    return "".join(ch for ch in value.lower() if ch.isalnum())
 
 
 def human_size(num):
@@ -963,9 +975,12 @@ class Handler(BaseHTTPRequestHandler):
             where.append("path LIKE ? ESCAPE '\\'")
             params.append(like_prefix(real) + "/%")
         text = (query.get("q", [""])[0] or "").strip()
-        if text:
-            where.append("name LIKE ? ESCAPE '\\'")
-            params.append("%" + like_prefix(text) + "%")
+        if text and not query.get("sem"):
+            # поиск по части имени: «ова» находит «Вова.jpg» и «IMG_2020_ВОВА.JPG»
+            needle = fold(text)
+            if needle:
+                where.append("fold(name) LIKE ? ESCAPE '\\'")
+                params.append("%" + like_prefix(needle) + "%")
         return where, params
 
     def _year_month_filters(self, where, params, query, with_month=True):
