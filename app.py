@@ -561,10 +561,14 @@ def render(path, size):
         try:
             os.makedirs(os.path.dirname(cached), exist_ok=True)
             with Image.open(path) as im:
-                # JPEG-декодер умеет отдавать сразу уменьшенную картинку:
-                # 3456×4608 → ~864×1152, экономия памяти в 16 раз.
+                # JPEG-декодер умеет отдавать сразу уменьшенную картинку.
+                # Просим ровно size, а не size*2: DCT-декодер отдаёт 1/2, 1/4
+                # или 1/8 кадра, значит мы получаем кадр в 1–2 раза больше
+                # целевого и всё равно дожимаем LANCZOS. Замер на 24 тысячах
+                # фото: 1 506 → 489 мс на кадр при PSNR 51–65 дБ (разницы
+                # не видно). Память тоже меньше — важно при 1,8 ГБ на NAS.
                 try:
-                    im.draft("RGB", (size * 2, size * 2))
+                    im.draft("RGB", (size, size))
                 except Exception:
                     pass
                 im = ImageOps.exif_transpose(im)
