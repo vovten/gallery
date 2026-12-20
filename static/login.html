@@ -18,11 +18,20 @@
       <input id="username" name="username" type="text" autocomplete="username"
              autocapitalize="none" spellcheck="false" required autofocus>
     </label>
-    <label class="field">
+    <div class="field">
       <span class="field__label">Пароль</span>
-      <input id="password" name="password" type="password"
-             autocomplete="current-password" required>
-    </label>
+      <span class="pwdwrap">
+        <input id="password" name="password" type="password"
+               autocomplete="current-password" required>
+        <button type="button" class="pwdview" id="pwdview"
+                aria-label="Показать пароль" aria-pressed="false"
+                title="Показать пароль">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path class="pwdview__eye" d="M12 5c-5.5 0-9.5 4.6-10.7 6.3a1.2 1.2 0 0 0 0 1.4C2.5 14.4 6.5 19 12 19s9.5-4.6 10.7-6.3a1.2 1.2 0 0 0 0-1.4C21.5 9.6 17.5 5 12 5Zm0 12a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-2.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/>
+          </svg>
+        </button>
+      </span>
+    </div>
     <label class="check">
       <input id="remember" type="checkbox" checked>
       <span>Запомнить меня на 30 дней</span>
@@ -36,6 +45,26 @@
   var form = document.getElementById("loginform");
   var msg = document.getElementById("msg");
   var btn = document.getElementById("submit");
+
+  // Глазик: показать/скрыть пароль. Кнопка не должна отправлять форму.
+  var pwd = document.getElementById("password");
+  var view = document.getElementById("pwdview");
+  function setVisible(on) {
+    pwd.type = on ? "text" : "password";
+    view.setAttribute("aria-pressed", on ? "true" : "false");
+    view.setAttribute("aria-label", on ? "Скрыть пароль" : "Показать пароль");
+    view.title = on ? "Скрыть пароль" : "Показать пароль";
+    view.classList.toggle("pwdview--on", on);
+  }
+  view.addEventListener("click", function () {
+    setVisible(pwd.type === "password");
+    // Возвращаем фокус в поле, чтобы можно было сразу править.
+    pwd.focus();
+    try {
+      var n = pwd.value.length;
+      pwd.setSelectionRange(n, n);
+    } catch (e) { /* некоторые типы input не поддерживают */ }
+  });
 
   function fail(text) {
     msg.textContent = text || "Неверный логин или пароль";

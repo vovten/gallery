@@ -37,6 +37,31 @@ body.authpage {
 }
 .field input:focus { border-color: var(--accent); }
 
+/* Поле пароля с «глазиком» */
+.pwdwrap { position: relative; display: block; }
+.pwdwrap input { width: 100%; padding-right: 40px; }
+.pwdview {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  fill: currentColor;
+  cursor: pointer;
+}
+.pwdview:hover { color: var(--text); background: rgba(255, 255, 255, .06); }
+.pwdview:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pwdview--on { color: var(--accent); }
+
 .check {
   display: flex;
   align-items: center;

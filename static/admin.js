@@ -555,7 +555,10 @@
   }
 
   function field(label, input) {
-    var wrap = document.createElement("label");
+    // Если внутри есть кнопка («глазик»), берём div: клик по кнопке внутри
+    // label перекинул бы фокус на поле и мог бы сработать дважды.
+    var isWrap = input.classList && input.classList.contains("pwdwrap");
+    var wrap = document.createElement(isWrap ? "div" : "label");
     wrap.className = "field";
     var span = document.createElement("span");
     span.className = "field__label";
@@ -573,6 +576,42 @@
     inp.autocomplete = type === "password" ? "new-password" : "off";
     inp.spellcheck = false;
     return inp;
+  }
+
+  // Кнопка-«глазик»: показать/скрыть введённый пароль. Возвращает обёртку,
+  // у которой есть get/set .value (как у input), чтобы код вокруг не менялся.
+  function withEye(inp) {
+    if (!inp || inp.type !== "password") { return inp; }
+    var wrap = document.createElement("span");
+    wrap.className = "pwdwrap";
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pwdview";
+    btn.setAttribute("aria-pressed", "false");
+    btn.setAttribute("aria-label", "Показать пароль");
+    btn.title = "Показать пароль";
+    btn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">' +
+      '<path class="pwdview__eye" d="M12 5c-5.5 0-9.5 4.6-10.7 6.3a1.2 1.2 0 0 0 0 1.4' +
+      'C2.5 14.4 6.5 19 12 19s9.5-4.6 10.7-6.3a1.2 1.2 0 0 0 0-1.4C21.5 9.6 17.5 5 12 5Z' +
+      'm0 12a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-2.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/></svg>';
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      var on = inp.type === "password";
+      inp.type = on ? "text" : "password";
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.setAttribute("aria-label", on ? "Скрыть пароль" : "Показать пароль");
+      btn.title = on ? "Скрыть пароль" : "Показать пароль";
+      btn.classList.toggle("pwdview--on", on);
+      inp.focus();
+    });
+    wrap.appendChild(inp);
+    wrap.appendChild(btn);
+    Object.defineProperty(wrap, "value", {
+      get: function () { return inp.value; },
+      set: function (v) { inp.value = v; }
+    });
+    wrap.focus = function () { inp.focus(); };
+    return wrap;
   }
 
   function renderEditor() {
@@ -613,7 +652,7 @@
     var row = document.createElement("div");
     row.className = "grid2";
     row.appendChild(field("Логин", username));
-    row.appendChild(field("Пароль", password));
+    row.appendChild(field("Пароль", withEye(password)));
     panel.appendChild(row);
 
     var admWrap = document.createElement("label");
@@ -692,7 +731,7 @@
     var newPwd = textInput("", "password", "оставьте пустым, чтобы не менять");
     var rowPwd = document.createElement("div");
     rowPwd.className = "formrow";
-    rowPwd.appendChild(field("Новый пароль", newPwd));
+    rowPwd.appendChild(field("Новый пароль", withEye(newPwd)));
 
     var savePwd = document.createElement("button");
     savePwd.className = "btn";
