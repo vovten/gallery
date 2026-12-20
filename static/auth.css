@@ -274,6 +274,56 @@ body.admin { display: block; padding: 0; }
 
 .sep { height: 1px; background: var(--line); margin: 16px 0; }
 
+/* ---------------------------------------------------- люди на фото --- */
+#facespane { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.faces__head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.faces__title { font-size: 19px; font-weight: 600; }
+.faces__stat { font-size: 13px; color: var(--muted); }
+.faces__bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.faces__bar .input[type="search"] { max-width: 240px; }
+.faces__chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+.faces__chk input { accent-color: var(--accent); }
+.faces__num { width: 62px; padding: 4px 6px; font-size: 13px; }
+.faces__hint { font-size: 13px; color: var(--muted); }
+.faces__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 12px;
+}
+.faces__more { display: flex; justify-content: center; }
+
+.facecard {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel, #14161c);
+  min-width: 0;
+}
+.facecard--named { border-color: var(--accent); }
+.facecard__img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: 7px;
+  background: #0e1014;
+  display: block;
+}
+.facecard__name { padding: 5px 7px; font-size: 13px; min-width: 0; }
+.facecard__row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.facecard__cnt { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.btn--mini { padding: 4px 9px; font-size: 12px; }
+
 @media (max-width: 760px) {
   .adminwrap { grid-template-columns: 1fr; }
   .grid2 { grid-template-columns: 1fr; }

@@ -12,7 +12,16 @@
     delaySave: document.getElementById("delaySave"),
     delayHint: document.getElementById("delayHint"),
     hideDocs: document.getElementById("hideDocs"),
-    hideDocsHint: document.getElementById("hideDocsHint")
+    hideDocsHint: document.getElementById("hideDocsHint"),
+    facesBtn: document.getElementById("facesBtn"),
+    facesPane: document.getElementById("facespane"),
+    facesStat: document.getElementById("facesStat"),
+    facesSearch: document.getElementById("facesSearch"),
+    facesUnnamed: document.getElementById("facesUnnamed"),
+    facesMin: document.getElementById("facesMin"),
+    facesHint: document.getElementById("facesHint"),
+    facesGrid: document.getElementById("facesGrid"),
+    facesMore: document.getElementById("facesMore")
   };
 
   var state = {
@@ -20,6 +29,10 @@
     allRoots: [],
     selected: null,      // id выбранного пользователя
     creating: false,
+    faces: false,        // открыта панель «Люди на фото»
+    facesOffset: 0,
+    facesLoaded: [],
+    facesFilter: "",
     tree: {},            // parent -> [paths]
     open: {},            // раскрытые узлы
     checked: {},         // path -> true для выбранного пользователя
@@ -144,8 +157,139 @@
   }
 
   /* -------------------------------------------------------------- render */
+  /* --------------------------------------------------- люди на фото --- */
+  function facesUrl(offset) {
+    var u = "/api/admin/faces?limit=120&offset=" + (offset || 0) +
+            "&min_size=" + (parseInt(el.facesMin.value, 10) || 3);
+    if (el.facesUnnamed.checked) { u += "&named=no"; }
+    return u;
+  }
+
+  function loadFaces(reset) {
+    if (reset) {
+      state.facesOffset = 0;
+      state.facesLoaded = [];
+      el.facesGrid.textContent = "";
+    }
+    el.facesHint.textContent = "Загрузка…";
+    api(facesUrl(state.facesOffset)).then(function (d) {
+      el.facesHint.textContent = "";
+      el.facesStat.textContent = d.total + " кластеров · без имени: " + d.unnamed;
+      (d.clusters || []).forEach(function (c) {
+        state.facesLoaded.push(c);
+        el.facesGrid.appendChild(faceCard(c));
+      });
+      state.facesOffset += (d.clusters || []).length;
+      el.facesMore.hidden = state.facesOffset >= d.total;
+      applyFacesFilter();
+    }).catch(function (e) {
+      el.facesHint.textContent = "Ошибка: " + e.message;
+    });
+  }
+
+  function applyFacesFilter() {
+    var q = state.facesFilter.trim().toLowerCase();
+    Array.prototype.forEach.call(el.facesGrid.children, function (card) {
+      var nm = (card.getAttribute("data-name") || "").toLowerCase();
+      card.hidden = !!q && nm.indexOf(q) < 0;
+    });
+  }
+
+  function faceCard(c) {
+    var card = document.createElement("div");
+    card.className = "facecard";
+    card.setAttribute("data-name", c.name || "");
+    card.setAttribute("data-id", String(c.id));
+
+    var img = document.createElement("img");
+    img.className = "facecard__img";
+    img.loading = "lazy";
+    img.alt = c.name || "лицо";
+    img.src = "/api/face/cover/" + c.id;
+    card.appendChild(img);
+
+    var nm = document.createElement("input");
+    nm.className = "input facecard__name";
+    nm.type = "text";
+    nm.maxLength = 60;
+    nm.placeholder = "без имени";
+    nm.value = c.name || "";
+    card.appendChild(nm);
+
+    var row = document.createElement("div");
+    row.className = "facecard__row";
+    var cnt = document.createElement("span");
+    cnt.className = "facecard__cnt";
+    cnt.textContent = c.size + " фото";
+    row.appendChild(cnt);
+
+    var save = document.createElement("button");
+    save.type = "button";
+    save.className = "btn btn--mini";
+    save.textContent = "Сохранить";
+    save.disabled = true;
+    row.appendChild(save);
+    card.appendChild(row);
+
+    nm.addEventListener("input", function () {
+      save.disabled = (nm.value.trim() === (c.name || ""));
+    });
+    nm.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" && !save.disabled) { ev.preventDefault(); save.click(); }
+    });
+
+    save.addEventListener("click", function () {
+      var val = nm.value.trim();
+      save.disabled = true;
+      post("/api/admin/faces/name", { id: c.id, name: val }).then(function (d) {
+        c.name = d.name || "";
+        card.setAttribute("data-name", c.name);
+        nm.value = c.name;
+        card.classList.toggle("facecard--named", !!c.name);
+        toast(c.name ? "Имя сохранено: " + c.name : "Имя снято");
+        if (el.facesUnnamed.checked && c.name) { card.hidden = true; }
+      }).catch(function (e) {
+        save.disabled = false;
+        toast("Ошибка: " + e.message, "err");
+      });
+    });
+
+    card.addEventListener("click", function (ev) {
+      if (ev.target === img) {
+        window.open("/img/full/" + c.photo_id, "_blank", "noopener");
+      }
+    });
+    img.style.cursor = "pointer";
+    img.title = "Открыть это фото";
+
+    if (c.name) { card.classList.add("facecard--named"); }
+    return card;
+  }
+
+  el.facesBtn.addEventListener("click", function () {
+    state.faces = !state.faces;
+    render();
+    if (state.faces && !state.facesLoaded.length) { loadFaces(true); }
+  });
+
+  el.facesMore.addEventListener("click", function () { loadFaces(false); });
+
+  el.facesMin.addEventListener("change", function () { loadFaces(true); });
+  el.facesUnnamed.addEventListener("change", function () { loadFaces(true); });
+
+  var facesTimer = null;
+  el.facesSearch.addEventListener("input", function () {
+    clearTimeout(facesTimer);
+    facesTimer = setTimeout(function () {
+      state.facesFilter = el.facesSearch.value;
+      applyFacesFilter();
+    }, 200);
+  });
+
   function render() {
     renderList();
+    el.editor.hidden = state.faces;
+    el.facesPane.hidden = !state.faces;
     renderEditor();
   }
 

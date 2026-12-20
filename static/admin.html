@@ -41,10 +41,33 @@
       <span class="switch__text">Не показывать документы и схемы</span>
     </label>
     <div class="hint" id="hideDocsHint">Сканы, фото бумаг, квитанции, схемы. Действует на всех.</div>
+    <div class="sep"></div>
+    <div class="userlist__title">Люди на фото</div>
+    <button class="btn" id="facesBtn" style="width:100%">👤 Кластеры лиц и имена</button>
+    <div class="hint">Сгруппированные лица со всего архива. Имя, заданное здесь, станет
+      подписью человека.</div>
   </aside>
 
   <section id="editor">
     <div class="notice">Выберите пользователя слева или создайте нового.</div>
+  </section>
+
+  <section id="facespane" hidden>
+    <div class="faces__head">
+      <div class="faces__title">Люди на фото</div>
+      <div class="faces__stat" id="facesStat"></div>
+    </div>
+    <div class="faces__bar">
+      <input class="input" id="facesSearch" type="search" placeholder="Найти по имени">
+      <label class="faces__chk"><input type="checkbox" id="facesUnnamed" checked>
+        только без имени</label>
+      <label class="faces__chk">мин. лиц
+        <input class="input faces__num" id="facesMin" type="number" min="1" max="200" value="3">
+      </label>
+      <span class="faces__hint" id="facesHint"></span>
+    </div>
+    <div class="faces__grid" id="facesGrid"></div>
+    <div class="faces__more"><button class="btn" id="facesMore" hidden>Показать ещё</button></div>
   </section>
 </main>
 

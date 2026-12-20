@@ -155,6 +155,27 @@ def init_db():
                )"""
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_flags_score ON doc_flags(score)")
+        # Кластеры лиц. Считаются офлайн на хосте (InsightFace + greedy centroid),
+        # сюда импортируются. Имя кластера задаёт админ, оно же — метка человека.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS face_cluster (
+                   id INTEGER PRIMARY KEY,
+                   size INTEGER NOT NULL,
+                   photo_id INTEGER NOT NULL,
+                   x1 REAL, y1 REAL, x2 REAL, y2 REAL,
+                   name TEXT
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_face_cluster_size ON face_cluster(size DESC)")
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS face_member (
+                   face_id INTEGER PRIMARY KEY,
+                   cluster_id INTEGER NOT NULL,
+                   photo_id INTEGER NOT NULL
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_face_member_cl ON face_member(cluster_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_face_member_photo ON face_member(photo_id)")
         conn.commit()
     with db() as conn:
         auth.init_auth(conn)
@@ -437,6 +458,41 @@ def placeholder(size):
     return _PLACEHOLDER[0]
 
 
+def render_crop(path, box, size):
+    """Кроп лица из файла, приведённый к квадрату size×size.
+
+    box — доли 0..1 от ширины/высоты кадра. Берём превью, потому что лицо на
+    маленьком тамбе не разобрать, а оригинал декодировать дорого.
+    """
+    if not HAVE_PIL:
+        return None
+    full = render(path, PREVIEW_SIZE)
+    if full is None:
+        return None
+    try:
+        with Image.open(io.BytesIO(full)) as im:
+            W, H = im.size
+            x1, y1, x2, y2 = box
+            # Чуть расширяем рамку: InsightFace даёт тесный bbox без волос.
+            cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+            w, h = (x2 - x1) * 1.7, (y2 - y1) * 1.7
+            left = max(0, int((cx - w / 2) * W))
+            top = max(0, int((cy - h / 2) * H))
+            right = min(W, int((cx + w / 2) * W))
+            bottom = min(H, int((cy + h / 2) * H))
+            if right - left < 8 or bottom - top < 8:
+                return None
+            crop = im.crop((left, top, right, bottom)).convert("RGB")
+        crop.thumbnail((size, size), Image.LANCZOS)
+        square = Image.new("RGB", (size, size), (24, 26, 32))
+        square.paste(crop, ((size - crop.width) // 2, (size - crop.height) // 2))
+        buf = io.BytesIO()
+        square.save(buf, "JPEG", quality=86, optimize=True)
+        return buf.getvalue()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def render(path, size):
     try:
         st = os.stat(path)
@@ -705,6 +761,12 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_settings(user)
+        elif path == "/api/admin/faces":
+            if not self._admin_guard(user):
+                return
+            self._json(200, self._admin_faces(query, user))
+        elif path.startswith("/api/face/cover/"):
+            self._face_cover(path, user)
         elif path == "/api/admin/users":
             if not self._admin_guard(user):
                 return
@@ -774,6 +836,14 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_settings(user)
+        elif path == "/api/admin/faces/name":
+            if not self._admin_guard(user):
+                return
+            self._admin_face_name(user)
+        elif path == "/api/admin/faces/merge":
+            if not self._admin_guard(user):
+                return
+            self._admin_face_merge(user)
         else:
             self._json(404, {"error": "not found"})
 
@@ -932,6 +1002,103 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.Error:
             return {"hidden": 0, "threshold": DOC_THRESHOLD}
         return {"hidden": total, "threshold": DOC_THRESHOLD}
+
+    # --------------------------------------------------- кластеры лиц ---
+    def _admin_faces(self, query, user):
+        """Список кластеров лиц: обложка, размер, имя.
+
+        Сортировка: именованные сверху (по размеру), потом безымянные по размеру.
+        Админ видит все лица; обычный пользователь сюда не попадает.
+        """
+        try:
+            limit = min(int(query.get("limit", ["300"])[0] or 300), 2000)
+            offset = max(int(query.get("offset", ["0"])[0] or 0), 0)
+            min_size = max(int(query.get("min_size", ["3"])[0] or 3), 1)
+        except ValueError:
+            limit, offset, min_size = 300, 0, 3
+        named = (query.get("named", [""])[0] or "").strip()
+        with db() as conn:
+            where = ["size >= ?"]
+            params = [min_size]
+            if named == "yes":
+                where.append("name IS NOT NULL AND name <> ''")
+            elif named == "no":
+                where.append("(name IS NULL OR name = '')")
+            clause = " WHERE " + " AND ".join(where)
+            total = conn.execute("SELECT COUNT(*) FROM face_cluster" + clause,
+                                 params).fetchone()[0]
+            unnamed = conn.execute(
+                "SELECT COUNT(*) FROM face_cluster WHERE name IS NULL OR name = ''"
+                ).fetchone()[0]
+            rows = conn.execute(
+                "SELECT id, size, photo_id, x1, y1, x2, y2, name FROM face_cluster"
+                + clause +
+                " ORDER BY (name IS NULL OR name = '') ASC, size DESC"
+                " LIMIT ? OFFSET ?", params + [limit, offset]).fetchall()
+        return {
+            "total": total,
+            "unnamed": unnamed,
+            "limit": limit,
+            "offset": offset,
+            "clusters": [
+                {"id": r["id"], "size": r["size"], "photo_id": r["photo_id"],
+                 "box": [r["x1"], r["y1"], r["x2"], r["y2"]],
+                 "name": r["name"] or ""}
+                for r in rows
+            ],
+        }
+
+    def _admin_face_name(self, user):
+        """Задать/снять имя кластера. Пустая строка — снять метку."""
+        data = self._read_json() or {}
+        try:
+            cid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "id: нужно число"})
+            return
+        name = (data.get("name") or "").strip()
+        if len(name) > 60:
+            self._json(400, {"error": "имя длиннее 60 символов"})
+            return
+        with db() as conn:
+            row = conn.execute("SELECT id FROM face_cluster WHERE id = ?",
+                               (cid,)).fetchone()
+            if row is None:
+                self._json(404, {"error": "кластер не найден"})
+                return
+            conn.execute("UPDATE face_cluster SET name = ? WHERE id = ?",
+                         (name or None, cid))
+            conn.commit()
+        self._json(200, {"ok": True, "id": cid, "name": name})
+
+    def _admin_face_merge(self, user):
+        """Слить кластеры: все лица src переходят в dst, имя берётся у dst."""
+        data = self._read_json() or {}
+        try:
+            src = int(data.get("from"))
+            dst = int(data.get("into"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "from и into: нужны числа"})
+            return
+        if src == dst:
+            self._json(400, {"error": "нельзя слить кластер с самим собой"})
+            return
+        with db() as conn:
+            ids = {r[0] for r in conn.execute(
+                "SELECT id FROM face_cluster WHERE id IN (?, ?)", (src, dst))}
+            if len(ids) != 2:
+                self._json(404, {"error": "кластер не найден"})
+                return
+            conn.execute("UPDATE face_member SET cluster_id = ? WHERE cluster_id = ?",
+                         (dst, src))
+            size = conn.execute("SELECT COUNT(*) FROM face_member WHERE cluster_id = ?",
+                                (dst,)).fetchone()[0]
+            conn.execute("UPDATE face_cluster SET size = ? WHERE id = ?", (size, dst))
+            conn.execute("DELETE FROM face_cluster WHERE id = ?", (src,))
+            conn.commit()
+            name = conn.execute("SELECT name FROM face_cluster WHERE id = ?",
+                                (dst,)).fetchone()[0]
+        self._json(200, {"ok": True, "id": dst, "size": size, "name": name or ""})
 
     def _admin_users(self, path, self_user):
         data = self._read_json() or {}
@@ -1362,6 +1529,48 @@ class Handler(BaseHTTPRequestHandler):
         if row is None or row["expires"] < time.time():
             return None
         return row
+
+    def _face_cover(self, path, user):
+        """Обложка кластера: кроп лица из превью. Без входа не отдаём."""
+        raw = path[len("/api/face/cover/"):].strip("/")
+        try:
+            cid = int(raw)
+        except ValueError:
+            self._json(404, {"error": "not found"})
+            return
+        size = THUMB_SIZE
+        with db() as conn:
+            row = conn.execute(
+                "SELECT photo_id, x1, y1, x2, y2 FROM face_cluster WHERE id = ?",
+                (cid,)).fetchone()
+        if row is None:
+            self._json(404, {"error": "not found"})
+            return
+        phot = None
+        with db() as conn:
+            rr = conn.execute("SELECT path FROM photos WHERE id = ?",
+                              (row["photo_id"],)).fetchone()
+        if rr is None:
+            self._json(404, {"error": "not found"})
+            return
+        conn_path = rr["path"]
+        real = safe_path(conn_path)
+        if not real or not os.path.isfile(real) or not allowed_path(real, user):
+            self._json(404, {"error": "not found"})
+            return
+        if doc_hidden_path(real):
+            self._json(404, {"error": "not found"})
+            return
+        box = (row["x1"], row["y1"], row["x2"], row["y2"])
+        data = render_crop(real, box, size)
+        if data is None:
+            data = placeholder(size)
+            if data is None:
+                self._json(500, {"error": "cannot render"})
+                return
+            self._send(200, data, "image/jpeg", cache=False)
+            return
+        self._send(200, data, "image/jpeg", cache=True)
 
     def _share_create(self, user):
         data = self._read_json() or {}
