@@ -114,6 +114,9 @@ body { display: flex; flex-direction: column; }
 .search__go:hover { color: var(--accent); background: rgba(255, 255, 255, .07); }
 .search__go:active { background: rgba(91, 141, 255, .2); }
 .search__go[disabled] { opacity: .35; cursor: default; }
+/* в режиме «по смыслу» лупа не нужна: поиск идёт сам */
+.search__go[hidden] { display: none; }
+.search__field--sem .search__input { padding-right: 11px; }
 /* режим «только по кнопке»: лупа — главный способ, делаем её заметной */
 .search__go--main {
   color: var(--accent);

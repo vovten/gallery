@@ -777,12 +777,17 @@
       // смысловой режим недоступен — переключаться некуда
       t.disabled = !state.searchReady;
     }
+    // В режиме «по смыслу» лупа справа не нужна — поиск идёт сам по паузе,
+    // а Enter отправляет форму. Прячем её и отдаём место полю ввода.
+    var needGo = state.mode !== "sem";
     if (el.searchGo) {
-      el.searchGo.disabled = state.mode === "sem" && !state.searchReady;
-    }
-    // в режиме «только по кнопке» лупа — основной способ, подсвечиваем её
-    if (el.searchGo) {
+      el.searchGo.hidden = !needGo;
+      el.searchGo.disabled = false;
       el.searchGo.classList.toggle("search__go--main", state.searchMode === "button");
+    }
+    var field = el.search.parentNode;
+    if (field && field.classList) {
+      field.classList.toggle("search__field--sem", !needGo);
     }
     if (sem) {
       el.search.placeholder = state.searchReady
