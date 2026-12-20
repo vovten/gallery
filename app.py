@@ -139,12 +139,46 @@ def init_db():
                )"""
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_shares_path ON shares(path)")
+        # Глобальные настройки (одна строка на ключ). Правит только админ.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS settings (
+                   key TEXT PRIMARY KEY,
+                   value TEXT NOT NULL
+               )"""
+        )
         conn.commit()
     with db() as conn:
         auth.init_auth(conn)
 
 
 # ------------------------------------------------------------ permissions ---
+DEFAULT_SEARCH_DELAY_MS = 1200
+SEARCH_DELAY_MIN = 300
+SEARCH_DELAY_MAX = 5000
+
+
+def get_setting(conn, key, default=None):
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else default
+
+
+def set_setting(conn, key, value):
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES(?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, str(value)))
+    conn.commit()
+
+
+def search_delay_ms(conn):
+    """Задержка авто-поиска после последней буквы, мс. Общая для всех."""
+    try:
+        val = int(get_setting(conn, "search_delay_ms", DEFAULT_SEARCH_DELAY_MS))
+    except (TypeError, ValueError):
+        return DEFAULT_SEARCH_DELAY_MS
+    return max(SEARCH_DELAY_MIN, min(SEARCH_DELAY_MAX, val))
+
+
 def user_roots(user):
     """Корни, доступные пользователю. Админ видит всё.
 
@@ -597,6 +631,10 @@ class Handler(BaseHTTPRequestHandler):
                                  "error": "поиск по смыслу выключен"})
                 return
             self._json(200, self._semantic_search(query, user))
+        elif path == "/api/admin/settings":
+            if not self._admin_guard(user):
+                return
+            self._admin_settings(user)
         elif path == "/api/admin/users":
             if not self._admin_guard(user):
                 return
@@ -759,6 +797,29 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def _admin_settings(self, user):
+        """Глобальные настройки — правит только админ, действуют на всех."""
+        if self.command == "GET":
+            with db() as conn:
+                self._json(200, {"search_delay_ms": search_delay_ms(conn),
+                                 "min": SEARCH_DELAY_MIN,
+                                 "max": SEARCH_DELAY_MAX})
+            return
+        data = self._read_json() or {}
+        raw = data.get("search_delay_ms")
+        try:
+            val = int(raw)
+        except (TypeError, ValueError):
+            self._json(400, {"error": "search_delay_ms: нужно число"})
+            return
+        if not (SEARCH_DELAY_MIN <= val <= SEARCH_DELAY_MAX):
+            self._json(400, {"error": "search_delay_ms: допустимо %d..%d"
+                                     % (SEARCH_DELAY_MIN, SEARCH_DELAY_MAX)})
+            return
+        with db() as conn:
+            set_setting(conn, "search_delay_ms", val)
+        self._json(200, {"ok": True, "search_delay_ms": val})
 
     def _admin_users(self, path, self_user):
         data = self._read_json() or {}

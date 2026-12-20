@@ -21,6 +21,17 @@
     <div id="userlist"></div>
     <div class="sep"></div>
     <button class="btn btn--primary" id="newuser" style="width:100%">+ Новый пользователь</button>
+
+    <div class="sep"></div>
+    <div class="userlist__title">Общие настройки</div>
+    <div class="formrow">
+      <div class="field">
+        <label class="field__label" for="delayInput">Поиск после паузы, мс</label>
+        <input class="input" id="delayInput" type="number" min="300" max="5000" step="100" value="1200">
+        <div class="hint" id="delayHint">Сколько ждать после последней буквы. Действует на всех.</div>
+      </div>
+    </div>
+    <button class="btn" id="delaySave" style="width:100%">Сохранить задержку</button>
   </aside>
 
   <section id="editor">

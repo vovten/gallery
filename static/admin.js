@@ -7,7 +7,10 @@
     list: document.getElementById("userlist"),
     editor: document.getElementById("editor"),
     logout: document.getElementById("logout"),
-    newuser: document.getElementById("newuser")
+    newuser: document.getElementById("newuser"),
+    delayInput: document.getElementById("delayInput"),
+    delaySave: document.getElementById("delaySave"),
+    delayHint: document.getElementById("delayHint")
   };
 
   var state = {
@@ -63,7 +66,32 @@
     el.me.textContent = d.user.username;
     state.allRoots = d.all_roots || [];
     loadUsers();
+    loadSettings();
   }).catch(function () { location.href = "/login?next=/admin"; });
+
+  function loadSettings() {
+    api("/api/admin/settings").then(function (d) {
+      el.delayInput.value = d.search_delay_ms;
+      el.delayInput.min = d.min;
+      el.delayInput.max = d.max;
+      el.delayHint.textContent =
+        "Сколько ждать после последней буквы. Допустимо " + d.min + "–" + d.max +
+        " мс. Действует на всех.";
+    }).catch(function (e) { toast(e.message, "err"); });
+  }
+
+  el.delaySave.addEventListener("click", function () {
+    var v = parseInt(el.delayInput.value, 10);
+    if (!isFinite(v)) { toast("Нужно число", "err"); return; }
+    el.delaySave.disabled = true;
+    post("/api/admin/settings", { search_delay_ms: v })
+      .then(function (d) {
+        el.delayInput.value = d.search_delay_ms;
+        toast("Задержка: " + d.search_delay_ms + " мс");
+      })
+      .catch(function (e) { toast(e.message, "err"); })
+      .then(function () { el.delaySave.disabled = false; });
+  });
 
   el.logout.addEventListener("click", function () {
     post("/api/logout").then(function () { location.href = "/login"; });

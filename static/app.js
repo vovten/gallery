@@ -756,7 +756,15 @@
   // Кнопка-лупа 🔍 всегда в поле. По настройке пользователя поиск либо идёт
   // сам через 1.2 с после паузы, либо только по лупе / Enter.
   var SEARCH_DELAY = 1200;
+  var SEARCH_DELAY_MIN = 300;
+  var SEARCH_DELAY_MAX = 5000;
   var searchTimer = null;
+
+  function setSearchDelay(ms) {
+    var v = parseInt(ms, 10);
+    if (!isFinite(v)) { return; }
+    SEARCH_DELAY = Math.max(SEARCH_DELAY_MIN, Math.min(SEARCH_DELAY_MAX, v));
+  }
 
   function runSearch() {
     if (searchTimer) { clearTimeout(searchTimer); searchTimer = null; }
@@ -1004,6 +1012,7 @@
     }
     state.searchReady = !!d.search;
     state.searchMode = d.search_mode === "button" ? "button" : "auto";
+    if (d.search_delay_ms != null) { setSearchDelay(d.search_delay_ms); }
     // смысловой поиск может быть недоступен — тогда сразу встаём в именной,
     // чтобы поле было живым и подсказка не врала
     if (!state.searchReady) { state.mode = "name"; }
