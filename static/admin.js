@@ -211,10 +211,23 @@
     var nm = document.createElement("input");
     nm.className = "input facecard__name";
     nm.type = "text";
-    nm.maxLength = 60;
-    nm.placeholder = "без имени";
-    nm.value = c.name || "";
+    nm.maxLength = 200;
+    nm.placeholder = "Имя (можно несколько через запятую)";
+    nm.value = (c.aliases && c.aliases.length ? c.aliases.join(", ") : (c.name || ""));
     card.appendChild(nm);
+
+    // Подсказка появляется, когда имена действительно несколько: в обычной
+    // карточке она только мешает.
+    var hintEl = document.createElement("div");
+    hintEl.className = "facecard__hint";
+    function syncHint() {
+      var parts = nm.value.split(",").map(function (s) { return s.trim(); })
+        .filter(function (s) { return s; });
+      hintEl.textContent = parts.length > 1
+        ? "поиск найдёт по любому из " + parts.length + " имён" : "";
+    }
+    syncHint();
+    card.appendChild(hintEl);
 
     var row = document.createElement("div");
     row.className = "facecard__row";
@@ -232,7 +245,9 @@
     card.appendChild(row);
 
     nm.addEventListener("input", function () {
-      save.disabled = (nm.value.trim() === (c.name || ""));
+      syncHint();
+      save.disabled = (nm.value.trim() === (c.aliases && c.aliases.length
+        ? c.aliases.join(", ") : (c.name || "")));
     });
     nm.addEventListener("keydown", function (ev) {
       if (ev.key === "Enter" && !save.disabled) { ev.preventDefault(); save.click(); }
@@ -243,10 +258,14 @@
       save.disabled = true;
       post("/api/admin/faces/name", { id: c.id, name: val }).then(function (d) {
         c.name = d.name || "";
-        card.setAttribute("data-name", c.name);
-        nm.value = c.name;
+        c.aliases = d.aliases || [];
+        card.setAttribute("data-name", (c.aliases || []).join(" ") || c.name);
+        nm.value = c.aliases && c.aliases.length ? c.aliases.join(", ") : c.name;
+        syncHint();
         card.classList.toggle("facecard--named", !!c.name);
-        toast(c.name ? "Имя сохранено: " + c.name : "Имя снято");
+        toast(c.aliases && c.aliases.length > 1
+          ? "Сохранено имён: " + c.aliases.length
+          : (c.name ? "Имя сохранено: " + c.name : "Имя снято"));
         if (el.facesUnnamed.checked && c.name) { card.hidden = true; }
       }).catch(function (e) {
         save.disabled = false;

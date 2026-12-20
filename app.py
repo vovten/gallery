@@ -176,6 +176,27 @@ def init_db():
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_face_member_cl ON face_member(cluster_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_face_member_photo ON face_member(photo_id)")
+        # Псевдонимы: у одного человека может быть несколько имён («Вова»,
+        # «Владимир», «Вовка»). Храним каждое отдельно, чтобы поиск не склеивал
+        # соседние слова из строки «Вова, Владимир».
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS face_alias (
+                   cluster_id INTEGER NOT NULL,
+                   alias TEXT NOT NULL,
+                   alias_fold TEXT NOT NULL,
+                   PRIMARY KEY (cluster_id, alias_fold)
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_face_alias_fold ON face_alias(alias_fold)")
+        # Разовое заполнение для имён, заданных до появления псевдонимов.
+        have = conn.execute("SELECT COUNT(*) FROM face_alias").fetchone()[0]
+        if not have:
+            for cid, name in conn.execute(
+                    "SELECT id, name FROM face_cluster "
+                    "WHERE name IS NOT NULL AND name <> ''").fetchall():
+                conn.execute(
+                    "INSERT OR IGNORE INTO face_alias VALUES (?, ?, ?)",
+                    (cid, name, fold(name)))
         conn.commit()
     with db() as conn:
         auth.init_auth(conn)
@@ -1035,6 +1056,14 @@ class Handler(BaseHTTPRequestHandler):
                 + clause +
                 " ORDER BY (name IS NULL OR name = '') ASC, size DESC"
                 " LIMIT ? OFFSET ?", params + [limit, offset]).fetchall()
+            ids = [r["id"] for r in rows]
+            alias_map = {}
+            if ids:
+                marks = ",".join("?" * len(ids))
+                for a in conn.execute(
+                        "SELECT cluster_id, alias FROM face_alias WHERE cluster_id IN ("
+                        + marks + ") ORDER BY cluster_id, rowid", ids):
+                    alias_map.setdefault(a["cluster_id"], []).append(a["alias"])
         return {
             "total": total,
             "unnamed": unnamed,
@@ -1043,23 +1072,47 @@ class Handler(BaseHTTPRequestHandler):
             "clusters": [
                 {"id": r["id"], "size": r["size"], "photo_id": r["photo_id"],
                  "box": [r["x1"], r["y1"], r["x2"], r["y2"]],
-                 "name": r["name"] or ""}
+                 "name": r["name"] or "",
+                 "aliases": alias_map.get(r["id"], [])}
                 for r in rows
             ],
         }
 
     def _admin_face_name(self, user):
-        """Задать/снять имя кластера. Пустая строка — снять метку."""
+        """Задать имя кластера и его псевдонимы через запятую.
+
+        «Вова, Владимир, Вовка» — три отдельных псевдонима. Поиск по любому
+        из них найдёт человека. Основное имя (первое) идёт в face_cluster.name,
+        все варианты — в face_alias.
+        Пустая строка снимает метку и все псевдонимы.
+        """
         data = self._read_json() or {}
         try:
             cid = int(data.get("id"))
         except (TypeError, ValueError):
             self._json(400, {"error": "id: нужно число"})
             return
-        name = (data.get("name") or "").strip()
-        if len(name) > 60:
+        raw = (data.get("name") or "").strip()
+        # Разбираем «Вова, Владимир» и нормализуем пробелы внутри.
+        parts = [" ".join(p.split()) for p in raw.split(",")]
+        aliases = []
+        seen = set()
+        for p in parts:
+            if not p:
+                continue
+            key = fold(p)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            aliases.append((p, key))
+        if len(aliases) > 20:
+            self._json(400, {"error": "не больше 20 имён"})
+            return
+        long_alias = [p for p, _ in aliases if len(p) > 60]
+        if long_alias:
             self._json(400, {"error": "имя длиннее 60 символов"})
             return
+        name = aliases[0][0] if aliases else ""
         with db() as conn:
             row = conn.execute("SELECT id FROM face_cluster WHERE id = ?",
                                (cid,)).fetchone()
@@ -1068,8 +1121,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             conn.execute("UPDATE face_cluster SET name = ? WHERE id = ?",
                          (name or None, cid))
+            conn.execute("DELETE FROM face_alias WHERE cluster_id = ?", (cid,))
+            for alias, key in aliases:
+                conn.execute("INSERT OR IGNORE INTO face_alias VALUES (?, ?, ?)",
+                             (cid, alias, key))
             conn.commit()
-        self._json(200, {"ok": True, "id": cid, "name": name})
+        self._json(200, {"ok": True, "id": cid, "name": name,
+                         "aliases": [a for a, _ in aliases]})
 
     def _admin_face_merge(self, user):
         """Слить кластеры: все лица src переходят в dst, имя берётся у dst."""
@@ -1095,6 +1153,11 @@ class Handler(BaseHTTPRequestHandler):
                                 (dst,)).fetchone()[0]
             conn.execute("UPDATE face_cluster SET size = ? WHERE id = ?", (size, dst))
             conn.execute("DELETE FROM face_cluster WHERE id = ?", (src,))
+            # Псевдонимы переносим вместе с лицами, иначе они повиснут на
+            # удалённом кластере и поиск по ним молча перестанет работать.
+            conn.execute("UPDATE OR IGNORE face_alias SET cluster_id = ? "
+                         "WHERE cluster_id = ?", (dst, src))
+            conn.execute("DELETE FROM face_alias WHERE cluster_id = ?", (src,))
             conn.commit()
             name = conn.execute("SELECT name FROM face_cluster WHERE id = ?",
                                 (dst,)).fetchone()[0]
@@ -1345,8 +1408,9 @@ class Handler(BaseHTTPRequestHandler):
                 where.append(
                     "(fold(name) LIKE ? ESCAPE '\\' OR id IN ("
                     "SELECT fm.photo_id FROM face_member fm"
-                    " JOIN face_cluster fc ON fc.id = fm.cluster_id"
-                    " WHERE fold(fc.name) LIKE ? ESCAPE '\\'))")
+                    " WHERE fm.cluster_id IN ("
+                    "SELECT fa.cluster_id FROM face_alias fa"
+                    " WHERE fa.alias_fold LIKE ? ESCAPE '\\')))")
                 params.append(pat)
                 params.append(pat)
         return where, params
