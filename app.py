@@ -40,6 +40,9 @@ DB_PATH = os.environ.get("PHOTO_DB", "/data/gallery.db")
 CACHE_DIR = os.environ.get("PHOTO_CACHE", "/cache")
 THUMB_SIZE = int(os.environ.get("THUMB_SIZE", "400"))
 PREVIEW_SIZE = int(os.environ.get("PREVIEW_SIZE", "1600"))
+# Размеры для нативных клиентов (Android TV): сетка просит ~480, полный экран ~1920.
+TV_THUMB_SIZE = int(os.environ.get("TV_THUMB_SIZE", "480"))
+TV_FULL_SIZE = int(os.environ.get("TV_FULL_SIZE", "1920"))
 PORT = int(os.environ.get("PORT", "80"))
 
 # --- семантический поиск -----------------------------------------------------
@@ -754,8 +757,19 @@ class Handler(BaseHTTPRequestHandler):
         return ""
 
     def _current_user(self):
-        """Пользователь по куке сессии или None."""
+        """Пользователь по куке сессии или по токену в заголовке.
+
+        Нативному клиенту (Android TV) возиться с куками неудобно, поэтому тот же
+        токен сессии принимаем как `Authorization: Bearer <token>` или `?token=`.
+        """
         token = self._cookie(auth.SESSION_COOKIE)
+        if not token:
+            hdr = self.headers.get("Authorization", "")
+            if hdr.lower().startswith("bearer "):
+                token = hdr[7:].strip()
+        if not token:
+            q = parse_qs(urlparse(self.path).query)
+            token = (q.get("token", [""])[0] or "").strip()
         if not token:
             return None
         with db() as conn:
@@ -804,11 +818,22 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="application/json; charset=utf-8", cache=False):
         if isinstance(body, str):
             body = body.encode("utf-8")
+        etag = None
+        if cache and body and len(body) <= 8 * 1024 * 1024:
+            etag = '"%s"' % hashlib.sha1(body).hexdigest()[:32]
+            if (self.headers.get("If-None-Match", "") or "").strip() == etag:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.end_headers()
+                return
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "public, max-age=86400" if cache else "no-store")
+        if etag:
+            self.send_header("ETag", etag)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -816,15 +841,65 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, code, payload):
         self._send(code, json.dumps(payload, ensure_ascii=False))
 
+    # ---- представление фото для внешних клиентов (Android TV и т.п.)
+    @staticmethod
+    def _thumb_url(real_path):
+        """Относительный URL превью для сетки (длинная сторона TV_THUMB_SIZE)."""
+        return "/img/tv/thumb/?p=" + urlquote(real_path)
+
+    @staticmethod
+    def _full_url(real_path):
+        """Относительный URL картинки на весь экран (длинная сторона TV_FULL_SIZE)."""
+        return "/img/tv/full/?p=" + urlquote(real_path)
+
+    @staticmethod
+    def _iso(ts):
+        """Unix-время -> ISO 8601 с локальным смещением, либо None."""
+        if not ts:
+            return None
+        try:
+            return datetime.fromtimestamp(float(ts)).astimezone().isoformat()
+        except (ValueError, OSError, OverflowError):
+            return None
+
+    def _photo_out(self, row, faces=None):
+        """Объект Photo: id/thumb/full — обязательные, остальное по возможности.
+
+        Старые поля (name/size/w/h/ts/path) остаются на месте: на них держится
+        веб-интерфейс. Новые добавляются рядом, ничего не переименовывая.
+        """
+        real = row["path"]
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "size": row["size"],
+            "w": row["w"],
+            "h": row["h"],
+            "ts": row["ts"],
+            "path": real,
+            # --- то, чего ждёт нативный клиент ---
+            "title": row["name"],
+            "width": row["w"],
+            "height": row["h"],
+            "date": self._iso(row["ts"]),
+            "thumb": self._thumb_url(real),
+            "full": self._full_url(real),
+            "faces": faces,
+        }
+
     # ---- routes
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path
         query = parse_qs(parsed.query)
 
-        # публичные маршруты
+        # Публичные маршруты
         if path == "/health":
             self._json(200, {"status": "ok", "pil": HAVE_PIL, "heif": HAVE_HEIF})
+            return
+        # Клиент проверяет «сервер жив» до входа — без счётчиков и без прав.
+        if path == "/api/health":
+            self._json(200, {"ok": True})
             return
         if path == "/favicon.ico":
             # Пустой значок: иначе браузер пишет 404 в консоль на каждой странице.
@@ -881,6 +956,25 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self._timeline(query, user))
         elif path == "/api/photos":
             self._json(200, self._photos(query, user))
+        elif path.startswith("/api/photos/"):
+            tail = path[len("/api/photos/"):].strip("/")
+            if not tail.isdigit():
+                self._json(400, {"error": "bad id"})
+                return
+            self._photo_one(int(tail), user)
+        elif path == "/api/albums":
+            self._json(200, self._albums(user))
+        elif path.startswith("/api/albums/"):
+            tail = path[len("/api/albums/"):]
+            if tail.endswith("/photos"):
+                tail = tail[:-len("/photos")]
+            tail = urllib.parse.unquote(tail).strip("/")
+            if not tail:
+                self._json(400, {"error": "bad album id"})
+                return
+            q2 = {k: list(v) for k, v in query.items()}
+            q2["dir"] = ["/" + tail if not tail.startswith("/") else tail]
+            self._json(200, self._photos(q2, user))
         elif path == "/api/search":
             # один маршрут для любого запроса: сервер сам решает, это имя
             # человека или описание кадра. Ручной режим больше не нужен.
@@ -1032,7 +1126,9 @@ class Handler(BaseHTTPRequestHandler):
                 ua=self.headers.get("User-Agent", ""),
                 ip=ip)
             payload = {"user": user, "roots": user_roots(user), "all_roots": ROOTS,
-                       "can_scan": user["is_admin"]}
+                       "can_scan": user["is_admin"],
+                       # нативному клиенту кука неудобна — отдаём сам токен
+                       "token": token, "expires_in": ttl}
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -1637,6 +1733,45 @@ class Handler(BaseHTTPRequestHandler):
         FOLDER_CACHE["ts"] = now
         return result
 
+    def _albums(self, user):
+        """Альбомы = верхние папки (у нас их нет как отдельной сущности).
+
+        Клиенту нужен плоский список с обложкой. Обложка — первое фото
+        из папки по дате съёмки.
+        """
+        top = self._folders("", user)
+        out = []
+        vis, vparams = access_sql(user)
+        if vis is None:
+            return {"albums": []}
+        doc, docparams = doc_sql()
+        with db() as conn:
+            for f in top.get("folders", []):
+                real = f["path"]
+                sql = ("SELECT id, path, name, size, w, h, COALESCE(taken, mtime) AS ts"
+                       " FROM photos WHERE " + vis +
+                       " AND path LIKE ? ESCAPE '\\'")
+                prm = list(vparams) + [like_prefix(real) + "/%"]
+                if doc:
+                    sql += " AND " + doc
+                    prm += docparams
+                sql += " ORDER BY COALESCE(taken, mtime) DESC LIMIT 1"
+                row = conn.execute(sql, prm).fetchone()
+                if not row:
+                    continue
+                out.append({
+                    "id": real,
+                    "title": f["name"],
+                    "name": f["name"],
+                    "count": f["count"],
+                    "count_photos": f["count"],
+                    "path": real,
+                    "cover": self._thumb_url(row["path"]),
+                    "cover_id": row["id"],
+                })
+        out.sort(key=lambda a: a["title"].lower())
+        return {"albums": out, "items": out}
+
         # ------------------------------------------------------- семантика ---
     def _search_alive(self):
         """Быстрая проверка сервиса с кэшем на 30 с: не дёргаем его на каждый запрос."""
@@ -1754,7 +1889,11 @@ class Handler(BaseHTTPRequestHandler):
             return None, None, {"error": "сервис поиска недоступен: %s" % type(e).__name__}
         hits = payload.get("results") or []
         scores = {int(h["photo_id"]): h.get("score", 0.0) for h in hits}
-        meta = {"top1": payload.get("top1"), "ms": payload.get("ms")}
+        # Сырая близость нужна клиенту, чтобы отсечь «нет похожего»:
+        # нормализованный score всегда даёт кому-то 100 %.
+        cos = {int(h["photo_id"]): h.get("cos") for h in hits}
+        meta = {"top1": payload.get("top1"), "ms": payload.get("ms"),
+                "cos": cos}
         return [int(h["photo_id"]) for h in hits], scores, meta
 
     def _adaptive_search(self, query, user):
@@ -1831,8 +1970,9 @@ class Handler(BaseHTTPRequestHandler):
                 pool.append(pid)
 
         if not pool:
+            meta.pop("cos", None)
             return {"enabled": True, "semantic": alive, "mode": "semantic",
-                    "total": 0, "photos": [], **meta}
+                    "total": 0, "items": [], "photos": [], **meta}
 
         # 3) одним запросом достаём только видимые фото из пула
         marks = ",".join("?" * len(pool))
@@ -1849,16 +1989,19 @@ class Handler(BaseHTTPRequestHandler):
         truncated = (len(file_ids) >= SEARCH_MAX_K or
                      (alive and len(sem_ids) >= SEARCH_MAX_K))
         page = ranked[offset:offset + limit]
+        fc = self._face_counts([r["id"] for r in page])
+        cos = meta.pop("cos", {}) or {}
+        items = []
+        for r in page:
+            d = self._photo_out(r, fc.get(r["id"], 0))
+            d["score"] = scores.get(r["id"], 0.0)
+            d["cos"] = cos.get(r["id"])
+            items.append(d)
         return {
             "enabled": True, "semantic": alive, "mode": "semantic",
             "truncated": truncated, "ranked": total, "total": total,
             "files": len(file_ids), "limit": limit, "offset": offset,
-            "photos": [
-                {"id": r["id"], "name": r["name"], "size": r["size"],
-                 "w": r["w"], "h": r["h"], "ts": r["ts"], "path": r["path"],
-                 "score": scores.get(r["id"], 0.0)}
-                for r in page
-            ], **meta,
+            "items": items, "photos": items, **meta,
         }
 
     def _timeline(self, query, user):
@@ -1902,11 +2045,13 @@ class Handler(BaseHTTPRequestHandler):
             limit, offset = 120, 0
         where, params = self._filters(query, user)
         if where is None:
-            return {"total": 0, "photos": []}
+            return {"total": 0, "limit": 0, "offset": 0, "items": [], "photos": []}
         where, params = self._year_month_filters(where, params, query)
         order = {
             "taken_desc": "COALESCE(taken, mtime) DESC",
+            "date_desc": "COALESCE(taken, mtime) DESC",
             "taken_asc": "COALESCE(taken, mtime) ASC",
+            "date_asc": "COALESCE(taken, mtime) ASC",
             "name_asc": "name COLLATE NOCASE ASC",
             "size_desc": "size DESC",
         }.get(query.get("sort", ["taken_desc"])[0], "COALESCE(taken, mtime) DESC")
@@ -1918,16 +2063,44 @@ class Handler(BaseHTTPRequestHandler):
                 " FROM photos" + clause + " ORDER BY " + order + " LIMIT ? OFFSET ?",
                 params + [limit, offset],
             ).fetchall()
+        fc = self._face_counts([r["id"] for r in rows])
+        items = [self._photo_out(r, fc.get(r["id"], 0)) for r in rows]
         return {
             "total": total,
             "limit": limit,
             "offset": offset,
-            "photos": [
-                {"id": r["id"], "name": r["name"], "size": r["size"],
-                 "w": r["w"], "h": r["h"], "ts": r["ts"], "path": r["path"]}
-                for r in rows
-            ],
+            "items": items,
+            "photos": items,
         }
+
+    def _face_counts(self, ids):
+        """Фото -> сколько лиц найдено. Один запрос на страницу, не на фото."""
+        if not ids:
+            return {}
+        marks = ",".join("?" * len(ids))
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT photo_id, COUNT(*) AS n FROM face_member"
+                " WHERE photo_id IN (" + marks + ") GROUP BY photo_id",
+                list(ids)).fetchall()
+        return {r["photo_id"]: r["n"] for r in rows}
+
+    def _photo_one(self, pid, user):
+        """Одна фотография по id — с учётом прав и скрытого мусора."""
+        vis, vparams = access_sql(user)
+        if vis is None:
+            self._json(404, {"error": "not found"})
+            return
+        with db() as conn:
+            row = conn.execute(
+                "SELECT id, path, name, size, w, h, COALESCE(taken, mtime) AS ts"
+                " FROM photos WHERE id = ? AND " + vis, [pid] + list(vparams)
+            ).fetchone()
+        if row is None:
+            self._json(404, {"error": "not found"})
+            return
+        faces = self._face_counts([row["id"]]).get(row["id"], 0)
+        self._json(200, self._photo_out(row, faces))
 
     def _image(self, path, query, user):
         raw = query.get("p", [""])[0]
@@ -1946,7 +2119,14 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/img/full/"):
             self._serve_file(real)
             return
-        size = THUMB_SIZE if path.startswith("/img/thumb/") else PREVIEW_SIZE
+        if path.startswith("/img/tv/full/"):
+            size = TV_FULL_SIZE
+        elif path.startswith("/img/tv/thumb/"):
+            size = TV_THUMB_SIZE
+        elif path.startswith("/img/thumb/"):
+            size = THUMB_SIZE
+        else:
+            size = PREVIEW_SIZE
         data = render(real, size)
         if data is None:
             # Заглушку не кэшируем: файл могут починить.
