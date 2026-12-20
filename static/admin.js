@@ -214,6 +214,11 @@
     });
   }
 
+  // Версия раскладки кластеров: bbox, пересчитанные при смене нормировки,
+  // имеют те же id, поэтому без параметра браузер отдаёт старую обложку из кэша
+  // (сутки). Меняем число при каждой пересборке кластеров.
+  var FACE_COVER_VER = 2;
+
   function faceCard(c) {
     var card = document.createElement("div");
     card.className = "facecard";
@@ -224,7 +229,7 @@
     img.className = "facecard__img";
     img.loading = "lazy";
     img.alt = c.name || "лицо";
-    img.src = "/api/face/cover/" + c.id;
+    img.src = "/api/face/cover/" + c.id + "?v=" + FACE_COVER_VER;
     card.appendChild(img);
 
     var nm = document.createElement("input");
