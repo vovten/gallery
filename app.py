@@ -284,28 +284,33 @@ def docs_hidden():
     return on
 
 
-def doc_sql():
-    """SQL-фильтр документов: (clause, params) или (None, []) если скрывать нечего.
+def hide_cond(prefix="id"):
+    """SQL-условие «фото сейчас скрыто» + параметры.
 
     Ручная отметка админа сильнее автоматической оценки:
-      label 1 — прячем всегда, даже если оценка низкая и настройка выключена;
-      label 0 — не прячем никогда, даже если оценка выше порога.
-    Остальное решает порог, и только когда настройка включена.
+      label 1 — скрыто всегда, даже если настройка выключена;
+      label 0 — не скрыто никогда, даже если оценка выше порога.
     """
-    manual_hide = "id IN (SELECT photo_id FROM doc_label WHERE label = 1)"
-    parts = [manual_hide]
+    parts = ["%s IN (SELECT photo_id FROM doc_label WHERE label = 1)" % prefix]
     params = []
     if docs_hidden():
         parts.append(
-            "id IN (SELECT photo_id FROM doc_flags WHERE score >= ?"
-            " AND id NOT IN (SELECT photo_id FROM doc_label WHERE label = 0))")
+            "(%s IN (SELECT photo_id FROM doc_flags WHERE score >= ?)"
+            " AND %s NOT IN (SELECT photo_id FROM doc_label WHERE label = 0))"
+            % (prefix, prefix))
         params.append(DOC_THRESHOLD)
     return "(" + " OR ".join(parts) + ")", params
 
 
-def doc_sql_visible_none():
-    """Заглушка не нужна — оставлено для совместимости вызовов."""
-    return None, []
+def doc_sql():
+    """ФИЛЬТР-ИСКЛЮЧЕНИЕ: (clause, params) или (None, []) если скрывать нечего.
+
+    Возвращает готовое «NOT (...)· — все вызывающие добавляют его через AND.
+    """
+    cond, params = hide_cond()
+    if not cond or cond == "()":
+        return None, []
+    return "NOT " + cond, params
 
 
 def access_sql(user):

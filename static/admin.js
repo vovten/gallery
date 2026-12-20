@@ -45,6 +45,9 @@
     trashOffset: 0,
     trashLoaded: [],
     trashFilter: "",
+    trashTotal: 0,
+    trashCounts: null,   // счётчики с последнего ответа сервера
+    trashHideOn: true,
     tree: {},            // parent -> [paths]
     open: {},            // раскрытые узлы
     checked: {},         // path -> true для выбранного пользователя
@@ -306,6 +309,16 @@
     return u;
   }
 
+  function paintTrashStat() {
+    var c = state.trashCounts;
+    if (!c) { return; }
+    el.trashStat.textContent = state.trashTotal + " фото" +
+      " · мусор: " + c.trash +
+      " · не мусор: " + c.keep +
+      " · автооценка: " + c.auto +
+      (state.trashHideOn ? "" : " · автоскрытие выключено");
+  }
+
   function loadTrash(reset) {
     if (reset) {
       state.trashOffset = 0;
@@ -315,11 +328,10 @@
     el.trashHint.textContent = "Загрузка…";
     api(trashUrl(state.trashOffset)).then(function (d) {
       el.trashHint.textContent = "";
-      el.trashStat.textContent = d.total + " фото" +
-        " · мусор: " + d.counts.trash +
-        " · не мусор: " + d.counts.keep +
-        " · автооценка выше порога: " + d.counts.auto +
-        (d.hide_on ? "" : " · автоскрытие выключено");
+      state.trashTotal = d.total;
+      state.trashCounts = d.counts;
+      state.trashHideOn = d.hide_on;
+      paintTrashStat();
       (d.photos || []).forEach(function (p) {
         state.trashLoaded.push(p);
         el.trashGrid.appendChild(trashCard(p));
@@ -374,6 +386,14 @@
         p.label = d.label;
         p.score = d.score;
         p.hidden = (d.label === 1);
+        if (d.counts) {
+          state.trashCounts = {
+            trash: d.counts.trash,
+            keep: d.counts.keep,
+            auto: state.trashCounts ? state.trashCounts.auto : 0
+          };
+          paintTrashStat();
+        }
         card.className = "facecard trashcard" +
           (p.label === 1 ? " trashcard--trash" : "") +
           (p.label === 0 ? " trashcard--keep" : "") +
