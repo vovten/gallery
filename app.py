@@ -142,6 +142,11 @@ def init_db():
                     "SELECT id, name FROM photos WHERE name_fold IS NULL")])
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_taken ON photos(taken)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_mtime ON photos(mtime)")
+        # Галерея всегда листает по COALESCE(taken, mtime) DESC. Без индекса
+        # на выражении SQLite сортирует все 24 806 строк на каждый лист:
+        # 40 мс на первом, 103 мс на шестом тысяче. С индексом — 1 и 12 мс.
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_sort"
+                     " ON photos(COALESCE(taken, mtime) DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_root ON photos(root)")
         # Публичные ссылки на отдельные фото: живут вне сессии, отдаются без входа.
         conn.execute(
