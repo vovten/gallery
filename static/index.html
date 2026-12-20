@@ -105,20 +105,19 @@
   <div class="share" id="prefsDlg" hidden>
     <div class="share__card" role="dialog" aria-modal="true" aria-label="Настройки поиска">
       <button class="share__close" id="prefsClose" aria-label="Закрыть">✕</button>
-      <div class="share__title">Настройки поиска</div>
-      <div class="prefs__hint">Когда запускать поиск, пока вы печатаете в поле.</div>
+      <div class="share__title">Поиск</div>
       <label class="prefs__opt">
         <input type="radio" name="prefsMode" id="prefsAuto" value="auto">
         <span>
-          <b>Сам, как только перестал печатать</b>
-          <i>Через 1,2 секунды после последней буквы — нажимать ничего не надо.</i>
+          <b>Сразу при вводе</b>
+          <i id="prefsAutoHint">после короткой паузы</i>
         </span>
       </label>
       <label class="prefs__opt">
         <input type="radio" name="prefsMode" id="prefsButton" value="button">
         <span>
-          <b>Только по кнопке 🔍</b>
-          <i>Печатаете спокойно, поиск идёт по лупе или Enter.</i>
+          <b>По кнопке 🔍</b>
+          <i>или Enter</i>
         </span>
       </label>
       <div class="share__hint" id="prefsHint"></div>

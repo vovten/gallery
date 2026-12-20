@@ -18,6 +18,7 @@
     prefsAuto: document.getElementById("prefsAuto"),
     prefsButton: document.getElementById("prefsButton"),
     prefsHint: document.getElementById("prefsHint"),
+    prefsAutoHint: document.getElementById("prefsAutoHint"),
     prefsSave: document.getElementById("prefsSave"),
     modeToggle: document.getElementById("modeToggle"),
     sort: document.getElementById("sort"),
@@ -794,6 +795,12 @@
     var v = parseInt(ms, 10);
     if (!isFinite(v)) { return; }
     SEARCH_DELAY = Math.max(SEARCH_DELAY_MIN, Math.min(SEARCH_DELAY_MAX, v));
+    // Задержка настраивается админом глобально, поэтому секунды в подсказке
+    // нельзя зашивать числом — иначе диалог обещает не то, что происходит.
+    if (el.prefsAutoHint) {
+      el.prefsAutoHint.textContent = "пауза " +
+        (SEARCH_DELAY / 1000).toFixed(1).replace(".", ",") + " с";
+    }
   }
 
   function runSearch() {
