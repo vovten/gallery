@@ -571,7 +571,7 @@ def fold(value):
     только буквы и цифры — так «ова» находится и в «Вова.jpg», и в
     «IMG_2020_ВОВА.JPG», где мешают подчёркивания.
     """
-    return "".join(ch for ch in value.lower() if ch.isalnum())
+    return "".join(ch for ch in str(value or "").lower() if ch.isalnum())
 
 
 def human_size(num):
@@ -1337,11 +1337,18 @@ class Handler(BaseHTTPRequestHandler):
             params.append(like_prefix(real) + "/%")
         text = (query.get("q", [""])[0] or "").strip()
         if text and not query.get("sem"):
-            # поиск по части имени: «ова» находит «Вова.jpg» и «IMG_2020_ВОВА.JPG»
+            # Ищем одновременно по имени файла и по имени человека на фото.
+            # «Вова» найдёт и «Вова.jpg», и все снимки, где отмечен человек Вова.
             needle = fold(text)
             if needle:
-                where.append("fold(name) LIKE ? ESCAPE '\\'")
-                params.append("%" + like_prefix(needle) + "%")
+                pat = "%" + like_prefix(needle) + "%"
+                where.append(
+                    "(fold(name) LIKE ? ESCAPE '\\' OR id IN ("
+                    "SELECT fm.photo_id FROM face_member fm"
+                    " JOIN face_cluster fc ON fc.id = fm.cluster_id"
+                    " WHERE fold(fc.name) LIKE ? ESCAPE '\\'))")
+                params.append(pat)
+                params.append(pat)
         return where, params
 
     def _year_month_filters(self, where, params, query, with_month=True):
