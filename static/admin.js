@@ -336,6 +336,54 @@
     flags.appendChild(saveFlags);
     pwdPanel.appendChild(flags);
 
+    /* --- запуск поиска: персонально для пользователя --- */
+    var smRow = document.createElement("div");
+    smRow.className = "formrow";
+    var smLabel = document.createElement("span");
+    smLabel.className = "field__label";
+    smLabel.textContent = "Запуск поиска";
+    smRow.appendChild(smLabel);
+
+    var modeAuto = document.createElement("input");
+    modeAuto.type = "radio"; modeAuto.name = "smode" + u.id;
+    modeAuto.value = "auto";
+    modeAuto.checked = (u.search_mode || "auto") !== "button";
+    var modeAutoL = document.createElement("label");
+    modeAutoL.className = "check";
+    modeAutoL.appendChild(modeAuto);
+    var s1 = document.createElement("span");
+    s1.textContent = "Сам по паузе";
+    modeAutoL.appendChild(s1);
+    smRow.appendChild(modeAutoL);
+
+    var modeBtn = document.createElement("input");
+    modeBtn.type = "radio"; modeBtn.name = "smode" + u.id;
+    modeBtn.value = "button";
+    modeBtn.checked = (u.search_mode || "auto") === "button";
+    var modeBtnL = document.createElement("label");
+    modeBtnL.className = "check";
+    modeBtnL.appendChild(modeBtn);
+    var s2 = document.createElement("span");
+    s2.textContent = "Только по кнопке 🔍";
+    modeBtnL.appendChild(s2);
+    smRow.appendChild(modeBtnL);
+
+    var saveMode = document.createElement("button");
+    saveMode.className = "btn";
+    saveMode.type = "button";
+    saveMode.textContent = "Сохранить поиск";
+    saveMode.addEventListener("click", function () {
+      post("/api/admin/users", {
+        action: "update", id: u.id,
+        search_mode: modeBtn.checked ? "button" : "auto"
+      }).then(function (d) {
+        state.users = d.users || state.users;
+        toast("Сохранено");
+      }).catch(function (e) { toast(e.message, "err"); });
+    });
+    smRow.appendChild(saveMode);
+    pwdPanel.appendChild(smRow);
+
     var sep2 = document.createElement("div");
     sep2.className = "sep";
     pwdPanel.appendChild(sep2);

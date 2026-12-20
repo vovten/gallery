@@ -58,7 +58,7 @@ body { display: flex; flex-direction: column; }
   border-radius: 9px;
   color: var(--text);
   font: inherit;
-  padding: 9px 13px 9px 32px;   /* слева место под иконку режима */
+  padding: 9px 30px 9px 32px;   /* слева иконка режима, справа — лупа */
   outline: none;
 }
 .search__input:focus { border-color: var(--accent); }
@@ -89,6 +89,56 @@ body { display: flex; flex-direction: column; }
 /* в именном режиме иконка ярче — видно, что режим другой */
 .search__toggle--name { color: var(--text); font-weight: 600; }
 .search__toggle[disabled] { opacity: .4; cursor: default; }
+
+/* кнопка-лупа справа внутри поля */
+.search__go {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.search__go:hover { color: var(--accent); background: rgba(255, 255, 255, .07); }
+.search__go:active { background: rgba(91, 141, 255, .2); }
+.search__go[disabled] { opacity: .35; cursor: default; }
+/* режим «только по кнопке»: лупа — главный способ, делаем её заметной */
+.search__go--main {
+  color: var(--accent);
+  background: rgba(91, 141, 255, .16);
+}
+.search__go--main:hover { background: rgba(91, 141, 255, .28); }
+
+/* --- диалог настроек --- */
+.prefs__hint { font-size: 12.5px; color: var(--muted); margin-bottom: 14px; }
+.prefs__opt {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.prefs__opt:hover { border-color: #8fb6ff; background: rgba(143, 182, 255, .07); }
+.prefs__opt input { margin-top: 3px; flex: 0 0 auto; accent-color: var(--accent); }
+.prefs__opt span { display: flex; flex-direction: column; gap: 3px; }
+.prefs__opt b { font-size: 13.5px; font-weight: 600; }
+.prefs__opt i { font-size: 12px; font-style: normal; color: var(--muted); line-height: 1.4; }
 
 /* бейдж похожести в режиме смыслового поиска */
 .tile__score {

@@ -11,6 +11,14 @@
     status: document.getElementById("status"),
     search: document.getElementById("search"),
     searchForm: document.getElementById("searchForm"),
+    searchGo: document.getElementById("searchGo"),
+    prefs: document.getElementById("prefs"),
+    prefsDlg: document.getElementById("prefsDlg"),
+    prefsClose: document.getElementById("prefsClose"),
+    prefsAuto: document.getElementById("prefsAuto"),
+    prefsButton: document.getElementById("prefsButton"),
+    prefsHint: document.getElementById("prefsHint"),
+    prefsSave: document.getElementById("prefsSave"),
     modeToggle: document.getElementById("modeToggle"),
     sort: document.getElementById("sort"),
     rescan: document.getElementById("rescan"),
@@ -58,7 +66,8 @@
     // Режим поиска: "sem" — по содержанию, "name" — по части имени файла.
     // Смысловой требует живого сервиса; именной работает всегда.
     mode: "sem",
-    searchReady: false    // сервис смыслового поиска доступен
+    searchReady: false,   // сервис смыслового поиска доступен
+    searchMode: "auto"    // персональная настройка: auto | button
   };
 
   var MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
@@ -673,8 +682,8 @@
   }
 
   /* -------------------------------------------------------------- поиск */
-  // Кнопки нет: ищем сами, когда человек перестал набирать текст.
-  // Enter по-прежнему срабатывает мгновенно, без ожидания паузы.
+  // Кнопка-лупа 🔍 всегда в поле. По настройке пользователя поиск либо идёт
+  // сам через 1.2 с после паузы, либо только по лупе / Enter.
   var SEARCH_DELAY = 1200;
   var searchTimer = null;
 
@@ -689,6 +698,7 @@
   }
 
   function scheduleSearch() {
+    if (state.searchMode !== "auto") { return; }
     if (searchTimer) { clearTimeout(searchTimer); }
     searchTimer = setTimeout(runSearch, SEARCH_DELAY);
   }
@@ -720,6 +730,13 @@
       t.setAttribute("aria-label", t.title);
       // смысловой режим недоступен — переключаться некуда
       t.disabled = !state.searchReady;
+    }
+    if (el.searchGo) {
+      el.searchGo.disabled = state.mode === "sem" && !state.searchReady;
+    }
+    // в режиме «только по кнопке» лупа — основной способ, подсвечиваем её
+    if (el.searchGo) {
+      el.searchGo.classList.toggle("search__go--main", state.searchMode === "button");
     }
     if (sem) {
       el.search.placeholder = state.searchReady
@@ -867,6 +884,54 @@
       .then(function () { location.href = "/login"; });
   });
 
+  /* ------------------------------------------------------- настройки поиска */
+  function openPrefs() {
+    if (!el.prefsDlg) { return; }
+    (state.searchMode === "button" ? el.prefsButton : el.prefsAuto).checked = true;
+    el.prefsHint.textContent = "";
+    el.prefsHint.className = "share__hint";
+    el.prefsDlg.hidden = false;
+    el.prefsSave.focus();
+  }
+
+  function closePrefs() {
+    if (el.prefsDlg) { el.prefsDlg.hidden = true; }
+  }
+
+  if (el.prefs) { el.prefs.addEventListener("click", openPrefs); }
+  if (el.prefsClose) { el.prefsClose.addEventListener("click", closePrefs); }
+  if (el.prefsDlg) {
+    el.prefsDlg.addEventListener("click", function (e) {
+      if (e.target === el.prefsDlg) { closePrefs(); }
+    });
+  }
+  if (el.prefsSave) {
+    el.prefsSave.addEventListener("click", function () {
+      var mode = el.prefsButton.checked ? "button" : "auto";
+      el.prefsSave.disabled = true;
+      fetch("/api/prefs", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ search_mode: mode })
+      }).then(function (r) {
+        if (!r.ok) { throw new Error("HTTP " + r.status); }
+        return r.json();
+      }).then(function (d) {
+        state.searchMode = d.search_mode === "button" ? "button" : "auto";
+        if (searchTimer) { clearTimeout(searchTimer); searchTimer = null; }
+        syncMode();
+        el.prefsHint.className = "share__hint share__hint--ok";
+        el.prefsHint.textContent = "Сохранено";
+        setTimeout(closePrefs, 500);
+      }).catch(function (e) {
+        el.prefsHint.className = "share__hint share__hint--err";
+        el.prefsHint.textContent = "Не удалось сохранить: " + e.message;
+      }).then(function () {
+        el.prefsSave.disabled = false;
+      });
+    });
+  }
+
   /* ----------------------------------------------------------------- init */
   api("/api/me").then(function (d) {
     if (d.user) {
@@ -877,12 +942,14 @@
       }
     }
     state.searchReady = !!d.search;
+    state.searchMode = d.search_mode === "button" ? "button" : "auto";
     // смысловой поиск может быть недоступен — тогда сразу встаём в именной,
     // чтобы поле было живым и подсказка не врала
     if (!state.searchReady) { state.mode = "name"; }
     syncMode();
   }).catch(function () {
     state.searchReady = false;
+    state.searchMode = "auto";
     state.mode = "name";
     syncMode();
   });

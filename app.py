@@ -578,7 +578,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/me":
             self._json(200, {"user": user, "roots": user_roots(user),
                              "all_roots": ROOTS, "can_scan": user["is_admin"],
-                             "search": self._search_alive()})
+                             "search": self._search_alive(),
+                             "search_mode": user.get("search_mode", "auto")})
         elif path == "/api/scan":
             self._json(200, dict(SCAN, total=self._total(user), roots=user_roots(user),
                                  all_roots=ROOTS))
@@ -649,6 +650,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200 if started else 409, {"started": started, "scan": dict(SCAN)})
         elif path == "/api/password":
             self._change_password(user)
+        elif path == "/api/prefs":
+            self._save_prefs(user)
         elif path == "/api/share":
             self._share_create(user)
         elif path.startswith("/api/admin/users"):
@@ -717,6 +720,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _save_prefs(self, user):
+        """Личные настройки: пока только режим поиска."""
+        data = self._read_json() or {}
+        mode = data.get("search_mode")
+        if mode not in ("auto", "button"):
+            self._json(400, {"error": "search_mode: auto или button"})
+            return
+        with db() as conn:
+            auth.update_user(conn, user["id"], search_mode=mode)
+        self._json(200, {"ok": True, "search_mode": mode})
+
     def _change_password(self, user):
         data = self._read_json() or {}
         old = data.get("old") or ""
@@ -758,6 +772,9 @@ class Handler(BaseHTTPRequestHandler):
                     roots = [r for r in (data.get("roots") or [])
                              if valid_root_path(r)]
                     auth.set_roots(conn, user["id"], roots)
+                    if data.get("search_mode"):
+                        auth.update_user(conn, user["id"],
+                                         search_mode=data.get("search_mode"))
                 elif action == "update":
                     uid = int(data.get("id") or 0)
                     target = auth.get_user(conn, uid)
@@ -768,7 +785,8 @@ class Handler(BaseHTTPRequestHandler):
                     pwd = data.get("password") or None
                     auth.update_user(conn, uid, password=pwd,
                                      is_admin=data.get("is_admin"),
-                                     disabled=data.get("disabled"))
+                                     disabled=data.get("disabled"),
+                                     search_mode=data.get("search_mode"))
                     if data.get("roots") is not None:
                         roots = [r for r in (data.get("roots") or [])
                                  if valid_root_path(r)]

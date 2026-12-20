@@ -23,6 +23,8 @@
                 aria-label="Переключить тип поиска" title="Переключить тип поиска">✨</button>
         <input id="search" class="search__input" type="search"
                placeholder="Опишите, что на фото…" autocomplete="off">
+        <button id="searchGo" class="search__go" type="submit"
+                aria-label="Найти" title="Найти">🔍</button>
       </div>
     </form>
     <div class="topbar__right">
@@ -33,7 +35,8 @@
         <option value="size_desc">По размеру</option>
       </select>
       <button id="rescan" class="btn btn--ghost" title="Пересканировать" hidden>↻</button>
-      <a id="adminlink" class="btn btn--ghost" href="/admin" title="Пользователи" hidden>⚙</a>
+      <button id="prefs" class="btn btn--ghost" title="Настройки">⚙</button>
+      <a id="adminlink" class="btn btn--ghost" href="/admin" title="Пользователи" hidden>👥</a>
       <span id="whoami" class="whoami"></span>
       <button id="logout" class="btn btn--ghost" title="Выйти">Выйти</button>
     </div>
@@ -93,6 +96,32 @@
           <button class="btn btn--ghost" id="shareNative" type="button" hidden>📲 Системное меню…</button>
           <button class="btn btn--ghost" id="shareRevoke" type="button" hidden>Удалить ссылку</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="share" id="prefsDlg" hidden>
+    <div class="share__card" role="dialog" aria-modal="true" aria-label="Настройки поиска">
+      <button class="share__close" id="prefsClose" aria-label="Закрыть">✕</button>
+      <div class="share__title">Настройки поиска</div>
+      <div class="prefs__hint">Когда запускать поиск, пока вы печатаете в поле.</div>
+      <label class="prefs__opt">
+        <input type="radio" name="prefsMode" id="prefsAuto" value="auto">
+        <span>
+          <b>Сам, как только перестал печатать</b>
+          <i>Через 1,2 секунды после последней буквы — нажимать ничего не надо.</i>
+        </span>
+      </label>
+      <label class="prefs__opt">
+        <input type="radio" name="prefsMode" id="prefsButton" value="button">
+        <span>
+          <b>Только по кнопке 🔍</b>
+          <i>Печатаете спокойно, поиск идёт по лупе или Enter.</i>
+        </span>
+      </label>
+      <div class="share__hint" id="prefsHint"></div>
+      <div class="share__foot">
+        <button class="btn btn--primary" id="prefsSave" type="button">Сохранить</button>
       </div>
     </div>
   </div>

@@ -76,17 +76,23 @@ def init_auth(conn):
                PRIMARY KEY (user_id, path)
            )"""
     )
+    # Персональная настройка поиска: "auto" (по паузе) или "button" (по лупе).
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+    if "search_mode" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN search_mode TEXT NOT NULL DEFAULT 'auto'")
     conn.commit()
 
 
 # ---------------------------------------------------------------- users ---
 def _row_to_user(row, roots):
+    keys = row.keys()
     return {
         "id": row["id"],
         "username": row["username"],
         "is_admin": bool(row["is_admin"]),
         "disabled": bool(row["disabled"]),
         "created_at": row["created_at"],
+        "search_mode": (row["search_mode"] if "search_mode" in keys else "auto") or "auto",
         "roots": list(roots),
     }
 
@@ -140,7 +146,8 @@ def create_user(conn, username, password, is_admin=False):
     return get_user(conn, cur.lastrowid)
 
 
-def update_user(conn, user_id, password=None, is_admin=None, disabled=None):
+def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
+                search_mode=None):
     if password is not None:
         if len(password) < 6:
             raise ValueError("Пароль: минимум 6 символов")
@@ -156,6 +163,9 @@ def update_user(conn, user_id, password=None, is_admin=None, disabled=None):
                      (1 if disabled else 0, user_id))
         if disabled:
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    if search_mode is not None:
+        mode = "button" if search_mode == "button" else "auto"
+        conn.execute("UPDATE users SET search_mode = ? WHERE id = ?", (mode, user_id))
     conn.commit()
 
 
