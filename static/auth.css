@@ -55,12 +55,18 @@ body.authpage {
   border: 0;
   border-radius: 6px;
   color: var(--muted);
-  fill: currentColor;
   cursor: pointer;
 }
 .pwdview:hover { color: var(--text); background: rgba(255, 255, 255, .06); }
 .pwdview:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pwdview svg { display: block; }
+/* Две иконки: закрытый глаз с ресничками, когда пароль скрыт,
+   и открытый, когда он показан. Селектор с тегом нужен: `.pwdview svg`
+   (0,1,1) перебивает `.eye-open` (0,1,0). */
+.pwdview svg.eye-open { display: none; }
 .pwdview--on { color: var(--accent); }
+.pwdview--on svg.eye-closed { display: none; }
+.pwdview--on svg.eye-open { display: block; }
 
 .check {
   display: flex;
