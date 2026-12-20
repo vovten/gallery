@@ -121,9 +121,25 @@ def init_db():
                    taken REAL,
                    w INTEGER,
                    h INTEGER,
-                   err TEXT
+                   err TEXT,
+                   name_fold TEXT
                )"""
         )
+        # Готовая свёрнутая форма имени: fold() — питоновская функция, и любой
+        # запрос с fold(name) заставляет SQLite прогонять её по всем строкам
+        # (24 806 → 250–500 мс). Колонка считается один раз при вставке.
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(photos)")]
+        if "name_fold" not in cols:
+            conn.execute("ALTER TABLE photos ADD COLUMN name_fold TEXT")
+            cols.append("name_fold")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_name_fold"
+                     " ON photos(name_fold)")
+        if conn.execute("SELECT COUNT(*) FROM photos WHERE name_fold IS NULL"
+                        ).fetchone()[0]:
+            conn.executemany(
+                "UPDATE photos SET name_fold = ? WHERE id = ?",
+                [(fold(r[1]), r[0]) for r in conn.execute(
+                    "SELECT id, name FROM photos WHERE name_fold IS NULL")])
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_taken ON photos(taken)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_mtime ON photos(mtime)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_root ON photos(root)")
@@ -411,14 +427,16 @@ def scan():
             try:
                 conn.execute(
                     """INSERT INTO photos (path, root, rel, name, ext, size, mtime,
-                                           taken, w, h, err)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                                           taken, w, h, err, name_fold)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                        ON CONFLICT(path) DO UPDATE SET
                            size=excluded.size, mtime=excluded.mtime, taken=excluded.taken,
-                           w=excluded.w, h=excluded.h, err=excluded.err""",
+                           w=excluded.w, h=excluded.h, err=excluded.err,
+                           name_fold=excluded.name_fold""",
                     (path, root, rel, os.path.basename(path),
                      os.path.splitext(path)[1].lower(), st.st_size, st.st_mtime,
-                     meta.get("taken"), meta.get("w"), meta.get("h"), meta.get("err")),
+                     meta.get("taken"), meta.get("w"), meta.get("h"), meta.get("err"),
+                     fold(os.path.basename(path))),
                 )
                 if prev:
                     SCAN["updated"] += 1
@@ -1325,11 +1343,10 @@ class Handler(BaseHTTPRequestHandler):
             if needle:
                 pat = "%" + like_prefix(needle) + "%"
                 where.append(
-                    "(fold(name) LIKE ? ESCAPE '\\' OR id IN ("
+                    "(name_fold LIKE ? ESCAPE '\\' OR id IN ("
                     "SELECT fm.photo_id FROM face_member fm"
-                    " WHERE fm.cluster_id IN ("
-                    "SELECT fa.cluster_id FROM face_alias fa"
-                    " WHERE fa.alias_fold LIKE ? ESCAPE '\\')))")
+                    " JOIN face_alias fa ON fa.cluster_id = fm.cluster_id"
+                    " WHERE fa.alias_fold LIKE ? ESCAPE '\\'))")
                 params.append(pat)
                 params.append(pat)
         return where, params
@@ -1460,8 +1477,8 @@ class Handler(BaseHTTPRequestHandler):
         pat = "%" + like_prefix(needle) + "%"
         head = like_prefix(needle) + "%"
         sql = ("SELECT id FROM photos WHERE " + base_where +
-               " AND fold(name) LIKE ? ESCAPE '\\' ORDER BY"
-               " CASE WHEN fold(name) LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END,"
+               " AND name_fold LIKE ? ESCAPE '\\' ORDER BY"
+               " CASE WHEN name_fold LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END,"
                " COALESCE(taken, mtime) DESC LIMIT ?")
         with db() as conn:
             file_ids = [r[0] for r in conn.execute(
