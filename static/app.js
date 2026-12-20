@@ -557,6 +557,9 @@
       // Telegram: не через t.me/share/url (на десктопе это JS-обёртка, которая
       // уводит в tg:// и оставляет пустую белую вкладку), а прямым протоколом.
       { label: "Telegram", glyph: "✈️", scheme: "tg://msg_url?url=" + u + "&text=" + t },
+      // MAX: официальный диплинк "Отправить в MAX" — открывает экран выбора чата
+      // и подставляет текст. Это обычный https, поэтому идёт в новой вкладке.
+      { label: "MAX", glyph: "🟣", href: "https://max.ru/:share?text=" + both },
       { label: "WhatsApp", glyph: "💬", href: "https://wa.me/?text=" + both },
       { label: "Viber", glyph: "📞", href: "viber://forward?text=" + both },
       { label: "ВКонтакте", glyph: "🅥", href: "https://vk.com/share.php?url=" + u + "&title=" + t },
@@ -610,11 +613,11 @@
         node.addEventListener("click", function () {
           copyText(link).then(function (ok) {
             if (ok) {
-              shareHint("Telegram открывается. Ссылка скопирована — вставьте её в чат (Ctrl+V).", "ok");
+              shareHint(t.label + " открывается. Ссылка скопирована — вставьте её в чат (Ctrl+V).", "ok");
             } else {
               el.shareUrl.focus();
               el.shareUrl.select();
-              shareHint("Telegram открывается. Ссылка выделена — нажмите Ctrl+C.", "err");
+              shareHint(t.label + " открывается. Ссылка выделена — нажмите Ctrl+C.", "err");
             }
           });
         });
