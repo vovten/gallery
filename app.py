@@ -51,6 +51,15 @@ PORT = int(os.environ.get("PORT", "80"))
 # Пусто -> поиск выключен, интерфейс просто не показывает переключатель.
 SEARCH_URL = (os.environ.get("SEARCH_URL", "") or "").rstrip("/")
 SEARCH_TIMEOUT = float(os.environ.get("SEARCH_TIMEOUT", "8"))
+# Глубина пула смыслового поиска. Одна и та же с фильтром по дате и без него:
+# иначе цифры не бьются — сумма «по годам» выходит больше общего числа.
+#
+# Почему не больше: за топ-1000 косинус упирается в дно распределения
+# (0,074 против top1 0,142), и глубже идёт уже шум. С k=5000 «море» без
+# фильтра показывало 4399 фото — враньё.
+# Плата за честность: в узком месяце результатов мало (июль 2019 + «море» = 1).
+# Это не баг, а настоящее пересечение: из тысячи лучших морских кадров только
+# один снят в том июле.
 SEARCH_MAX_K = 1000
 SEARCH_HEALTH = {"ok": None, "ts": 0.0}
 SEARCH_HEALTH_TTL = 30.0
@@ -1819,21 +1828,39 @@ class Handler(BaseHTTPRequestHandler):
                 params.append(pat)
         return where, params
 
+    def _tz_mod(self, query):
+        """Часовой пояс браузера как модификатор SQLite.
+
+        Контейнер живёт в UTC, а фото человек смотрит в своём поясе. Без этого
+        снимок от 31.12.2019 22:16 UTC показывается как 01.01.2020, но попадает
+        в фильтр «2019» — дата в подписи и дата в фильтре расходятся.
+        Клиент присылает смещение в минутах от UTC (getTimezoneOffset с обратным
+        знаком). Если не прислал — ведём себя как раньше, по локальному времени.
+        """
+        raw = (query.get("tz", [""])[0] or "").strip().lstrip("+")
+        try:
+            minutes = int(raw)
+        except (TypeError, ValueError):
+            return "'localtime'"
+        if abs(minutes) > 18 * 60:
+            return "'localtime'"
+        return "'%+d minutes'" % minutes
+
     def _year_month_filters(self, where, params, query, with_month=True):
         """Добавляет фильтр по году (и опционально месяцу) из EXIF/mtime."""
         ts = "COALESCE(taken, mtime)"
+        tz = self._tz_mod(query)
         year = (query.get("year", [""])[0] or "").strip()
         month = (query.get("month", [""])[0] or "").strip()
         if year.isdigit():
             where.append("CAST(strftime('%Y', " + ts +
-                         ", 'unixepoch', 'localtime') AS INTEGER) = ?")
+                         ", 'unixepoch', " + tz + ") AS INTEGER) = ?")
             params.append(int(year))
             if with_month and month.isdigit() and 1 <= int(month) <= 12:
                 where.append("CAST(strftime('%m', " + ts +
-                             ", 'unixepoch', 'localtime') AS INTEGER) = ?")
+                             ", 'unixepoch', " + tz + ") AS INTEGER) = ?")
                 params.append(int(month))
         return where, params
-
 
     def _classify(self, conn, text):
         """Имя человека из настроек или описание кадра — различаем сами.
@@ -1876,10 +1903,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _sem_hits(self, text, k):
         """Запрос к сервису смыслового поиска. (order, scores, meta) или ошибка."""
+        body = {"q": text, "k": k, "offset": 0}
         try:
             req = urllib.request.Request(
                 SEARCH_URL + "/search",
-                data=json.dumps({"q": text, "k": k, "offset": 0}).encode("utf-8"),
+                data=json.dumps(body).encode("utf-8"),
                 headers={"Content-Type": "application/json"}, method="POST")
             with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT) as r:
                 payload = json.loads(r.read().decode("utf-8"))
@@ -2012,8 +2040,9 @@ class Handler(BaseHTTPRequestHandler):
         where, params = self._year_month_filters(where, params, query, with_month=False)
         clause = (" WHERE " + " AND ".join(where)) if where else ""
         ts = "COALESCE(taken, mtime)"
-        sql = ("SELECT CAST(strftime('%Y', " + ts + ", 'unixepoch', 'localtime') AS INTEGER) AS y,"
-               " CAST(strftime('%m', " + ts + ", 'unixepoch', 'localtime') AS INTEGER) AS m,"
+        tz = self._tz_mod(query)
+        sql = ("SELECT CAST(strftime('%Y', " + ts + ", 'unixepoch', " + tz + ") AS INTEGER) AS y,"
+               " CAST(strftime('%m', " + ts + ", 'unixepoch', " + tz + ") AS INTEGER) AS m,"
                " COUNT(*) AS n FROM photos" + clause +
                " GROUP BY y, m ORDER BY y DESC, m DESC")
         with db() as conn:

@@ -288,8 +288,14 @@
   function loadTimeline() {
     var url = "/api/timeline";
     var qs = [];
+    // Текст запроса сюда НЕ передаём. Дерево дат — это навигатор по времени,
+    // и оно должно оставаться на месте, пока человек ищет: иначе выбранный
+    // год пропадает из списка вместе с подсветкой и с списком месяцев.
+    // К тому же счётчики по названию файла врáли бы при смысловом поиске.
     if (state.dir) { qs.push("dir=" + encodeURIComponent(state.dir)); }
-    if (state.q) { qs.push("q=" + encodeURIComponent(state.q)); }
+    // Дерево дат должно считаться в том же поясе, что и подписи под фото,
+    // иначе на границе месяца счётчики разъезжаются с содержимым.
+    qs.push("tz=" + tzOffset());
     if (qs.length) { url += "?" + qs.join("&"); }
     api(url).then(function (data) {
       state.timeline = data;
@@ -401,6 +407,14 @@
     });
   }
 
+  // Смещение пояса в минутах, как его понимает SQLite: к UTC надо
+  // ПРИБАВИТЬ это число. У getTimezoneOffset() знак обратный.
+  // Без этого контейнер в UTC и браузер в +06 расходятся на границе года:
+  // снимок 31.12.2019 22:16 UTC показывается как 01.01.2020, но лежит в «2019».
+  function tzOffset() {
+    return -new Date().getTimezoneOffset();
+  }
+
   function loadPhotos(reset) {
     // Раньше быстрый клик по фильтру (год → месяц) молча терялся:
     // запрос ещё летел, второй клик отбрасывался. Теперь запомним
@@ -432,7 +446,10 @@
       if (state.q) { url += "&q=" + encodeURIComponent(state.q); }
     }
     if (state.dir) { url += "&dir=" + encodeURIComponent(state.dir); }
-    if (state.year) { url += "&year=" + encodeURIComponent(state.year); }
+    if (state.year) {
+      url += "&year=" + encodeURIComponent(state.year) +
+             "&tz=" + tzOffset();
+    }
     if (state.month) { url += "&month=" + encodeURIComponent(state.month); }
 
     el.sort.hidden = useSem;
@@ -454,9 +471,12 @@
         } else if (kind === "person") {
           el.status.textContent = "Человек на фото · " + state.total;
         } else {
-          var tail = data.truncated ? " · есть ещё" : "";
-          el.status.textContent = "По описанию · показано " +
-            state.items.length + tail;
+          var n = state.total;
+          var shown = state.items.length;
+          el.status.textContent = n
+            ? (shown >= n ? "По описанию · найдено " + n
+                          : "По описанию · найдено " + n + " · показано " + shown)
+            : "По описанию · " + (shown ? "показано " + shown : "ничего не нашлось");
         }
       } else if (state.q) {
         el.status.textContent = state.total
@@ -467,8 +487,7 @@
           ? "Найдено: " + state.total + " · показано " + state.items.length
           : "Ничего не найдено";
       }
-      el.more.hidden = useSem ? !data.truncated
-                             : (state.items.length >= state.total);
+      el.more.hidden = state.items.length >= state.total;
       if (reset) { el.grid.scrollIntoView({ block: "nearest" }); }
     }).catch(function (err) {
       state.loading = false;
@@ -811,8 +830,8 @@
     var text = el.search.value.trim();
     if (text === state.q) { return; }
     state.q = text;
-    state.year = "";
-    state.month = "";
+    // Выбранный год/месяц сохраняем: поиск идёт внутри выбранного периода,
+    // а не по всей фототеке. Сбрасывают его только «Все» и хлебные крошки.
     refreshAll();
   }
 
