@@ -21,7 +21,15 @@
     facesMin: document.getElementById("facesMin"),
     facesHint: document.getElementById("facesHint"),
     facesGrid: document.getElementById("facesGrid"),
-    facesMore: document.getElementById("facesMore")
+    facesMore: document.getElementById("facesMore"),
+    trashBtn: document.getElementById("trashBtn"),
+    trashPane: document.getElementById("trashpane"),
+    trashStat: document.getElementById("trashStat"),
+    trashSearch: document.getElementById("trashSearch"),
+    trashView: document.getElementById("trashView"),
+    trashHint: document.getElementById("trashHint"),
+    trashGrid: document.getElementById("trashGrid"),
+    trashMore: document.getElementById("trashMore")
   };
 
   var state = {
@@ -33,6 +41,10 @@
     facesOffset: 0,
     facesLoaded: [],
     facesFilter: "",
+    trash: false,        // открыта панель «Мусор и документы»
+    trashOffset: 0,
+    trashLoaded: [],
+    trashFilter: "",
     tree: {},            // parent -> [paths]
     open: {},            // раскрытые узлы
     checked: {},         // path -> true для выбранного пользователя
@@ -285,8 +297,135 @@
     return card;
   }
 
+  /* ------------------------------------------------------- мусор --- */
+  function trashUrl(offset) {
+    var u = "/api/admin/trash?limit=120&offset=" + (offset || 0) +
+            "&view=" + encodeURIComponent(el.trashView.value);
+    var q = el.trashSearch.value.trim();
+    if (q) { u += "&q=" + encodeURIComponent(q); }
+    return u;
+  }
+
+  function loadTrash(reset) {
+    if (reset) {
+      state.trashOffset = 0;
+      state.trashLoaded = [];
+      el.trashGrid.textContent = "";
+    }
+    el.trashHint.textContent = "Загрузка…";
+    api(trashUrl(state.trashOffset)).then(function (d) {
+      el.trashHint.textContent = "";
+      el.trashStat.textContent = d.total + " фото" +
+        " · мусор: " + d.counts.trash +
+        " · не мусор: " + d.counts.keep +
+        " · автооценка выше порога: " + d.counts.auto +
+        (d.hide_on ? "" : " · автоскрытие выключено");
+      (d.photos || []).forEach(function (p) {
+        state.trashLoaded.push(p);
+        el.trashGrid.appendChild(trashCard(p));
+      });
+      state.trashOffset += (d.photos || []).length;
+      el.trashMore.hidden = state.trashOffset >= d.total;
+    }).catch(function (e) {
+      el.trashHint.textContent = "Ошибка: " + e.message;
+    });
+  }
+
+  function trashCard(p) {
+    var card = document.createElement("div");
+    card.className = "facecard trashcard" +
+      (p.label === 1 ? " trashcard--trash" : "") +
+      (p.label === 0 ? " trashcard--keep" : "") +
+      (p.hidden ? " trashcard--hidden" : "");
+
+    var img = document.createElement("img");
+    img.className = "facecard__img";
+    img.loading = "lazy";
+    img.alt = p.name || "фото";
+    img.src = "/img/thumb/?p=" + encodeURIComponent(p.path);
+    card.appendChild(img);
+
+    var bar = document.createElement("div");
+    bar.className = "trashcard__bar";
+
+    var trash = document.createElement("button");
+    trash.type = "button";
+    trash.className = "btn btn--mini";
+    trash.textContent = p.label === 1 ? "🚫 в мусоре" : "🚫 мусор";
+    bar.appendChild(trash);
+
+    var keep = document.createElement("button");
+    keep.type = "button";
+    keep.className = "btn btn--mini";
+    keep.textContent = p.label === 0 ? "✅ не мусор" : "✅ оставить";
+    bar.appendChild(keep);
+
+    card.appendChild(bar);
+
+    var name = document.createElement("div");
+    name.className = "facecard__hint trashcard__name";
+    name.textContent = p.name || "";
+    card.appendChild(name);
+
+    function mark(label) {
+      trash.disabled = true;
+      keep.disabled = true;
+      post("/api/admin/trash", { id: p.id, label: label }).then(function (d) {
+        p.label = d.label;
+        p.score = d.score;
+        p.hidden = (d.label === 1);
+        card.className = "facecard trashcard" +
+          (p.label === 1 ? " trashcard--trash" : "") +
+          (p.label === 0 ? " trashcard--keep" : "") +
+          (p.hidden ? " trashcard--hidden" : "");
+        trash.textContent = p.label === 1 ? "🚫 в мусоре" : "🚫 мусор";
+        keep.textContent = p.label === 0 ? "✅ не мусор" : "✅ оставить";
+        toast(label === 1 ? "Отмечено как мусор"
+              : (label === 0 ? "Оставлено в галерее" : "Метка снята"));
+      }).catch(function (e) {
+        toast("Ошибка: " + e.message, "err");
+      }).then(function () {
+        trash.disabled = false;
+        keep.disabled = false;
+      });
+    }
+
+    trash.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      mark(p.label === 1 ? null : 1);
+    });
+    keep.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      mark(p.label === 0 ? null : 0);
+    });
+
+    img.addEventListener("click", function () {
+      window.open("/img/full/?p=" + encodeURIComponent(p.path), "_blank", "noopener");
+    });
+    img.style.cursor = "pointer";
+
+    return card;
+  }
+
+  el.trashBtn.addEventListener("click", function () {
+    state.trash = !state.trash;
+    if (state.trash) { state.faces = false; }
+    render();
+    if (state.trash && !state.trashLoaded.length) { loadTrash(true); }
+  });
+
+  el.trashMore.addEventListener("click", function () { loadTrash(false); });
+  el.trashView.addEventListener("change", function () { loadTrash(true); });
+
+  var trashTimer = null;
+  el.trashSearch.addEventListener("input", function () {
+    clearTimeout(trashTimer);
+    trashTimer = setTimeout(function () { loadTrash(true); }, 300);
+  });
+
   el.facesBtn.addEventListener("click", function () {
     state.faces = !state.faces;
+    if (state.faces) { state.trash = false; }
     render();
     if (state.faces && !state.facesLoaded.length) { loadFaces(true); }
   });
@@ -307,8 +446,9 @@
 
   function render() {
     renderList();
-    el.editor.hidden = state.faces;
+    el.editor.hidden = state.faces || state.trash;
     el.facesPane.hidden = !state.faces;
+    el.trashPane.hidden = !state.trash;
     renderEditor();
   }
 

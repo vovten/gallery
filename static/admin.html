@@ -42,6 +42,11 @@
     </label>
     <div class="hint" id="hideDocsHint">Сканы, фото бумаг, квитанции, схемы. Действует на всех.</div>
     <div class="sep"></div>
+    <div class="userlist__title">Мусор и документы</div>
+    <button class="btn" id="trashBtn" style="width:100%">🚫 Разметить мусор</button>
+    <div class="hint">Ткните фото, которое не должно быть в галерее. По вашим
+      отметкам алгоритм спрячет похожие.</div>
+    <div class="sep"></div>
     <div class="userlist__title">Люди на фото</div>
     <button class="btn" id="facesBtn" style="width:100%">👤 Кластеры лиц и имена</button>
     <div class="hint">Сгруппированные лица со всего архива. Имя, заданное здесь, станет
@@ -50,6 +55,28 @@
 
   <section id="editor">
     <div class="notice">Выберите пользователя слева или создайте нового.</div>
+  </section>
+
+  <section id="trashpane" hidden>
+    <div class="faces__head">
+      <div class="faces__title">Мусор и документы</div>
+      <div class="faces__stat" id="trashStat"></div>
+    </div>
+    <div class="faces__bar">
+      <input class="input" id="trashSearch" type="search" placeholder="Найти по имени файла">
+      <label class="faces__chk">показать
+        <select class="input" id="trashView">
+          <option value="all">все подряд</option>
+          <option value="visible">только видимые</option>
+          <option value="hidden">только скрытые</option>
+          <option value="marked">с моей меткой</option>
+          <option value="unmarked">без метки</option>
+        </select>
+      </label>
+      <span class="faces__hint" id="trashHint"></span>
+    </div>
+    <div class="faces__grid faces__grid--trash" id="trashGrid"></div>
+    <div class="faces__more"><button class="btn" id="trashMore" hidden>Показать ещё</button></div>
   </section>
 
   <section id="facespane" hidden>

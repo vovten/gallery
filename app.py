@@ -177,6 +177,18 @@ def init_db():
                )"""
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_flags_score ON doc_flags(score)")
+        # Ручные отметки администратора: «это мусор» / «это не мусор».
+        # label 1 = мусор, 0 = явно не мусор (защита от ложных срабатываний).
+        # По этим отметкам на хосте обучается классификатор, результат едет
+        # обратно в doc_flags. Здесь только хранилище, никаких вычислений.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS doc_label (
+                   photo_id INTEGER PRIMARY KEY,
+                   label INTEGER NOT NULL,
+                   created REAL NOT NULL
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_label_label ON doc_label(label)")
         # Кластеры лиц. Считаются офлайн на хосте (InsightFace + greedy centroid),
         # сюда импортируются. Имя кластера задаёт админ, оно же — метка человека.
         conn.execute(
@@ -273,10 +285,27 @@ def docs_hidden():
 
 
 def doc_sql():
-    """SQL-фильтр документов: (clause, params) или (None, []) если настройка выключена."""
-    if not docs_hidden():
-        return None, []
-    return ("id NOT IN (SELECT photo_id FROM doc_flags WHERE score >= ?)", [DOC_THRESHOLD])
+    """SQL-фильтр документов: (clause, params) или (None, []) если скрывать нечего.
+
+    Ручная отметка админа сильнее автоматической оценки:
+      label 1 — прячем всегда, даже если оценка низкая и настройка выключена;
+      label 0 — не прячем никогда, даже если оценка выше порога.
+    Остальное решает порог, и только когда настройка включена.
+    """
+    manual_hide = "id IN (SELECT photo_id FROM doc_label WHERE label = 1)"
+    parts = [manual_hide]
+    params = []
+    if docs_hidden():
+        parts.append(
+            "id IN (SELECT photo_id FROM doc_flags WHERE score >= ?"
+            " AND id NOT IN (SELECT photo_id FROM doc_label WHERE label = 0))")
+        params.append(DOC_THRESHOLD)
+    return "(" + " OR ".join(parts) + ")", params
+
+
+def doc_sql_visible_none():
+    """Заглушка не нужна — оставлено для совместимости вызовов."""
+    return None, []
 
 
 def access_sql(user):
@@ -295,14 +324,22 @@ def access_sql(user):
 
 
 def doc_hidden_path(real):
-    """Скрыт ли конкретный файл как документ (защита прямых ссылок на /img/)."""
-    if not docs_hidden():
-        return False
+    """Скрыт ли конкретный файл как документ/мусор (защита прямых ссылок на /img/)."""
     try:
         with db() as conn:
             row = conn.execute(
+                "SELECT 1 FROM photos p JOIN doc_label d ON d.photo_id = p.id"
+                " WHERE p.path = ? AND d.label = 1 LIMIT 1",
+                (real,)).fetchone()
+            if row is not None:
+                return True
+            if not docs_hidden():
+                return False
+            row = conn.execute(
                 "SELECT 1 FROM photos p JOIN doc_flags d ON d.photo_id = p.id"
-                " WHERE p.path = ? AND d.score >= ? LIMIT 1",
+                " WHERE p.path = ? AND d.score >= ?"
+                " AND p.id NOT IN (SELECT photo_id FROM doc_label WHERE label = 0)"
+                " LIMIT 1",
                 (real, DOC_THRESHOLD)).fetchone()
         return row is not None
     except sqlite3.Error:
@@ -812,6 +849,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._json(200, self._admin_faces(query, user))
+        elif path == "/api/admin/trash":
+            if not self._admin_guard(user):
+                return
+            self._json(200, self._admin_trash(query, user))
         elif path.startswith("/api/face/cover/"):
             self._face_cover(path, user)
         elif path == "/api/admin/users":
@@ -887,6 +928,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_face_name(user)
+        elif path == "/api/admin/trash":
+            if not self._admin_guard(user):
+                return
+            self._admin_trash_label(user)
         elif path == "/api/admin/faces/merge":
             if not self._admin_guard(user):
                 return
@@ -1050,8 +1095,140 @@ class Handler(BaseHTTPRequestHandler):
             return {"hidden": 0, "threshold": DOC_THRESHOLD}
         return {"hidden": total, "threshold": DOC_THRESHOLD}
 
-    # --------------------------------------------------- кластеры лиц ---
-    def _admin_faces(self, query, user):
+    # --------------------------------------------------- мусор/документы ---
+    def _admin_trash(self, query, user):
+        """Сетка для разметки мусора: последние фото + текущее состояние меток.
+
+        Фильтры:
+          view = all | marked | unmarked | hidden | visible
+          q    — подстрока имени файла
+        Возвращает для каждого фото: id, name, path, w, h, ts,
+        label (0/1/null), score (автооценка или null), hidden (bool).
+        """
+        try:
+            limit = min(int(query.get("limit", ["120"])[0] or 120), 500)
+            offset = max(int(query.get("offset", ["0"])[0] or 0), 0)
+        except ValueError:
+            limit, offset = 120, 0
+        view = (query.get("view", ["all"])[0] or "all").strip()
+        needle = (query.get("q", [""])[0] or "").strip()
+
+        where, params = [], []
+        if needle:
+            where.append("p.name_fold LIKE ? ESCAPE '\\'")
+            params.append("%" + like_prefix(fold(needle)) + "%")
+        if view == "marked":
+            where.append("l.photo_id IS NOT NULL")
+        elif view == "unmarked":
+            where.append("l.photo_id IS NULL")
+        elif view == "hidden":
+            where.append("(" + self._hidden_cond() + ")")
+        elif view == "visible":
+            where.append("NOT (" + self._hidden_cond() + ")")
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+
+        base = ("FROM photos p"
+                " LEFT JOIN doc_label l ON l.photo_id = p.id"
+                " LEFT JOIN doc_flags f ON f.photo_id = p.id")
+        with db() as conn:
+            total = conn.execute("SELECT COUNT(*) " + base + clause, params).fetchone()[0]
+            rows = conn.execute(
+                "SELECT p.id, p.path, p.name, p.w, p.h, p.size,"
+                " COALESCE(p.taken, p.mtime) AS ts, l.label, f.score "
+                + base + clause +
+                " ORDER BY COALESCE(p.taken, p.mtime) DESC LIMIT ? OFFSET ?",
+                params + [limit, offset]).fetchall()
+            labeled = conn.execute(
+                "SELECT COUNT(*) FROM doc_label WHERE label = 1").fetchone()[0]
+            labeled_ok = conn.execute(
+                "SELECT COUNT(*) FROM doc_label WHERE label = 0").fetchone()[0]
+            auto = conn.execute(
+                "SELECT COUNT(*) FROM doc_flags WHERE score >= ?",
+                (DOC_THRESHOLD,)).fetchone()[0]
+        hide_on = docs_hidden()
+        photos = []
+        for r in rows:
+            hidden = (r["label"] == 1) or (
+                hide_on and r["label"] != 0 and r["score"] is not None
+                and r["score"] >= DOC_THRESHOLD)
+            photos.append({
+                "id": r["id"], "name": r["name"], "path": r["path"],
+                "w": r["w"], "h": r["h"], "size": r["size"], "ts": r["ts"],
+                "label": r["label"], "score": r["score"], "hidden": bool(hidden),
+            })
+        return {
+            "total": total, "limit": limit, "offset": offset, "view": view,
+            "hide_on": hide_on, "threshold": DOC_THRESHOLD,
+            "counts": {"trash": labeled, "keep": labeled_ok, "auto": auto},
+            "photos": photos,
+        }
+
+    @staticmethod
+    def _hidden_cond():
+        """SQL-условие «фото сейчас не видно» — для фильтров в админке.
+
+        Порог подставляется литералом: DOC_THRESHOLD — числовая константа модуля,
+        а `?` здесь нельзя, вызов идёт из строк, куда params не прокидываются.
+        """
+        if docs_hidden():
+            return ("p.id IN (SELECT photo_id FROM doc_label WHERE label = 1)"
+                    " OR (p.id IN (SELECT photo_id FROM doc_flags WHERE score >= %s)"
+                    " AND p.id NOT IN (SELECT photo_id FROM doc_label WHERE label = 0))"
+                    % float(DOC_THRESHOLD))
+        return "p.id IN (SELECT photo_id FROM doc_label WHERE label = 1)"
+
+    def _admin_trash_label(self, user):
+        """Поставить или снять ручную метку мусора.
+
+        Тело: {"id": 123, "label": 1|0|null}. null — снять метку совсем.
+        """
+        data = self._read_json() or {}
+        try:
+            pid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "id: нужно число"})
+            return
+        raw = data.get("label", None)
+        if raw is None or raw == "":
+            label = None
+        else:
+            try:
+                label = int(raw)
+            except (TypeError, ValueError):
+                self._json(400, {"error": "label: 0, 1 или null"})
+                return
+            if label not in (0, 1):
+                self._json(400, {"error": "label: допустимо 0, 1 или null"})
+                return
+        with db() as conn:
+            exists = conn.execute("SELECT 1 FROM photos WHERE id = ?", (pid,)).fetchone()
+            if exists is None:
+                self._json(404, {"error": "фото не найдено"})
+                return
+            if label is None:
+                conn.execute("DELETE FROM doc_label WHERE photo_id = ?", (pid,))
+            else:
+                conn.execute(
+                    "INSERT INTO doc_label (photo_id, label, created) VALUES (?, ?, ?)"
+                    " ON CONFLICT(photo_id) DO UPDATE SET label = excluded.label,"
+                    " created = excluded.created",
+                    (pid, label, time.time()))
+            conn.commit()
+            counts = {
+                "trash": conn.execute(
+                    "SELECT COUNT(*) FROM doc_label WHERE label = 1").fetchone()[0],
+                "keep": conn.execute(
+                    "SELECT COUNT(*) FROM doc_label WHERE label = 0").fetchone()[0],
+            }
+            score = conn.execute(
+                "SELECT score FROM doc_flags WHERE photo_id = ?", (pid,)).fetchone()
+        FOLDER_CACHE["data"].clear()
+        FOLDER_CACHE["ts"] = 0.0
+        self._json(200, {"ok": True, "id": pid, "label": label,
+                         "score": score[0] if score else None,
+                         "counts": counts})
+
+
         """Список кластеров лиц: обложка, размер, имя.
 
         Сортировка: именованные сверху (по размеру), потом безымянные по размеру.
@@ -1614,8 +1791,9 @@ class Handler(BaseHTTPRequestHandler):
         if not real or not os.path.isfile(real) or not allowed_path(real, user):
             self._json(404, {"error": "not found"})
             return
-        if doc_hidden_path(real):
-            # Скрытый документ не отдаём даже по прямому пути.
+        # Скрытый мусор не отдаём по прямому пути — но админу отдаём, иначе
+        # он не увидит, что именно скрыто, и не сможет снять ошибочную метку.
+        if doc_hidden_path(real) and not user["is_admin"]:
             self._json(404, {"error": "not found"})
             return
         if path.startswith("/img/full/"):

@@ -326,6 +326,21 @@ body.admin { display: block; padding: 0; }
 .facecard__cnt { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .btn--mini { padding: 4px 9px; font-size: 12px; }
 
+/* Разметка мусора: сетка мельче, карточки — только картинка + две кнопки. */
+.faces__grid--trash { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); }
+.trashcard { padding: 6px; gap: 5px; }
+.trashcard .facecard__img { aspect-ratio: 1 / 1; }
+.trashcard__bar { display: flex; gap: 4px; }
+.trashcard__bar .btn { flex: 1 1 0; padding: 3px 4px; font-size: 11px; }
+.trashcard__name {
+  font-size: 10px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.trashcard--trash { border-color: #d9534f; box-shadow: 0 0 0 1px #d9534f inset; }
+.trashcard--keep { border-color: #3fa45b; }
+.trashcard--hidden .facecard__img { opacity: 0.45; }
+.trashcard--trash .facecard__img { filter: grayscale(0.6); }
+
 @media (max-width: 760px) {
   .adminwrap { grid-template-columns: 1fr; }
   .grid2 { grid-template-columns: 1fr; }
