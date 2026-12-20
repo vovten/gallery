@@ -548,6 +548,12 @@
     el.shareHint.className = "share__hint" + (kind ? " share__hint--" + kind : "");
   }
 
+  // Родной бумажный самолётик Telegram (официальная иконка приложения).
+  // Внутри SVG используем currentColor, чтобы плитка сама задавала цвет.
+  var TG_PLANE = '<svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" focusable="false">' +
+    '<path fill="currentColor" d="M23.91 3.79 20.3 20.84c-.25 1.21-.98 1.5-2 .94l-5.5-4.07-2.66 2.57c-.3.3-.55.56-1.1.56-.72 0-.6-.27-.84-.95l-1.9-6.24-5.4-1.7c-1.18-.35-1.19-1.16.26-1.75l21.1-8.14c.97-.43 1.9.24 1.57 1.73z"/>' +
+    '</svg>';
+
   function shareTargets(link, title) {
     var u = encodeURIComponent(link);
     var t = encodeURIComponent(title);
@@ -555,7 +561,8 @@
     return [
       // Telegram: не через t.me/share/url (на десктопе это JS-обёртка, которая
       // уводит в tg:// и оставляет пустую белую вкладку), а прямым протоколом.
-      { label: "Telegram", glyph: "✈️", scheme: "tg://msg_url?url=" + u + "&text=" + t },
+      // Иконка — родной бумажный самолётик Telegram (SVG), а не эмодзи ✈️.
+      { label: "Telegram", svg: TG_PLANE, scheme: "tg://msg_url?url=" + u + "&text=" + t },
       // MAX: официальный диплинк "Отправить в MAX" — открывает экран выбора чата
       // и подставляет текст. Это обычный https, поэтому идёт в новой вкладке.
       { label: "MAX", glyph: "🟣", href: "https://max.ru/:share?text=" + both },
@@ -626,7 +633,13 @@
         node.rel = "noopener noreferrer";
       }
       var g = document.createElement("span");
-      g.textContent = t.glyph;
+      g.className = "share__glyph";
+      if (t.svg) {
+        g.innerHTML = t.svg;
+        node.classList.add("share__tile--brand");
+      } else {
+        g.textContent = t.glyph;
+      }
       var n = document.createElement("span");
       n.textContent = t.label;
       node.appendChild(g);
