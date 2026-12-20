@@ -610,10 +610,13 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/me":
+            with db() as conn:
+                delay = search_delay_ms(conn)
             self._json(200, {"user": user, "roots": user_roots(user),
                              "all_roots": ROOTS, "can_scan": user["is_admin"],
                              "search": self._search_alive(),
-                             "search_mode": user.get("search_mode", "auto")})
+                             "search_mode": user.get("search_mode", "auto"),
+                             "search_delay_ms": delay})
         elif path == "/api/scan":
             self._json(200, dict(SCAN, total=self._total(user), roots=user_roots(user),
                                  all_roots=ROOTS))
@@ -700,6 +703,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_roots(user)
+        elif path == "/api/admin/settings":
+            if not self._admin_guard(user):
+                return
+            self._admin_settings(user)
         else:
             self._json(404, {"error": "not found"})
 
