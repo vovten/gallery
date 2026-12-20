@@ -43,7 +43,6 @@
     shareHint: document.getElementById("shareHint"),
     shareTargets: document.getElementById("shareTargets"),
     shareNative: document.getElementById("shareNative"),
-    shareRevoke: document.getElementById("shareRevoke"),
     whoami: document.getElementById("whoami"),
     adminlink: document.getElementById("adminlink"),
     logout: document.getElementById("logout"),
@@ -560,8 +559,6 @@
       // MAX: официальный диплинк "Отправить в MAX" — открывает экран выбора чата
       // и подставляет текст. Это обычный https, поэтому идёт в новой вкладке.
       { label: "MAX", glyph: "🟣", href: "https://max.ru/:share?text=" + both },
-      { label: "WhatsApp", glyph: "💬", href: "https://wa.me/?text=" + both },
-      { label: "Viber", glyph: "📞", href: "viber://forward?text=" + both },
       { label: "ВКонтакте", glyph: "🅥", href: "https://vk.com/share.php?url=" + u + "&title=" + t },
       { label: "Одноклассники", glyph: "🟠", href: "https://connect.ok.ru/offer?url=" + u + "&title=" + t },
       { label: "E-mail", glyph: "✉️", href: "mailto:?subject=" + t + "&body=" + both }
@@ -652,7 +649,6 @@
     img.alt = "";
     el.shareThumb.appendChild(img);
     el.shareTitle.textContent = item.name;
-    el.shareRevoke.hidden = true;
     el.shareNative.hidden = !(navigator.share);
 
     fetch("/api/share", {
@@ -668,7 +664,6 @@
       shareState.token = d.token;
       el.shareUrl.value = d.url;
       renderShareTargets(d.url, item.name);
-      el.shareRevoke.hidden = false;
       var days = Math.max(1, Math.round((d.expires - Date.now() / 1000) / 86400));
       shareHint("Ссылка работает без входа, срок — " + days + " дн.");
     }).catch(function () {
@@ -854,23 +849,6 @@
     navigator.share({ title: item.name, text: item.name, url: url })
       .then(function () { shareHint("Отправлено", "ok"); })
       .catch(function () { /* пользователь отменил — молчим */ });
-  });
-  el.shareRevoke.addEventListener("click", function () {
-    if (!shareState.token) { return; }
-    fetch("/api/share", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revoke: shareState.token })
-    }).then(function (r) { return r.json(); }).then(function (d) {
-      if (!d.revoked) { shareHint("Ссылка уже неактуальна", "err"); return; }
-      shareState.url = "";
-      shareState.token = "";
-      el.shareUrl.value = "";
-      el.shareTargets.innerHTML = "";
-      el.shareRevoke.hidden = true;
-      shareHint("Ссылка удалена", "ok");
-    }).catch(function () { shareHint("Не удалось удалить", "err"); });
   });
   el.lightbox.addEventListener("click", function (e) {
     if (e.target === el.lightbox) { closeLightbox(); }
