@@ -475,23 +475,6 @@ body:not(.folders-collapsed) .foldersBtn { border-color: var(--accent); color: v
 .lb__nav--next { right: 18px; top: 50%; transform: translateY(-50%); }
 .lb__close:hover, .lb__nav:hover { background: rgba(255, 255, 255, .18); }
 
-.lb__meta {
-  position: absolute;
-  bottom: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: 80%;
-  text-align: center;
-  color: #cfd6e4;
-  font-size: 13px;
-  background: rgba(0, 0, 0, .5);
-  padding: 7px 14px;
-  border-radius: 20px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .lb__bottom {
   position: absolute;
   bottom: 14px;
@@ -500,37 +483,60 @@ body:not(.folders-collapsed) .foldersBtn { border-color: var(--accent); color: v
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   max-width: 92%;
 }
+
+/* строка с именем файла и кнопкой «поделиться»: кнопка справа от названия,
+   название усекается, но не заезжает под кнопку */
+.lb__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  background: rgba(0, 0, 0, .5);
+  padding: 6px 6px 6px 14px;
+  border-radius: 20px;
+}
+
+.lb__name {
+  color: #eef2f9;
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.lb__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .1);
+  color: #fff;
+  cursor: pointer;
+  transition: background .15s;
+}
+.lb__icon:hover { background: rgba(255, 255, 255, .22); }
 
 .lb__meta {
   text-align: center;
   color: #cfd6e4;
-  font-size: 13px;
+  font-size: 12.5px;
   background: rgba(0, 0, 0, .5);
-  padding: 7px 14px;
+  padding: 5px 13px;
   border-radius: 20px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 100%;
 }
-
-.lb__actions { display: flex; gap: 8px; }
-.lb__act {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  background: rgba(255, 255, 255, .1);
-  border: 1px solid rgba(255, 255, 255, .16);
-  color: #fff;
-  border-radius: 20px;
-  padding: 8px 16px;
-  font-size: 13.5px;
-  cursor: pointer;
-}
-.lb__act:hover { background: rgba(255, 255, 255, .2); }
 
 /* ---------------------------------------------------------------- share --- */
 .share {

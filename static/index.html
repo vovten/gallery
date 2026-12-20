@@ -71,12 +71,16 @@
     <img class="lb__img" id="lbImg" alt="">
     <button class="lb__nav lb__nav--next" id="lbNext" aria-label="Вперёд">›</button>
     <div class="lb__bottom">
-      <div class="lb__meta" id="lbMeta"></div>
-      <div class="lb__actions">
-        <button class="lb__act" id="lbShare" type="button" title="Поделиться (S)">
-          <span aria-hidden="true">🔗</span> Поделиться
+      <div class="lb__row">
+        <div class="lb__name" id="lbName"></div>
+        <button class="lb__icon" id="lbShare" type="button" title="Поделиться (S)" aria-label="Поделиться">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+            <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                  d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M12 3v13M8 7l4-4 4 4"/>
+          </svg>
         </button>
       </div>
+      <div class="lb__meta" id="lbMeta"></div>
     </div>
 
     <div class="share" id="share" hidden>

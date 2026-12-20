@@ -29,6 +29,7 @@
     lightbox: document.getElementById("lightbox"),
     lbImg: document.getElementById("lbImg"),
     lbMeta: document.getElementById("lbMeta"),
+    lbName: document.getElementById("lbName"),
     lbClose: document.getElementById("lbClose"),
     lbPrev: document.getElementById("lbPrev"),
     lbNext: document.getElementById("lbNext"),
@@ -132,6 +133,15 @@
   function fmtDate(ts) {
     var d = new Date(ts * 1000);
     return d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" });
+  }
+
+  // Подробная, но короткая дата для лайтбокса: «20 декабря 2026, 18:40».
+  function fmtWhen(ts) {
+    var d = new Date(ts * 1000);
+    var day = d.toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" });
+    var hh = String(d.getHours()).padStart(2, "0");
+    var mm = String(d.getMinutes()).padStart(2, "0");
+    return day + ", " + hh + ":" + mm;
   }
 
   /* ------------------------------------------------------------- folders */
@@ -528,8 +538,10 @@
     if (!item) { return; }
     el.lightbox.dataset.index = String(index);
     el.lbImg.src = "/img/preview/?p=" + encodeURIComponent(item.path);
-    el.lbMeta.textContent = item.name + " · " + fmtSize(item.size) +
-      " · " + fmtDate(item.ts) + " (" + (index + 1) + "/" + state.items.length + ")";
+    el.lbName.textContent = item.name;
+    el.lbName.title = item.name;
+    el.lbMeta.textContent = fmtWhen(item.ts) + " · " + fmtSize(item.size) +
+      " · " + (index + 1) + "/" + state.items.length;
     el.lbPrev.style.visibility = index > 0 ? "visible" : "hidden";
     el.lbNext.style.visibility = index < state.items.length - 1 ? "visible" : "hidden";
   }
