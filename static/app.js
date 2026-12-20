@@ -554,7 +554,9 @@
     var t = encodeURIComponent(title);
     var both = encodeURIComponent(title + " " + link);
     return [
-      { label: "Telegram", glyph: "✈️", href: "https://t.me/share/url?url=" + u + "&text=" + t },
+      // Telegram: не через t.me/share/url (на десктопе это JS-обёртка, которая
+      // уводит в tg:// и оставляет пустую белую вкладку), а прямым протоколом.
+      { label: "Telegram", glyph: "✈️", scheme: "tg://msg_url?url=" + u + "&text=" + t },
       { label: "WhatsApp", glyph: "💬", href: "https://wa.me/?text=" + both },
       { label: "Viber", glyph: "📞", href: "viber://forward?text=" + both },
       { label: "ВКонтакте", glyph: "🅥", href: "https://vk.com/share.php?url=" + u + "&title=" + t },
@@ -563,21 +565,73 @@
     ];
   }
 
+  // Копирование с запасным путём: на http-ленте (не localhost) navigator.clipboard
+  // отсутствует, поэтому нужен textarea + execCommand.
+  function copyText(text) {
+    return new Promise(function (resolve) {
+      function fallback() {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.top = "-1000px";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { ta.setSelectionRange(0, text.length); } catch (e) { /* ignore */ }
+        var ok = false;
+        try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+        document.body.removeChild(ta);
+        return ok;
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text)
+          .then(function () { resolve(true); })
+          .catch(function () { resolve(fallback()); });
+        return;
+      }
+      resolve(fallback());
+    });
+  }
+
+  // Запуск внешнего протокола — через обычную ссылку, чтобы не потерять жест.
   function renderShareTargets(link, title) {
     el.shareTargets.innerHTML = "";
     shareTargets(link, title).forEach(function (t) {
-      var a = document.createElement("a");
-      a.className = "share__tile";
-      a.href = t.href;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
+      var node;
+      if (t.scheme) {
+        // Обычная ссылка на протокол: клик — это жест пользователя, поэтому
+        // Chrome/Android/iOS уверенно передают его приложению. Никаких
+        // асинхронных запусков — иначе жест теряется. Ссылку дополнительно
+        // копируем в буфер, чтобы можно было вставить вручную.
+        node = document.createElement("a");
+        node.className = "share__tile share__tile--app";
+        node.href = t.scheme;
+        node.addEventListener("click", function () {
+          copyText(link).then(function (ok) {
+            if (ok) {
+              shareHint("Telegram открывается. Ссылка скопирована — вставьте её в чат (Ctrl+V).", "ok");
+            } else {
+              el.shareUrl.focus();
+              el.shareUrl.select();
+              shareHint("Telegram открывается. Ссылка выделена — нажмите Ctrl+C.", "err");
+            }
+          });
+        });
+      } else {
+        node = document.createElement("a");
+        node.className = "share__tile";
+        node.href = t.href;
+        node.target = "_blank";
+        node.rel = "noopener noreferrer";
+      }
       var g = document.createElement("span");
       g.textContent = t.glyph;
       var n = document.createElement("span");
       n.textContent = t.label;
-      a.appendChild(g);
-      a.appendChild(n);
-      el.shareTargets.appendChild(a);
+      node.appendChild(g);
+      node.appendChild(n);
+      el.shareTargets.appendChild(node);
     });
   }
 
@@ -628,23 +682,15 @@
 
   function copyShareLink() {
     if (!shareState.url) { return; }
-    var done = function () { shareHint("Ссылка скопирована", "ok"); };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(shareState.url).then(done).catch(fallbackCopy);
-      return;
-    }
-    fallbackCopy();
-
-    function fallbackCopy() {
-      el.shareUrl.focus();
-      el.shareUrl.removeAttribute("readonly");
-      el.shareUrl.select();
-      try { el.shareUrl.setSelectionRange(0, el.shareUrl.value.length); } catch (e) { /* ignore */ }
-      var ok = false;
-      try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
-      el.shareUrl.setAttribute("readonly", "readonly");
-      if (ok) { done(); } else { el.shareUrl.select(); shareHint("Выделено — нажмите Ctrl+C", "err"); }
-    }
+    copyText(shareState.url).then(function (ok) {
+      if (ok) {
+        shareHint("Ссылка скопирована", "ok");
+      } else {
+        el.shareUrl.focus();
+        el.shareUrl.select();
+        shareHint("Выделено — нажмите Ctrl+C", "err");
+      }
+    });
   }
 
   function step(delta) {
