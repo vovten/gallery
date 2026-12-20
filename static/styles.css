@@ -643,8 +643,8 @@ body:not(.folders-collapsed) .foldersBtn { border-color: var(--accent); color: v
 /* иконка-эмодзи и иконка-SVG должны занимать одинаковую высоту */
 .share__glyph { display: inline-flex; align-items: center; justify-content: center; height: 19px; }
 .share__glyph svg { display: block; width: 19px; height: 19px; }
-/* фирменные иконки красятся в свой цвет, как в самих приложениях */
-.share__tile--brand .share__glyph { color: #29a9eb; }
+/* фирменные иконки: цвет задаёт сама плитка (инлайн), поэтому дефолт не нужен */
+.share__tile--brand .share__glyph { color: inherit; }
 
 .share__foot { display: flex; gap: 8px; flex-wrap: wrap; }
 .share__foot .btn { flex: 1 1 auto; }
