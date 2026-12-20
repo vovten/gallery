@@ -29,7 +29,11 @@
     trashView: document.getElementById("trashView"),
     trashHint: document.getElementById("trashHint"),
     trashGrid: document.getElementById("trashGrid"),
-    trashMore: document.getElementById("trashMore")
+    trashMore: document.getElementById("trashMore"),
+    trashTrain: document.getElementById("trashTrain"),
+    trashTrainHint: document.getElementById("trashTrainHint"),
+    trashThreshold: document.getElementById("trashThreshold"),
+    trashThrSave: document.getElementById("trashThrSave")
   };
 
   var state = {
@@ -315,7 +319,7 @@
     el.trashStat.textContent = state.trashTotal + " фото" +
       " · мусор: " + c.trash +
       " · не мусор: " + c.keep +
-      " · автооценка: " + c.auto +
+      " · спрячется: " + c.auto +
       (state.trashHideOn ? "" : " · автоскрытие выключено");
   }
 
@@ -331,6 +335,7 @@
       state.trashTotal = d.total;
       state.trashCounts = d.counts;
       state.trashHideOn = d.hide_on;
+      if (d.threshold !== undefined) { el.trashThreshold.value = d.threshold; }
       paintTrashStat();
       (d.photos || []).forEach(function (p) {
         state.trashLoaded.push(p);
@@ -436,6 +441,42 @@
 
   el.trashMore.addEventListener("click", function () { loadTrash(false); });
   el.trashView.addEventListener("change", function () { loadTrash(true); });
+
+  // Кнопка уборки: отправляет метки в сервис поиска, тот считает похожесть
+  // и возвращает оценки; сервер сам перезаписывает doc_flags.
+  el.trashTrain.addEventListener("click", function () {
+    el.trashTrain.disabled = true;
+    el.trashTrainHint.textContent = "Считаю…";
+    post("/api/admin/trash/train", {}).then(function (d) {
+      var s = d.stats || {};
+      el.trashTrainHint.textContent =
+        "Готово: оценено " + s.total + " фото · спрячется " + s.hidden_now +
+        " · из отмеченных попало " + (s.would_hit || 0) + " из " + s.pos +
+        " · " + (s.ms || 0) + " мс";
+      if (s.threshold !== undefined) { el.trashThreshold.value = s.threshold; }
+      toast("Похожий мусор убран");
+      loadTrash(true);
+    }).catch(function (e) {
+      el.trashTrainHint.textContent = "Ошибка: " + e.message;
+      toast("Ошибка: " + e.message, "err");
+    }).then(function () {
+      el.trashTrain.disabled = false;
+    });
+  });
+
+  el.trashThrSave.addEventListener("click", function () {
+    var v = parseFloat(el.trashThreshold.value);
+    if (isNaN(v)) { toast("Порог: нужно число", "err"); return; }
+    el.trashThrSave.disabled = true;
+    post("/api/admin/settings", { doc_threshold: v }).then(function (d) {
+      toast("Порог сохранён: " + d.docs_threshold);
+      loadTrash(true);
+    }).catch(function (e) {
+      toast("Ошибка: " + e.message, "err");
+    }).then(function () {
+      el.trashThrSave.disabled = false;
+    });
+  });
 
   var trashTimer = null;
   el.trashSearch.addEventListener("input", function () {

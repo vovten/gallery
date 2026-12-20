@@ -177,6 +177,17 @@ def init_db():
                )"""
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_flags_score ON doc_flags(score)")
+        # Оценки обученного фильтра мусора. ОТДЕЛЬНАЯ таблица от doc_flags:
+        # doc_flags — ручная офлайн-модель документов, trash_flags — центроид
+        # на ручных отметках админа. Шкалы разные, смешивать нельзя.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS trash_flags (
+                   photo_id INTEGER PRIMARY KEY,
+                   score REAL NOT NULL
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_trash_flags_score"
+                     " ON trash_flags(score)")
         # Ручные отметки администратора: «это мусор» / «это не мусор».
         # label 1 = мусор, 0 = явно не мусор (защита от ложных срабатываний).
         # По этим отметкам на хосте обучается классификатор, результат едет
@@ -265,7 +276,32 @@ def search_delay_ms(conn):
 
 
 DOC_THRESHOLD = 0.90
+DOC_THRESHOLD_MIN = -1.0
+DOC_THRESHOLD_MAX = 1.0
+DOC_THRESHOLD_DEFAULT = 0.85
+TRASH_FLAG = {"val": None, "ts": 0.0}
 DOCS_FLAG = {"on": None, "ts": 0.0}
+
+
+def doc_threshold():
+    """Порог скрытия мусора для обученного фильтра (trash_flags).
+
+    Хранится в settings: шкала после обучения другая (0 — типичное фото,
+    1 — типичный мусор), поэтому порог обязан быть настраиваемым.
+    """
+    now = time.time()
+    if TRASH_FLAG["val"] is not None and now - TRASH_FLAG["ts"] < 30:
+        return TRASH_FLAG["val"]
+    try:
+        with db() as conn:
+            raw = get_setting(conn, "doc_threshold", DOC_THRESHOLD_DEFAULT)
+        val = float(raw)
+    except (TypeError, ValueError, sqlite3.Error):
+        val = DOC_THRESHOLD_DEFAULT
+    val = max(DOC_THRESHOLD_MIN, min(DOC_THRESHOLD_MAX, val))
+    TRASH_FLAG["val"] = val
+    TRASH_FLAG["ts"] = now
+    return val
 
 
 def docs_hidden():
@@ -295,10 +331,12 @@ def hide_cond(prefix="id"):
     params = []
     if docs_hidden():
         parts.append(
-            "(%s IN (SELECT photo_id FROM doc_flags WHERE score >= ?)"
+            "((%s IN (SELECT photo_id FROM doc_flags WHERE score >= ?)"
+            " OR %s IN (SELECT photo_id FROM trash_flags WHERE score >= ?))"
             " AND %s NOT IN (SELECT photo_id FROM doc_label WHERE label = 0))"
-            % (prefix, prefix))
+            % (prefix, prefix, prefix))
         params.append(DOC_THRESHOLD)
+        params.append(doc_threshold())
     return "(" + " OR ".join(parts) + ")", params
 
 
@@ -341,11 +379,12 @@ def doc_hidden_path(real):
             if not docs_hidden():
                 return False
             row = conn.execute(
-                "SELECT 1 FROM photos p JOIN doc_flags d ON d.photo_id = p.id"
-                " WHERE p.path = ? AND d.score >= ?"
-                " AND p.id NOT IN (SELECT photo_id FROM doc_label WHERE label = 0)"
+                "SELECT 1 FROM photos p where p.path = ? AND p.id NOT IN"
+                " (SELECT photo_id FROM doc_label WHERE label = 0) AND ("
+                " p.id IN (SELECT photo_id FROM doc_flags WHERE score >= ?)"
+                " OR p.id IN (SELECT photo_id FROM trash_flags WHERE score >= ?))"
                 " LIMIT 1",
-                (real, DOC_THRESHOLD)).fetchone()
+                (real, DOC_THRESHOLD, doc_threshold())).fetchone()
         return row is not None
     except sqlite3.Error:
         return False
@@ -937,6 +976,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_trash_label(user)
+        elif path == "/api/admin/trash/train":
+            if not self._admin_guard(user):
+                return
+            self._admin_trash_train(user)
         elif path == "/api/admin/faces/merge":
             if not self._admin_guard(user):
                 return
@@ -1048,11 +1091,35 @@ class Handler(BaseHTTPRequestHandler):
                     "min": SEARCH_DELAY_MIN,
                     "max": SEARCH_DELAY_MAX,
                     "hide_documents": docs_hidden(),
-                    "docs_threshold": DOC_THRESHOLD,
+                    "docs_threshold": doc_threshold(),
                     "docs_flagged": self._docs_flagged(conn),
                 })
             return
         data = self._read_json() or {}
+
+        # Порог скрытия мусора — отдельно от флагов и задержки.
+        raw_thr = data.get("doc_threshold")
+        if raw_thr is not None:
+            try:
+                thr = float(raw_thr)
+            except (TypeError, ValueError):
+                self._json(400, {"error": "doc_threshold: нужно число"})
+                return
+            if not (DOC_THRESHOLD_MIN <= thr <= DOC_THRESHOLD_MAX):
+                self._json(400, {"error": "doc_threshold: допустимо %.2f..%.2f"
+                                         % (DOC_THRESHOLD_MIN, DOC_THRESHOLD_MAX)})
+                return
+            with db() as conn:
+                set_setting(conn, "doc_threshold", "%.4f" % thr)
+            TRASH_FLAG["val"] = None
+            TRASH_FLAG["ts"] = 0.0
+            FOLDER_CACHE["data"].clear()
+            FOLDER_CACHE["ts"] = 0.0
+            with db() as conn:
+                flagged = self._docs_flagged(conn)
+            self._json(200, {"ok": True, "docs_threshold": thr,
+                             "docs_flagged": flagged})
+            return
 
         # Скрытие документов — булев флаг, можно менять отдельно от задержки.
         if "hide_documents" in data:
@@ -1091,16 +1158,81 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _docs_flagged(conn):
-        """Сколько фото помечено как документы и сколько из них реально скрывается."""
+        """Сколько фото скрывается каждой из двух моделей.
+
+        doc_flags — офлайн-модель документов (порог DOC_THRESHOLD),
+        trash_flags — обученный на метках админа фильтр (порог из настроек).
+        """
+        thr = doc_threshold()
         try:
-            total = conn.execute(
+            docs = conn.execute(
                 "SELECT COUNT(*) FROM doc_flags WHERE score >= ?",
                 (DOC_THRESHOLD,)).fetchone()[0]
+            trash = conn.execute(
+                "SELECT COUNT(*) FROM trash_flags WHERE score >= ?",
+                (thr,)).fetchone()[0]
         except sqlite3.Error:
-            return {"hidden": 0, "threshold": DOC_THRESHOLD}
-        return {"hidden": total, "threshold": DOC_THRESHOLD}
+            return {"hidden": 0, "threshold": thr, "docs": 0, "trash": 0,
+                    "docs_threshold": DOC_THRESHOLD}
+        return {"hidden": max(docs, trash), "threshold": thr, "docs": docs,
+                "trash": trash, "docs_threshold": DOC_THRESHOLD}
 
     # --------------------------------------------------- мусор/документы ---
+    def _admin_trash_train(self, user):
+        """Обучить фильтр мусора на ручных метках и обновить doc_flags.
+
+        Векторы живут в сервисе gallery-search (в контейнере нет numpy),
+        поэтому считает он, а мы только передаём метки и принимаем score.
+        """
+        if not SEARCH_URL:
+            self._json(503, {"error": "сервис поиска не настроен (SEARCH_URL)"})
+            return
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT photo_id, label FROM doc_label").fetchall()
+            labels = [[int(r[0]), int(r[1])] for r in rows]
+        pos = sum(1 for _, lab in labels if lab == 1)
+        if pos < 3:
+            self._json(400, {"error": "мало меток «мусор»: нужно минимум 3, есть %d" % pos})
+            return
+        thr = doc_threshold()
+        try:
+            req = urllib.request.Request(
+                SEARCH_URL + "/train_trash",
+                data=json.dumps({"labels": labels, "threshold": thr}).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=120) as r:
+                payload = json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:200]
+            self._json(502, {"error": "сервис обучения отказал: %s" % detail})
+            return
+        except Exception as e:  # noqa: BLE001
+            self._json(503, {"error": "сервис обучения недоступен: %s" % type(e).__name__})
+            return
+        scores = payload.get("scores") or []
+        if not scores:
+            self._json(502, {"error": "сервис вернул пустой список оценок"})
+            return
+        with db() as conn:
+            conn.execute("DELETE FROM trash_flags")
+            conn.executemany(
+                "INSERT INTO trash_flags (photo_id, score) VALUES (?, ?)",
+                [(int(pid), float(sc)) for pid, sc in scores])
+            conn.commit()
+            hidden = conn.execute(
+                "SELECT COUNT(*) FROM trash_flags WHERE score >= ?", (thr,)).fetchone()[0]
+        DOCS_FLAG["on"] = None
+        DOCS_FLAG["ts"] = 0.0
+        FOLDER_CACHE["data"].clear()
+        FOLDER_CACHE["ts"] = 0.0
+        stats = payload.get("stats") or {}
+        stats["hidden_now"] = int(hidden)
+        stats["total"] = len(scores)
+        stats["threshold"] = thr
+        stats["ms"] = payload.get("ms")
+        self._json(200, {"ok": True, "stats": stats})
+
     def _admin_trash(self, query, user):
         """Сетка для разметки мусора: последние фото + текущее состояние меток.
 
@@ -1117,6 +1249,7 @@ class Handler(BaseHTTPRequestHandler):
             limit, offset = 120, 0
         view = (query.get("view", ["all"])[0] or "all").strip()
         needle = (query.get("q", [""])[0] or "").strip()
+        thr = doc_threshold()
 
         where, params = [], []
         if needle:
@@ -1134,12 +1267,13 @@ class Handler(BaseHTTPRequestHandler):
 
         base = ("FROM photos p"
                 " LEFT JOIN doc_label l ON l.photo_id = p.id"
-                " LEFT JOIN doc_flags f ON f.photo_id = p.id")
+                " LEFT JOIN doc_flags f ON f.photo_id = p.id"
+                " LEFT JOIN trash_flags t ON t.photo_id = p.id")
         with db() as conn:
             total = conn.execute("SELECT COUNT(*) " + base + clause, params).fetchone()[0]
             rows = conn.execute(
                 "SELECT p.id, p.path, p.name, p.w, p.h, p.size,"
-                " COALESCE(p.taken, p.mtime) AS ts, l.label, f.score "
+                " COALESCE(p.taken, p.mtime) AS ts, l.label, f.score, t.score AS tscore "
                 + base + clause +
                 " ORDER BY COALESCE(p.taken, p.mtime) DESC LIMIT ? OFFSET ?",
                 params + [limit, offset]).fetchall()
@@ -1148,22 +1282,28 @@ class Handler(BaseHTTPRequestHandler):
             labeled_ok = conn.execute(
                 "SELECT COUNT(*) FROM doc_label WHERE label = 0").fetchone()[0]
             auto = conn.execute(
-                "SELECT COUNT(*) FROM doc_flags WHERE score >= ?",
-                (DOC_THRESHOLD,)).fetchone()[0]
+                "SELECT COUNT(*) FROM trash_flags WHERE score >= ?",
+                (thr,)).fetchone()[0]
         hide_on = docs_hidden()
         photos = []
         for r in rows:
+            # score в ответе — самая сильная из двух моделей, по ней и решается.
+            sc = r["score"]
+            ts = r["tscore"]
+            if ts is not None and (sc is None or ts >= thr):
+                sc = ts
             hidden = (r["label"] == 1) or (
-                hide_on and r["label"] != 0 and r["score"] is not None
-                and r["score"] >= DOC_THRESHOLD)
+                hide_on and r["label"] != 0 and sc is not None
+                and ((r["tscore"] is not None and r["tscore"] >= thr)
+                     or (r["score"] is not None and r["score"] >= DOC_THRESHOLD)))
             photos.append({
                 "id": r["id"], "name": r["name"], "path": r["path"],
                 "w": r["w"], "h": r["h"], "size": r["size"], "ts": r["ts"],
-                "label": r["label"], "score": r["score"], "hidden": bool(hidden),
+                "label": r["label"], "score": sc, "hidden": bool(hidden),
             })
         return {
             "total": total, "limit": limit, "offset": offset, "view": view,
-            "hide_on": hide_on, "threshold": DOC_THRESHOLD,
+            "hide_on": hide_on, "threshold": thr,
             "counts": {"trash": labeled, "keep": labeled_ok, "auto": auto},
             "photos": photos,
         }
@@ -1172,14 +1312,15 @@ class Handler(BaseHTTPRequestHandler):
     def _hidden_cond():
         """SQL-условие «фото сейчас не видно» — для фильтров в админке.
 
-        Порог подставляется литералом: DOC_THRESHOLD — числовая константа модуля,
-        а `?` здесь нельзя, вызов идёт из строк, куда params не прокидываются.
+        Порог подставляется литералом: это число из настроек, а `?` здесь
+        нельзя — условие вклеивается в строку, куда params не прокидываются.
         """
         if docs_hidden():
             return ("p.id IN (SELECT photo_id FROM doc_label WHERE label = 1)"
-                    " OR (p.id IN (SELECT photo_id FROM doc_flags WHERE score >= %s)"
+                    " OR ((p.id IN (SELECT photo_id FROM doc_flags WHERE score >= %s)"
+                    " OR p.id IN (SELECT photo_id FROM trash_flags WHERE score >= %s))"
                     " AND p.id NOT IN (SELECT photo_id FROM doc_label WHERE label = 0))"
-                    % float(DOC_THRESHOLD))
+                    % (float(DOC_THRESHOLD), float(doc_threshold())))
         return "p.id IN (SELECT photo_id FROM doc_label WHERE label = 1)"
 
     def _admin_trash_label(self, user):
@@ -1226,14 +1367,15 @@ class Handler(BaseHTTPRequestHandler):
                     "SELECT COUNT(*) FROM doc_label WHERE label = 0").fetchone()[0],
             }
             score = conn.execute(
-                "SELECT score FROM doc_flags WHERE photo_id = ?", (pid,)).fetchone()
+                "SELECT score FROM trash_flags WHERE photo_id = ?",
+                (pid,)).fetchone()
         FOLDER_CACHE["data"].clear()
         FOLDER_CACHE["ts"] = 0.0
         self._json(200, {"ok": True, "id": pid, "label": label,
                          "score": score[0] if score else None,
                          "counts": counts})
 
-
+    def _admin_faces(self, query, user):
         """Список кластеров лиц: обложка, размер, имя.
 
         Сортировка: именованные сверху (по размеру), потом безымянные по размеру.

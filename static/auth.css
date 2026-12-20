@@ -341,6 +341,28 @@ body.admin { display: block; padding: 0; }
 .trashcard--hidden .facecard__img { opacity: 0.45; }
 .trashcard--trash .facecard__img { filter: grayscale(0.6); }
 
+/* Панель обучения: порог + кнопка «убрать похожий мусор». */
+.trash__train {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  margin: 4px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel, #14161c);
+}
+.trash__thr {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.trash__thr .input { width: 84px; padding: 4px 7px; font-size: 13px; }
+.trash__train .faces__hint { flex: 1 1 220px; }
+
 @media (max-width: 760px) {
   .adminwrap { grid-template-columns: 1fr; }
   .grid2 { grid-template-columns: 1fr; }
