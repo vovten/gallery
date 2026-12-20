@@ -5,6 +5,7 @@ import html as html_mod
 import io
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -773,11 +774,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/photos":
             self._json(200, self._photos(query, user))
         elif path == "/api/search":
-            if not self._search_alive():
-                self._json(503, {"enabled": False, "total": 0, "photos": [],
-                                 "error": "поиск по смыслу выключен"})
-                return
-            self._json(200, self._semantic_search(query, user))
+            # один маршрут для любого запроса: сервер сам решает, это имя
+            # человека или описание кадра. Ручной режим больше не нужен.
+            self._json(200, self._adaptive_search(query, user))
         elif path == "/api/admin/settings":
             if not self._admin_guard(user):
                 return
@@ -1305,86 +1304,6 @@ class Handler(BaseHTTPRequestHandler):
         SEARCH_HEALTH["ts"] = now
         return ok
 
-    def _semantic_search(self, query, user):
-        """Ранжированный поиск по смыслу. Возвращает тот же формат, что _photos()."""
-        if not SEARCH_URL:
-            return {"enabled": False, "total": 0, "photos": []}
-        text = (query.get("q", [""])[0] or "").strip()
-        if not text:
-            return {"enabled": True, "total": 0, "photos": []}
-        try:
-            limit = min(int(query.get("limit", ["120"])[0] or 120), 500)
-            offset = max(int(query.get("offset", ["0"])[0] or 0), 0)
-        except ValueError:
-            limit, offset = 120, 0
-        want = min(offset + limit, SEARCH_MAX_K)
-
-        try:
-            req = urllib.request.Request(
-                SEARCH_URL + "/search",
-                data=json.dumps({"q": text, "k": want, "offset": 0}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST")
-            with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT) as r:
-                payload = json.loads(r.read().decode("utf-8"))
-        except Exception as e:  # noqa: BLE001
-            SEARCH_HEALTH["ok"] = False
-            SEARCH_HEALTH["ts"] = time.time()
-            return {"enabled": True, "total": 0, "photos": [],
-                    "error": "сервис поиска недоступен: %s" % type(e).__name__}
-
-        hits = payload.get("results") or []
-        scores = {int(h["photo_id"]): h.get("score", 0.0) for h in hits}
-        order = [int(h["photo_id"]) for h in hits]
-        if not order:
-            return {"enabled": True, "total": 0, "photos": [],
-                    "top1": payload.get("top1")}
-
-        vis, vparams = access_sql(user)
-        if vis is None:
-            return {"enabled": True, "total": 0, "photos": []}
-
-        # фильтр прав, документов и папки — на стороне галереи
-        where, params = [vis], list(vparams)
-        dir_filter = query.get("dir", [""])[0]
-        if dir_filter:
-            real = safe_path(dir_filter)
-            if not real or not allowed_path(real, user):
-                return {"enabled": True, "total": 0, "photos": []}
-            where.append("path LIKE ? ESCAPE '\\'")
-            params.append(like_prefix(real) + "/%")
-
-        marks = ",".join("?" * len(order))
-        sql = ("SELECT id, path, name, size, w, h, COALESCE(taken, mtime) AS ts"
-               " FROM photos WHERE " + " AND ".join(where) + " AND id IN (" + marks + ")")
-        with db() as conn:
-            rows = conn.execute(sql, params + order).fetchall()
-        by_id = {r["id"]: r for r in rows}
-
-        # порядок задаёт семантический сервис, а не база
-        ranked = [by_id[i] for i in order if i in by_id]
-        total = len(ranked)
-        page = ranked[offset:offset + limit]
-        return {
-            "enabled": True,
-            "semantic": True,
-            # у смыслового поиска нет «всего»: это ранжирование, а не выборка.
-            # Отдаём флаг усечения вместо обманчивого тотала.
-            "truncated": total >= want,
-            "ranked": total,
-            "total": total,
-            "limit": limit,
-            "offset": offset,
-            "top1": payload.get("top1"),
-            "ms": payload.get("ms"),
-            "photos": [
-                {"id": r["id"], "name": r["name"], "size": r["size"],
-                 "w": r["w"], "h": r["h"], "ts": r["ts"], "path": r["path"],
-                 "score": scores.get(r["id"], 0.0)}
-                for r in page
-            ],
-        }
-
     def _filters(self, query, user):
         """Общие фильтры: права + документы + папка + поиск. (where, params) или (None, None)."""
         vis, vparams = access_sql(user)
@@ -1429,6 +1348,168 @@ class Handler(BaseHTTPRequestHandler):
                              ", 'unixepoch', 'localtime') AS INTEGER) = ?")
                 params.append(int(month))
         return where, params
+
+
+    def _classify(self, conn, text):
+        """Имя человека из настроек или описание кадра — различаем сами.
+
+        Пользователь не должен выбирать режим вручную. Если строка совпала с
+        именем, которое он сам присвоил лицу, — это человек; всё остальное
+        считаем описанием и отдаём смысловому поиску.
+
+        Три ступени, от надёжной к рискованной:
+          1. Вся строка = имя («Вова», «Полина»).
+          2. Начало имени от трёх букв («Влад» → «Владимир»). С двух букв
+             нельзя: «в», «на», «по» стали бы людьми.
+          3. Имя стоит отдельным словом внутри фразы («Вова на море»).
+             Тогда ищем именно этого человека.
+        """
+        needle = fold(text)
+        if not needle:
+            return {"kind": "text"}
+        row = conn.execute("SELECT alias_fold FROM face_alias"
+                           " WHERE alias_fold = ? LIMIT 1", (needle,)).fetchone()
+        if row is not None:
+            return {"kind": "person", "alias": row[0]}
+        if len(needle) >= 3:
+            row = conn.execute(
+                "SELECT alias_fold FROM face_alias"
+                " WHERE alias_fold LIKE ? ESCAPE '\\' LIMIT 1",
+                (like_prefix(needle) + "%",)).fetchone()
+            if row is not None:
+                return {"kind": "person", "alias": row[0]}
+        # имя внутри фразы: проверяем каждое слово отдельно
+        for word in text.replace(",", " ").split():
+            part = fold(word)
+            if len(part) < 3:
+                continue
+            row = conn.execute("SELECT alias_fold FROM face_alias"
+                               " WHERE alias_fold = ? LIMIT 1", (part,)).fetchone()
+            if row is not None:
+                return {"kind": "person", "alias": row[0]}
+        return {"kind": "text"}
+
+    def _sem_hits(self, text, k):
+        """Запрос к сервису смыслового поиска. (order, scores, meta) или ошибка."""
+        try:
+            req = urllib.request.Request(
+                SEARCH_URL + "/search",
+                data=json.dumps({"q": text, "k": k, "offset": 0}).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT) as r:
+                payload = json.loads(r.read().decode("utf-8"))
+        except Exception as e:  # noqa: BLE001
+            SEARCH_HEALTH["ok"] = False
+            SEARCH_HEALTH["ts"] = time.time()
+            return None, None, {"error": "сервис поиска недоступен: %s" % type(e).__name__}
+        hits = payload.get("results") or []
+        scores = {int(h["photo_id"]): h.get("score", 0.0) for h in hits}
+        meta = {"top1": payload.get("top1"), "ms": payload.get("ms")}
+        return [int(h["photo_id"]) for h in hits], scores, meta
+
+    def _adaptive_search(self, query, user):
+        """Одно поле поиска: сам решает, человек это или описание кадра.
+
+        Клиент не выбирает режим — только шлёт текст. Порядок такой:
+          1. Строка похожа на имя из настроек → ищем этого человека,
+             заодно файлы с таким словом в названии.
+          2. Иначе — описание: смысловой поиск плюс файловые совпадения.
+        """
+        text = (query.get("q", [""])[0] or "").strip()
+        if not fold(text):
+            return self._photos(query, user)
+        with db() as conn:
+            kind = self._classify(conn, text)
+        if kind["kind"] == "person":
+            # ищем именно найденное имя, даже если в строке было лишнее
+            q2 = {k: list(v) for k, v in query.items()}
+            q2["q"] = [kind["alias"]]
+            out = self._photos(q2, user)
+            out["mode"] = "person"
+            out["person"] = kind["alias"]
+            return out
+        return self._merged_search(query, user, fold(text))
+
+    def _merged_search(self, query, user, needle):
+        """Описание кадра: смысл + совпадения по названию файла в одном списке.
+
+        Важно: фильтр по тексту сюда НЕ передаём. Иначе база оставит только
+        файлы с этим словом в названии, а смысловые находки, у которых в имени
+        ничего похожего нет, вылетят из выдачи. Поэтому берём только права,
+        папку и дату, а текст обрабатываем отдельно.
+
+        Порядок: сначала файлы, где слово в начале названия, потом прочие
+        файловые совпадения, потом смысловые по убыванию близости.
+        """
+        try:
+            limit = min(int(query.get("limit", ["120"])[0] or 120), 500)
+            offset = max(int(query.get("offset", ["0"])[0] or 0), 0)
+        except ValueError:
+            limit, offset = 120, 0
+
+        # копия без q — _filters не должен добавлять условие по названию
+        base_q = dict(query)
+        base_q["q"] = [""]
+        where, params = self._filters(base_q, user)
+        if where is None:
+            return {"total": 0, "photos": [], "mode": "semantic"}
+        where, params = self._year_month_filters(where, params, query)
+        base_where = " AND ".join(where)
+
+        # 1) совпадения по имени файла, сильные — вперёд
+        pat = "%" + like_prefix(needle) + "%"
+        head = like_prefix(needle) + "%"
+        sql = ("SELECT id FROM photos WHERE " + base_where +
+               " AND fold(name) LIKE ? ESCAPE '\\' ORDER BY"
+               " CASE WHEN fold(name) LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END,"
+               " COALESCE(taken, mtime) DESC LIMIT ?")
+        with db() as conn:
+            file_ids = [r[0] for r in conn.execute(
+                sql, params + [pat, head, SEARCH_MAX_K])]
+
+        # 2) смысловые
+        alive = self._search_alive()
+        sem_ids, scores, meta = [], {}, {}
+        if alive:
+            sem_ids, scores, meta = self._sem_hits(
+                (query.get("q", [""])[0] or "").strip(), SEARCH_MAX_K)
+
+        seen, pool = set(), []
+        for pid in file_ids + (sem_ids or []):
+            if pid not in seen:
+                seen.add(pid)
+                pool.append(pid)
+
+        if not pool:
+            return {"enabled": True, "semantic": alive, "mode": "semantic",
+                    "total": 0, "photos": [], **meta}
+
+        # 3) одним запросом достаём только видимые фото из пула
+        marks = ",".join("?" * len(pool))
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT id, path, name, size, w, h, COALESCE(taken, mtime) AS ts"
+                " FROM photos WHERE " + base_where +
+                " AND id IN (" + marks + ")", params + pool).fetchall()
+        by_id = {r["id"]: r for r in rows}
+        ranked = [by_id[i] for i in pool if i in by_id]
+        total = len(ranked)
+
+        # у смысловой части нет честного «всего» — отдаём флаг усечения
+        truncated = (len(file_ids) >= SEARCH_MAX_K or
+                     (alive and len(sem_ids) >= SEARCH_MAX_K))
+        page = ranked[offset:offset + limit]
+        return {
+            "enabled": True, "semantic": alive, "mode": "semantic",
+            "truncated": truncated, "ranked": total, "total": total,
+            "files": len(file_ids), "limit": limit, "offset": offset,
+            "photos": [
+                {"id": r["id"], "name": r["name"], "size": r["size"],
+                 "w": r["w"], "h": r["h"], "ts": r["ts"], "path": r["path"],
+                 "score": scores.get(r["id"], 0.0)}
+                for r in page
+            ], **meta,
+        }
 
     def _timeline(self, query, user):
         """Дерево год → 12 месяцев со счётчиками (с учётом прaв/папки/поиска)."""

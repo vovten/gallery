@@ -58,37 +58,10 @@ body { display: flex; flex-direction: column; }
   border-radius: 9px;
   color: var(--text);
   font: inherit;
-  padding: 9px 30px 9px 32px;   /* слева иконка режима, справа — лупа */
+  padding: 9px 30px 9px 12px;   /* слева ничего, справа — лупа */
   outline: none;
 }
 .search__input:focus { border-color: var(--accent); }
-
-/* очень маленькая тыкалка: 22×22, внутри поля, не занимает место в строке */
-.search__toggle {
-  position: absolute;
-  left: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 22px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1;
-  cursor: pointer;
-  transition: color .15s, background .15s;
-}
-.search__toggle:hover { color: var(--accent); background: rgba(255, 255, 255, .06); }
-.search__toggle:active { background: rgba(255, 255, 255, .12); }
-/* в именном режиме иконка ярче — видно, что режим другой */
-.search__toggle--name { color: var(--text); font-weight: 600; }
-.search__toggle[disabled] { opacity: .4; cursor: default; }
 
 /* кнопка-лупа справа внутри поля */
 .search__go {

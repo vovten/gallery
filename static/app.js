@@ -20,7 +20,6 @@
     prefsHint: document.getElementById("prefsHint"),
     prefsAutoHint: document.getElementById("prefsAutoHint"),
     prefsSave: document.getElementById("prefsSave"),
-    modeToggle: document.getElementById("modeToggle"),
     sort: document.getElementById("sort"),
     rescan: document.getElementById("rescan"),
     more: document.getElementById("more"),
@@ -64,9 +63,8 @@
     loading: false,
     pendingReset: null,
     timeline: null,
-    // Режим поиска: "sem" — по содержанию, "name" — по части имени файла.
-    // Смысловой требует живого сервиса; именной работает всегда.
-    mode: "sem",
+    // Поиск теперь один: сервер сам различает имя человека и описание кадра.
+    // mode остаётся только чтобы помнить, что искать можно (searchReady).
     searchReady: false,   // сервис смыслового поиска доступен
     searchMode: "auto"    // персональная настройка: auto | button
   };
@@ -419,10 +417,9 @@
     state.loading = true;
     el.status.textContent = "Загрузка…";
 
-    // Два разных поиска: по содержанию (сервис на хосте) и по части названия
-    // (обычный LIKE по локальной базе). Сортировка имеет смысл только
-    // во втором случае — в смысловом порядок задаёт косинус.
-    var useSem = state.mode === "sem" && !!state.q;
+    // Один поиск на всё: /api/search сам определяет, имя это или описание.
+    // Сортировку в поиске не показываем — порядок задаёт релевантность.
+    var useSem = !!state.q;
     var url;
     if (useSem) {
       url = "/api/search?limit=" + state.limit +
@@ -449,12 +446,18 @@
       added.forEach(function (p, i) { appendTile(p, base + i); });
       renderCrumbs();
       if (useSem) {
-        // у смыслового поиска нет честного «всего» — это ранжирование.
-        // Показываем число выданных и намёк, что есть ещё.
-        var tail = data.truncated ? " · есть ещё" : "";
-        el.status.textContent = state.items.length
-          ? "По описанию · показано " + state.items.length + tail
-          : "По описанию ничего не нашлось";
+        // Сервер сам сказал, что понял: человек это или описание кадра.
+        var kind = data.mode === "person" ? "person" : "semantic";
+        if (!state.items.length) {
+          el.status.textContent = kind === "person"
+            ? "Такого человека пока нет" : "По описанию ничего не нашлось";
+        } else if (kind === "person") {
+          el.status.textContent = "Человек на фото · " + state.total;
+        } else {
+          var tail = data.truncated ? " · есть ещё" : "";
+          el.status.textContent = "По описанию · показано " +
+            state.items.length + tail;
+        }
       } else if (state.q) {
         el.status.textContent = state.total
           ? "По названию · найдено " + state.total + " · показано " + state.items.length
@@ -831,63 +834,25 @@
     loadPhotos(true);
   });
 
-  /* ---------------------------------------------------------- режим поиска */
-  // Одна крошечная тыкалка внутри поля: ✨ — по описанию, «Аа» — по названию.
-  // Режим виден по иконке и по подсказке в поле, места в строке не занимает.
+  /* ---------------------------------------------------------- строка поиска */
+  // Переключателя режимов больше нет: сервер сам различает имя человека из
+  // настроек и словесное описание кадра. Иконки-тыкалки тоже нет — незачем
+  // предлагать выбор, которого не существует.
   function syncMode() {
-    var sem = state.mode === "sem";
-    var t = el.modeToggle;
-    if (t) {
-      t.textContent = sem ? "✨" : "Аа";
-      t.classList.toggle("search__toggle--name", !sem);
-      t.title = sem
-        ? "Сейчас: по описанию. Нажмите — искать по названию файла"
-        : "Сейчас: по названию. Нажмите — искать по описанию";
-      t.setAttribute("aria-label", t.title);
-      // смысловой режим недоступен — переключаться некуда
-      t.disabled = !state.searchReady;
-    }
-    // В режиме «по смыслу» с автопоиском лупа справа не нужна — поиск идёт сам
-    // по паузе, а Enter отправляет форму. Прячем её и отдаём место полю ввода.
-    // Но если пользователь выбрал «искать только по кнопке», лупа — единственный
-    // способ запуска, поэтому в этом случае она остаётся.
-    var needGo = state.mode !== "sem" || state.searchMode === "button";
+    // В режиме «только по кнопке» лупа — единственный способ запуска.
+    var needGo = state.searchMode === "button";
     if (el.searchGo) {
       el.searchGo.hidden = !needGo;
       el.searchGo.disabled = false;
-      el.searchGo.classList.toggle("search__go--main", state.searchMode === "button");
+      el.searchGo.classList.toggle("search__go--main", needGo);
     }
     var field = el.search.parentNode;
     if (field && field.classList) {
       field.classList.toggle("search__field--sem", !needGo);
     }
-    if (sem) {
-      el.search.placeholder = state.searchReady
-        ? "Опишите, что на фото…"
-        : "Поиск по описанию недоступен — нажмите ✨";
-    } else {
-      el.search.placeholder = "Имя файла или имя человека";
-    }
-  }
-
-  function setMode(mode) {
-    if (mode === state.mode) { return; }
-    if (mode === "sem" && !state.searchReady) { return; }
-    state.mode = mode;
-    syncMode();
-    // смена режима — сразу пересчёт, без ожидания паузы
-    if (state.q || el.search.value.trim()) {
-      state.q = el.search.value.trim();
-      refreshAll();
-    } else {
-      el.search.focus();
-    }
-  }
-
-  if (el.modeToggle) {
-    el.modeToggle.addEventListener("click", function () {
-      setMode(state.mode === "sem" ? "name" : "sem");
-    });
+    el.search.placeholder = state.searchReady
+      ? "Имя человека или описание фото…"
+      : "Имя файла или имя человека";
   }
 
   el.more.addEventListener("click", function () { loadPhotos(false); });
@@ -954,8 +919,6 @@
     var parts = [];
     if (state.dir) { parts.push("dir=" + encodeURIComponent(state.dir)); }
     if (state.q) { parts.push("q=" + encodeURIComponent(state.q)); }
-    // режим в URL только если он не по умолчанию — чтобы ссылки жили долго
-    if (state.q && state.mode !== "sem") { parts.push("mode=name"); }
     if (state.year) { parts.push("year=" + state.year); }
     if (state.month) { parts.push("month=" + state.month); }
     var next = parts.length ? "#" + parts.join("&") : "";
@@ -970,7 +933,6 @@
     state.q = h.q || "";
     state.year = h.year || "";
     state.month = h.month || "";
-    state.mode = h.mode === "name" ? "name" : "sem";
     el.search.value = state.q;
   }
 
@@ -1050,14 +1012,10 @@
     state.searchReady = !!d.search;
     state.searchMode = d.search_mode === "button" ? "button" : "auto";
     if (d.search_delay_ms != null) { setSearchDelay(d.search_delay_ms); }
-    // смысловой поиск может быть недоступен — тогда сразу встаём в именной,
-    // чтобы поле было живым и подсказка не врала
-    if (!state.searchReady) { state.mode = "name"; }
     syncMode();
   }).catch(function () {
     state.searchReady = false;
     state.searchMode = "auto";
-    state.mode = "name";
     syncMode();
   });
 
