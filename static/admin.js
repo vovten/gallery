@@ -10,7 +10,9 @@
     newuser: document.getElementById("newuser"),
     delayInput: document.getElementById("delayInput"),
     delaySave: document.getElementById("delaySave"),
-    delayHint: document.getElementById("delayHint")
+    delayHint: document.getElementById("delayHint"),
+    hideDocs: document.getElementById("hideDocs"),
+    hideDocsHint: document.getElementById("hideDocsHint")
   };
 
   var state = {
@@ -77,8 +79,29 @@
       el.delayHint.textContent =
         "Сколько ждать после последней буквы. Допустимо " + d.min + "–" + d.max +
         " мс. Действует на всех.";
+      el.hideDocs.checked = !!d.hide_documents;
+      var hidden = (d.docs_flagged && d.docs_flagged.hidden) || 0;
+      el.hideDocsHint.textContent = hidden
+        ? "Сканы, фото бумаг, квитанции, схемы. Сейчас распознано " + hidden +
+          " фото. Действует на всех."
+        : "Сканы, фото бумаг, квитанции, схемы. Действует на всех.";
     }).catch(function (e) { toast(e.message, "err"); });
   }
+
+  el.hideDocs.addEventListener("change", function () {
+    var on = el.hideDocs.checked;
+    el.hideDocs.disabled = true;
+    post("/api/admin/settings", { hide_documents: on })
+      .then(function (d) {
+        el.hideDocs.checked = !!d.hide_documents;
+        toast(d.hide_documents ? "Документы скрыты" : "Документы показываются");
+      })
+      .catch(function (e) {
+        el.hideDocs.checked = !on;
+        toast(e.message, "err");
+      })
+      .then(function () { el.hideDocs.disabled = false; });
+  });
 
   el.delaySave.addEventListener("click", function () {
     var v = parseInt(el.delayInput.value, 10);

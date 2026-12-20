@@ -146,6 +146,15 @@ def init_db():
                    value TEXT NOT NULL
                )"""
         )
+        # Оценки «это документ/скан/схема». Считаются офлайн (на хосте),
+        # сюда только импортируются: в контейнере нет ни numpy, ни torch.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS doc_flags (
+                   photo_id INTEGER PRIMARY KEY,
+                   score REAL NOT NULL
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_flags_score ON doc_flags(score)")
         conn.commit()
     with db() as conn:
         auth.init_auth(conn)
@@ -177,6 +186,63 @@ def search_delay_ms(conn):
     except (TypeError, ValueError):
         return DEFAULT_SEARCH_DELAY_MS
     return max(SEARCH_DELAY_MIN, min(SEARCH_DELAY_MAX, val))
+
+
+DOC_THRESHOLD = 0.90
+DOCS_FLAG = {"on": None, "ts": 0.0}
+
+
+def docs_hidden():
+    """Включена ли настройка «скрывать документы» (кэш 30 с, чтобы не лезть в БД)."""
+    now = time.time()
+    if DOCS_FLAG["on"] is not None and now - DOCS_FLAG["ts"] < 30:
+        return DOCS_FLAG["on"]
+    try:
+        with db() as conn:
+            raw = str(get_setting(conn, "hide_documents", "0")).strip().lower()
+        on = raw in ("1", "true", "yes", "on")
+    except sqlite3.Error:
+        on = False
+    DOCS_FLAG["on"] = on
+    DOCS_FLAG["ts"] = now
+    return on
+
+
+def doc_sql():
+    """SQL-фильтр документов: (clause, params) или (None, []) если настройка выключена."""
+    if not docs_hidden():
+        return None, []
+    return ("id NOT IN (SELECT photo_id FROM doc_flags WHERE score >= ?)", [DOC_THRESHOLD])
+
+
+def access_sql(user):
+    """Права + скрытие документов одним куском: (clause, params) или (None, []).
+
+    None означает «нельзя показать ничего» (нет прав).
+    """
+    clause, params = visible_sql(user)
+    if clause is None:
+        return None, []
+    doc, docparams = doc_sql()
+    if doc:
+        clause = "(" + clause + ") AND " + doc
+        params = list(params) + docparams
+    return clause, params
+
+
+def doc_hidden_path(real):
+    """Скрыт ли конкретный файл как документ (защита прямых ссылок на /img/)."""
+    if not docs_hidden():
+        return False
+    try:
+        with db() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM photos p JOIN doc_flags d ON d.photo_id = p.id"
+                " WHERE p.path = ? AND d.score >= ? LIMIT 1",
+                (real, DOC_THRESHOLD)).fetchone()
+        return row is not None
+    except sqlite3.Error:
+        return False
 
 
 def user_roots(user):
@@ -616,7 +682,8 @@ class Handler(BaseHTTPRequestHandler):
                              "all_roots": ROOTS, "can_scan": user["is_admin"],
                              "search": self._search_alive(),
                              "search_mode": user.get("search_mode", "auto"),
-                             "search_delay_ms": delay})
+                             "search_delay_ms": delay,
+                             "hide_documents": docs_hidden()})
         elif path == "/api/scan":
             self._json(200, dict(SCAN, total=self._total(user), roots=user_roots(user),
                                  all_roots=ROOTS))
@@ -809,12 +876,38 @@ class Handler(BaseHTTPRequestHandler):
         """Глобальные настройки — правит только админ, действуют на всех."""
         if self.command == "GET":
             with db() as conn:
-                self._json(200, {"search_delay_ms": search_delay_ms(conn),
-                                 "min": SEARCH_DELAY_MIN,
-                                 "max": SEARCH_DELAY_MAX})
+                self._json(200, {
+                    "search_delay_ms": search_delay_ms(conn),
+                    "min": SEARCH_DELAY_MIN,
+                    "max": SEARCH_DELAY_MAX,
+                    "hide_documents": docs_hidden(),
+                    "docs_threshold": DOC_THRESHOLD,
+                    "docs_flagged": self._docs_flagged(conn),
+                })
             return
         data = self._read_json() or {}
+
+        # Скрытие документов — булев флаг, можно менять отдельно от задержки.
+        if "hide_documents" in data:
+            raw = data.get("hide_documents")
+            if isinstance(raw, str):
+                on = raw.strip().lower() in ("1", "true", "yes", "on")
+            else:
+                on = bool(raw)
+            with db() as conn:
+                set_setting(conn, "hide_documents", "1" if on else "0")
+            DOCS_FLAG["on"] = None
+            DOCS_FLAG["ts"] = 0.0
+            FOLDER_CACHE["data"].clear()
+            FOLDER_CACHE["ts"] = 0.0
+
         raw = data.get("search_delay_ms")
+        if raw is None:
+            if "hide_documents" in data:
+                self._json(200, {"ok": True, "hide_documents": docs_hidden()})
+            else:
+                self._json(400, {"error": "нечего сохранять"})
+            return
         try:
             val = int(raw)
         except (TypeError, ValueError):
@@ -826,7 +919,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         with db() as conn:
             set_setting(conn, "search_delay_ms", val)
-        self._json(200, {"ok": True, "search_delay_ms": val})
+        self._json(200, {"ok": True, "search_delay_ms": val,
+                         "hide_documents": docs_hidden()})
+
+    @staticmethod
+    def _docs_flagged(conn):
+        """Сколько фото помечено как документы и сколько из них реально скрывается."""
+        try:
+            total = conn.execute(
+                "SELECT COUNT(*) FROM doc_flags WHERE score >= ?",
+                (DOC_THRESHOLD,)).fetchone()[0]
+        except sqlite3.Error:
+            return {"hidden": 0, "threshold": DOC_THRESHOLD}
+        return {"hidden": total, "threshold": DOC_THRESHOLD}
 
     def _admin_users(self, path, self_user):
         data = self._read_json() or {}
@@ -878,7 +983,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- implementations
     def _total(self, user=None):
-        clause, params = visible_sql(user)
+        clause, params = access_sql(user)
         if clause is None:
             return 0
         with db() as conn:
@@ -886,7 +991,7 @@ class Handler(BaseHTTPRequestHandler):
                                 params).fetchone()[0]
 
     def _stats(self, user):
-        clause, params = visible_sql(user)
+        clause, params = access_sql(user)
         if clause is None:
             return {"photos": 0, "bytes": 0, "human_bytes": human_size(0),
                     "roots": [], "cache_bytes": dir_size(CACHE_DIR),
@@ -938,10 +1043,13 @@ class Handler(BaseHTTPRequestHandler):
                 for name in subs:
                     full = os.path.join(base, name)
                     pattern = like_prefix(full) + "/%"
-                    cnt = conn.execute(
-                        "SELECT COUNT(*) FROM photos WHERE path LIKE ? ESCAPE '\\'",
-                        (pattern,),
-                    ).fetchone()[0]
+                    sql = "SELECT COUNT(*) FROM photos WHERE path LIKE ? ESCAPE '\\'"
+                    cnt_params = [pattern]
+                    doc, docparams = doc_sql()
+                    if doc:
+                        sql += " AND " + doc
+                        cnt_params += docparams
+                    cnt = conn.execute(sql, cnt_params).fetchone()[0]
                     if cnt:
                         entries.append({"name": name, "path": full, "count": cnt})
         result = {"parent": parent, "folders": entries}
@@ -1002,11 +1110,11 @@ class Handler(BaseHTTPRequestHandler):
             return {"enabled": True, "total": 0, "photos": [],
                     "top1": payload.get("top1")}
 
-        vis, vparams = visible_sql(user)
+        vis, vparams = access_sql(user)
         if vis is None:
             return {"enabled": True, "total": 0, "photos": []}
 
-        # фильтр прав и папки — на стороне галереи, сервис о правах не знает
+        # фильтр прав, документов и папки — на стороне галереи
         where, params = [vis], list(vparams)
         dir_filter = query.get("dir", [""])[0]
         if dir_filter:
@@ -1048,8 +1156,8 @@ class Handler(BaseHTTPRequestHandler):
         }
 
     def _filters(self, query, user):
-        """Общие фильтры: права + папка + поиск. (where, params) или (None, None)."""
-        vis, vparams = visible_sql(user)
+        """Общие фильтры: права + документы + папка + поиск. (where, params) или (None, None)."""
+        vis, vparams = access_sql(user)
         if vis is None:
             return None, None
         where, params = [vis], list(vparams)
@@ -1161,6 +1269,10 @@ class Handler(BaseHTTPRequestHandler):
         if not real or not os.path.isfile(real) or not allowed_path(real, user):
             self._json(404, {"error": "not found"})
             return
+        if doc_hidden_path(real):
+            # Скрытый документ не отдаём даже по прямому пути.
+            self._json(404, {"error": "not found"})
+            return
         if path.startswith("/img/full/"):
             self._serve_file(real)
             return
@@ -1265,6 +1377,9 @@ class Handler(BaseHTTPRequestHandler):
         raw = (data.get("p") or "").strip()
         real = safe_path(raw)
         if not real or not os.path.isfile(real) or not allowed_path(real, user):
+            self._json(404, {"error": "not found"})
+            return
+        if doc_hidden_path(real):
             self._json(404, {"error": "not found"})
             return
         token = secrets.token_urlsafe(18)
