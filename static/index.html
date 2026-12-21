@@ -12,11 +12,55 @@
       <span class="brand__logo" aria-hidden="true">📷</span>
       <span class="brand__name">Фотографии</span>
     </div>
-    <button id="foldersToggle" class="btn btn--ghost foldersBtn" type="button"
-            aria-expanded="false" aria-controls="folders" title="Показать папки (Ctrl+B)">
-      <span class="foldersBtn__icon" aria-hidden="true">📁</span>
-      <span class="foldersBtn__chev" aria-hidden="true">‹</span>
-    </button>
+    <div class="sortwrap" id="sortWrap">
+      <button id="sortBtn" class="btn btn--ghost iconbtn" type="button"
+              aria-haspopup="true" aria-expanded="false"
+              title="Сортировка: сначала новые">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true">
+          <path d="m21 16-4 4-4-4"/><path d="M17 20V4"/>
+          <path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>
+        </svg>
+      </button>
+      <div id="sortMenu" class="menu" role="menu" hidden>
+        <button class="menu__item" type="button" role="menuitem" data-sort="taken_desc">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m15 18 3 3v-6"/><path d="M16 2v3"/><path d="m18 21 3-3"/>
+            <path d="M21 12.343V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7.37"/>
+            <path d="M3 9h18"/><path d="M8 2v3"/>
+          </svg>
+          <span>Сначала новые</span>
+        </button>
+        <button class="menu__item" type="button" role="menuitem" data-sort="taken_asc">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m15 18-3-3 3-3"/><path d="M16 2v3"/><path d="M18 21v-6"/>
+            <path d="M21 12.343V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7"/>
+            <path d="M3 9h18"/><path d="M8 2v3"/>
+          </svg>
+          <span>Сначала старые</span>
+        </button>
+        <button class="menu__item" type="button" role="menuitem" data-sort="name_asc">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="M20 8h-5"/>
+            <path d="M15 10V6.5a2.5 2.5 0 0 1 5 0V10"/><path d="M15 14h5l-5 6h5"/>
+          </svg>
+          <span>По имени</span>
+        </button>
+        <button class="menu__item" type="button" role="menuitem" data-sort="size_desc">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m3 16 4 4 4-4"/><path d="M7 20V4"/>
+            <rect x="15" y="4" width="4" height="6" ry="2"/>
+            <path d="M17 20v-6h-2"/><path d="M15 20h4"/>
+          </svg>
+          <span>По размеру</span>
+        </button>
+      </div>
+    </div>
     <form id="searchForm" class="search" autocomplete="off">
       <div class="search__field">
         <input id="search" class="search__input" type="search"
@@ -26,55 +70,11 @@
       </div>
     </form>
     <div class="topbar__right">
-      <div class="sortwrap" id="sortWrap">
-        <button id="sortBtn" class="btn btn--ghost iconbtn" type="button"
-                aria-haspopup="true" aria-expanded="false"
-                title="Сортировка: сначала новые">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
-               aria-hidden="true">
-            <path d="m21 16-4 4-4-4"/><path d="M17 20V4"/>
-            <path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>
-          </svg>
-        </button>
-        <div id="sortMenu" class="menu" role="menu" hidden>
-          <button class="menu__item" type="button" role="menuitem" data-sort="taken_desc">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m15 18 3 3v-6"/><path d="M16 2v3"/><path d="m18 21 3-3"/>
-              <path d="M21 12.343V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7.37"/>
-              <path d="M3 9h18"/><path d="M8 2v3"/>
-            </svg>
-            <span>Сначала новые</span>
-          </button>
-          <button class="menu__item" type="button" role="menuitem" data-sort="taken_asc">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m15 18-3-3 3-3"/><path d="M16 2v3"/><path d="M18 21v-6"/>
-              <path d="M21 12.343V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7"/>
-              <path d="M3 9h18"/><path d="M8 2v3"/>
-            </svg>
-            <span>Сначала старые</span>
-          </button>
-          <button class="menu__item" type="button" role="menuitem" data-sort="name_asc">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="M20 8h-5"/>
-              <path d="M15 10V6.5a2.5 2.5 0 0 1 5 0V10"/><path d="M15 14h5l-5 6h5"/>
-            </svg>
-            <span>По имени</span>
-          </button>
-          <button class="menu__item" type="button" role="menuitem" data-sort="size_desc">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m3 16 4 4 4-4"/><path d="M7 20V4"/>
-              <rect x="15" y="4" width="4" height="6" ry="2"/>
-              <path d="M17 20v-6h-2"/><path d="M15 20h4"/>
-            </svg>
-            <span>По размеру</span>
-          </button>
-        </div>
-      </div>
+      <button id="foldersToggle" class="btn btn--ghost foldersBtn" type="button"
+              aria-expanded="false" aria-controls="folders" title="Показать папки (Ctrl+B)">
+        <span class="foldersBtn__icon" aria-hidden="true">📁</span>
+        <span class="foldersBtn__chev" aria-hidden="true">‹</span>
+      </button>
       <button id="rescan" class="btn btn--ghost" title="Пересканировать" hidden>↻</button>
       <button id="prefs" class="btn btn--ghost" title="Настройки">⚙</button>
       <a id="adminlink" class="btn btn--ghost" href="/admin" title="Пользователи" hidden>👥</a>

@@ -173,11 +173,11 @@ body { display: flex; flex-direction: column; }
 .icon { width: 20px; height: 20px; display: block; }
 
 /* Меню сортировки */
-.sortwrap { position: relative; }
+.sortwrap { position: relative; flex: 0 0 auto; }
 .menu {
   position: absolute;
   top: calc(100% + 6px);
-  right: 0;
+  left: 0;
   z-index: 40;
   min-width: 190px;
   padding: 6px;
@@ -243,7 +243,7 @@ body.folders-collapsed .folderbar { display: none; }
   flex: 0 0 auto;
 }
 
-/* кнопка-папка в шапке, рядом с логотипом */
+/* кнопка-папка в шапке, в правой группе пиктограмм */
 .foldersBtn {
   display: inline-flex;
   align-items: center;
