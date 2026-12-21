@@ -21,6 +21,9 @@
     prefsAutoHint: document.getElementById("prefsAutoHint"),
     prefsSave: document.getElementById("prefsSave"),
     sort: document.getElementById("sort"),
+    sortWrap: document.getElementById("sortWrap"),
+    sortBtn: document.getElementById("sortBtn"),
+    sortMenu: document.getElementById("sortMenu"),
     rescan: document.getElementById("rescan"),
     more: document.getElementById("more"),
     scanbar: document.getElementById("scanbar"),
@@ -452,7 +455,7 @@
     }
     if (state.month) { url += "&month=" + encodeURIComponent(state.month); }
 
-    el.sort.hidden = useSem;
+    el.sortWrap.hidden = useSem;
 
     api(url).then(function (data) {
       state.total = data.total;
@@ -848,9 +851,59 @@
 
   el.search.addEventListener("input", scheduleSearch);
 
-  el.sort.addEventListener("change", function () {
-    state.sort = el.sort.value;
+  /* ------------------------------------------------------- меню сортировки */
+  // Выпадающий список заменён пиктограммой: длинное поле съедало место в
+  // верхней панели, из-за чего строка переносилась. Подписи остались в меню —
+  // так выбор понятен, а места в шапке больше нет.
+  var SORT_LABELS = {
+    taken_desc: "сначала новые",
+    taken_asc: "сначала старые",
+    name_asc: "по имени",
+    size_desc: "по размеру"
+  };
+
+  function syncSort() {
+    var label = SORT_LABELS[state.sort] || "";
+    el.sortBtn.title = "Сортировка: " + label;
+    var items = el.sortMenu.querySelectorAll(".menu__item");
+    for (var i = 0; i < items.length; i++) {
+      var on = items[i].getAttribute("data-sort") === state.sort;
+      items[i].classList.toggle("menu__item--on", on);
+    }
+  }
+
+  function closeSort() {
+    el.sortMenu.hidden = true;
+    el.sortBtn.setAttribute("aria-expanded", "false");
+  }
+
+  el.sortBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    var open = el.sortMenu.hidden;
+    el.sortMenu.hidden = !open;
+    el.sortBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) { syncSort(); }
+  });
+
+  el.sortMenu.addEventListener("click", function (e) {
+    var item = e.target.closest ? e.target.closest(".menu__item") : null;
+    if (!item) { return; }
+    var val = item.getAttribute("data-sort");
+    closeSort();
+    if (val === state.sort) { return; }
+    state.sort = val;
+    syncSort();
     loadPhotos(true);
+  });
+
+  document.addEventListener("click", function (e) {
+    if (el.sortMenu.hidden) { return; }
+    if (el.sortWrap.contains(e.target)) { return; }
+    closeSort();
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !el.sortMenu.hidden) { closeSort(); }
   });
 
   /* ---------------------------------------------------------- строка поиска */
@@ -1039,6 +1092,7 @@
   });
 
   applyHash();
+  syncSort();
   initFoldersBar();
   loadFolders();
   loadTimeline();

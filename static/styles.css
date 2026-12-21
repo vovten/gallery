@@ -163,6 +163,52 @@ body { display: flex; flex-direction: column; }
 .btn:hover { border-color: var(--accent); }
 .btn--ghost { padding: 8px 12px; font-size: 16px; line-height: 1; }
 
+/* Пиктограммы верхней панели: одна высота, без «прыжков» строки */
+.iconbtn {
+  padding: 6px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.icon { width: 20px; height: 20px; display: block; }
+
+/* Меню сортировки */
+.sortwrap { position: relative; }
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 190px;
+  padding: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .45);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.menu[hidden] { display: none; }
+.menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+}
+.menu__item:hover { background: rgba(255, 255, 255, .07); }
+.menu__item--on { color: var(--accent); }
+.menu__item .icon { width: 18px; height: 18px; flex: 0 0 auto; }
+
 /* --------------------------------------------------------------- scanbar */
 .scanbar {
   background: #16202e;
