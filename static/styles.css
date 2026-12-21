@@ -39,6 +39,9 @@ body { display: flex; flex-direction: column; }
 .brand__logo { font-size: 20px; }
 .brand__name { letter-spacing: -0.01em; white-space: nowrap; }
 
+/* левая группа пиктограмм: сортировка и папки идут вплотную друг за другом */
+.bargroup { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+
 .search { flex: 1 1 auto; max-width: 560px; display: flex; gap: 6px; align-items: center; }
 
 /* поле с крошечной тыкалкой режима внутри слева */
