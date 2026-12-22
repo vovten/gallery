@@ -153,6 +153,11 @@
   });
 
   el.newuser.addEventListener("click", function () {
+    // Панели «Люди на фото» и «Мусор» прячут редактор целиком. Если их не
+    // закрыть, форма нового пользователя создаётся, но остаётся невидимой —
+    // снаружи это выглядит как «кнопка не работает».
+    state.faces = false;
+    state.trash = false;
     state.creating = true;
     state.selected = null;
     state.checked = {};
@@ -541,6 +546,8 @@
         b.appendChild(off);
       }
       b.addEventListener("click", function () {
+        state.faces = false;
+        state.trash = false;
         state.creating = false;
         state.selected = u.id;
         state.checked = {};
