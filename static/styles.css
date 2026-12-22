@@ -671,6 +671,69 @@ body:not(.folders-collapsed) .foldersBtn { border-color: var(--accent); color: v
 .share__foot { display: flex; gap: 8px; flex-wrap: wrap; }
 .share__foot .btn { flex: 1 1 auto; }
 
+/* ------------------------------------------- удаление фото (только админ) */
+.lb__icon--danger { border-color: rgba(255, 110, 110, .38); color: #ff9090; }
+.lb__icon--danger:hover {
+  background: rgba(210, 55, 55, .34);
+  border-color: rgba(255, 110, 110, .72);
+}
+
+.confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, .78);
+}
+.confirm[hidden] { display: none; }
+
+.confirm__card {
+  width: 100%;
+  max-width: 380px;
+  background: #171b25;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 14px;
+  padding: 20px;
+  box-sizing: border-box;
+  color: #e7ecf5;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .7);
+}
+.confirm__title { font-size: 16px; font-weight: 600; margin-bottom: 10px; }
+.confirm__text {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: #cfd6e4;
+  word-break: break-all;
+}
+.confirm__warn {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #ffd9a8;
+  background: rgba(226, 150, 40, .14);
+  border: 1px solid rgba(226, 150, 40, .32);
+}
+.confirm__warn[hidden] { display: none; }
+.confirm__hint {
+  margin-top: 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #cfd6e4;
+}
+.confirm__hint:empty { display: none; }
+.confirm__hint--err { color: #ff9b9b; }
+.confirm__btns { display: flex; gap: 10px; margin-top: 16px; }
+.confirm__btns .btn { flex: 1 1 0; padding: 10px 0; }
+.btn--danger { background: #c0392b; border-color: #d9483a; color: #fff; }
+.btn--danger:hover { background: #d14233; border-color: #ea5b4c; }
+.btn--danger:disabled { opacity: .6; cursor: default; }
+
 /* ------------------------------------------------------------- responsive */
 @media (max-width: 760px) {
   .topbar { flex-wrap: wrap; gap: 10px; padding: 9px 12px; }

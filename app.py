@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Photo gallery: indexes image trees, serves thumbnails and originals."""
+import errno
 import hashlib
 import html as html_mod
 import io
@@ -7,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import threading
 import time
@@ -44,6 +46,9 @@ PREVIEW_SIZE = int(os.environ.get("PREVIEW_SIZE", "1600"))
 TV_THUMB_SIZE = int(os.environ.get("TV_THUMB_SIZE", "480"))
 TV_FULL_SIZE = int(os.environ.get("TV_FULL_SIZE", "1920"))
 PORT = int(os.environ.get("PORT", "80"))
+# Корзина ручного удаления. Лежит вне фото-корней, чтобы сканер её не видел,
+# но на том же томе, что и /data — тогда перенос это rename, а не копия 40 МБ.
+TRASH_DIR = os.environ.get("PHOTO_TRASH", "/data/trash")
 
 # --- семантический поиск -----------------------------------------------------
 # Отдельный сервис на хосте считает текстовый вектор (SigLIP 2). Здесь его
@@ -1087,6 +1092,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_face_merge(user)
+        elif path == "/api/admin/photo/delete":
+            if not self._admin_guard(user):
+                return
+            self._admin_photo_delete(user)
         else:
             self._json(404, {"error": "not found"})
 
@@ -1479,6 +1488,71 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"ok": True, "id": pid, "label": label,
                          "score": score[0] if score else None,
                          "counts": counts})
+
+    def _admin_photo_delete(self, user):
+        """Удалить фотографию с сервера.
+
+        Файл не стирается безвозвратно: он уезжает в PHOTO_TRASH/<дата>/, а из
+        базы запись убирается. Так ошибку админа всегда можно откатить — файл
+        на месте, достаточно вернуть его в корень и пересканировать.
+        """
+        data = self._read_json()
+        if not isinstance(data, dict):
+            self._json(400, {"error": "нужен JSON с полем id"})
+            return
+        try:
+            pid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужен id фотографии"})
+            return
+        with db() as conn:
+            row = conn.execute("SELECT id, path, name, size FROM photos WHERE id = ?",
+                               (pid,)).fetchone()
+        if row is None:
+            self._json(404, {"error": "фотография не найдена"})
+            return
+        src = row["path"]
+        real = os.path.realpath(src)
+        # Только внутри фото-корней и только обычный файл, не симлинк.
+        if not valid_root_path(real) or os.path.islink(src):
+            self._json(403, {"error": "файл вне разрешённых корней"})
+            return
+        moved, missing = None, not os.path.exists(real)
+        if not missing:
+            if not os.path.isfile(real):
+                self._json(409, {"error": "это не обычный файл"})
+                return
+            dest_dir = os.path.join(TRASH_DIR, datetime.now().strftime("%Y-%m-%d"))
+            dest = os.path.join(dest_dir, "%d_%s" % (pid, os.path.basename(real)))
+            try:
+                os.makedirs(dest_dir, exist_ok=True)
+                stem, ext = os.path.splitext(dest)
+                n = 1
+                while os.path.exists(dest):
+                    dest = "%s-%d%s" % (stem, n, ext)
+                    n += 1
+                try:
+                    os.replace(src, dest)
+                except OSError as exc:
+                    if exc.errno != errno.EXDEV:
+                        raise
+                    shutil.copy2(src, dest)
+                    os.unlink(src)
+                moved = dest
+            except PermissionError:
+                self._json(500, {"error": "нет прав на запись: фото-корни смонтированы "
+                                          "только для чтения"})
+                return
+            except OSError as exc:
+                self._json(500, {"error": "не удалось удалить файл: %s" % str(exc)[:150]})
+                return
+        with db() as conn:
+            conn.execute("DELETE FROM photos WHERE id = ?", (pid,))
+            for table in ("doc_flags", "trash_flags", "doc_label"):
+                conn.execute("DELETE FROM %s WHERE photo_id = ?" % table, (pid,))
+        FOLDER_CACHE["ts"] = 0.0
+        self._json(200, {"ok": True, "id": pid, "name": row["name"],
+                         "trashed": moved, "missing": missing})
 
     def _admin_faces(self, query, user):
         """Список кластеров лиц: обложка, размер, имя.

@@ -37,6 +37,13 @@
     lbPrev: document.getElementById("lbPrev"),
     lbNext: document.getElementById("lbNext"),
     lbShare: document.getElementById("lbShare"),
+    lbDelete: document.getElementById("lbDelete"),
+    confirm: document.getElementById("confirm"),
+    confirmText: document.getElementById("confirmText"),
+    confirmWarn: document.getElementById("confirmWarn"),
+    confirmHint: document.getElementById("confirmHint"),
+    confirmYes: document.getElementById("confirmYes"),
+    confirmNo: document.getElementById("confirmNo"),
     share: document.getElementById("share"),
     shareCard: document.querySelector(".share__card"),
     shareClose: document.getElementById("shareClose"),
@@ -69,7 +76,8 @@
     // Поиск теперь один: сервер сам различает имя человека и описание кадра.
     // mode остаётся только чтобы помнить, что искать можно (searchReady).
     searchReady: false,   // сервис смыслового поиска доступен
-    searchMode: "auto"    // персональная настройка: auto | button
+    searchMode: "auto",   // персональная настройка: auto | button
+    isAdmin: false        // админу в просмотре доступна кнопка удаления
   };
 
   var MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
@@ -580,6 +588,86 @@
     closeShare();
   }
 
+  /* ------------------------------------------ удаление фото (только админ) */
+  var delTarget = null;
+
+  function openConfirmDelete() {
+    if (!state.isAdmin) { return; }
+    var idx = parseInt(el.lightbox.dataset.index || "0", 10);
+    var item = state.items[idx];
+    if (!item) { return; }
+    delTarget = item;
+    el.confirmText.textContent = item.name;
+    // Файлы из папки TerraSync живут ещё и на телефоне — там они тоже исчезнут.
+    var synced = /\/sync(\/|$)/.test(item.path);
+    el.confirmWarn.hidden = !synced;
+    el.confirmWarn.textContent = synced
+      ? "Файл лежит в папке синхронизации — с телефона он тоже исчезнет."
+      : "";
+    el.confirmHint.className = "confirm__hint";
+    el.confirmHint.textContent = "";
+    el.confirmYes.disabled = false;
+    el.confirm.hidden = false;
+    el.confirmYes.focus();
+  }
+
+  function closeConfirm() {
+    el.confirm.hidden = true;
+    delTarget = null;
+  }
+
+  function removeItemLocally(id) {
+    var idx = -1;
+    for (var i = 0; i < state.items.length; i++) {
+      if (state.items[i].id === id) { idx = i; break; }
+    }
+    if (idx < 0) { return -1; }
+    state.items.splice(idx, 1);
+    state.total = Math.max(0, state.total - 1);
+    el.grid.textContent = "";
+    state.items.forEach(function (p, i) { appendTile(p, i); });
+    el.more.hidden = state.items.length >= state.total;
+    if (!state.q) {
+      el.status.textContent = state.total
+        ? "Найдено: " + state.total + " · показано " + state.items.length
+        : "Ничего не найдено";
+    }
+    return idx;
+  }
+
+  function deleteConfirmed() {
+    var item = delTarget;
+    if (!item) { closeConfirm(); return; }
+    el.confirmYes.disabled = true;
+    el.confirmHint.className = "confirm__hint";
+    el.confirmHint.textContent = "Удаляю…";
+    fetch("/api/admin/photo/delete", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: item.id })
+    }).then(function (r) {
+      return r.json().then(function (d) {
+        if (!r.ok) { throw new Error((d && d.error) || ("HTTP " + r.status)); }
+        return d;
+      });
+    }).then(function () {
+      var idx = removeItemLocally(item.id);
+      closeConfirm();
+      if (state.items.length) {
+        showLightbox(Math.min(idx < 0 ? 0 : idx, state.items.length - 1));
+      } else {
+        closeLightbox();
+      }
+      loadFolders();
+      loadTimeline();
+    }).catch(function (e) {
+      el.confirmYes.disabled = false;
+      el.confirmHint.className = "confirm__hint confirm__hint--err";
+      el.confirmHint.textContent = "Не удалось удалить: " + e.message;
+    });
+  }
+
   /* --------------------------------------------------------------- share */
   var shareState = { url: "", token: "", item: null };
 
@@ -963,7 +1051,18 @@
     if (e.target === el.lightbox) { closeLightbox(); }
   });
 
+  el.lbDelete.addEventListener("click", openConfirmDelete);
+  el.confirmNo.addEventListener("click", closeConfirm);
+  el.confirmYes.addEventListener("click", deleteConfirmed);
+  el.confirm.addEventListener("click", function (e) {
+    if (e.target === el.confirm) { closeConfirm(); }
+  });
+
   document.addEventListener("keydown", function (e) {
+    if (!el.confirm.hidden) {
+      if (e.key === "Escape") { closeConfirm(); }
+      return;
+    }
     if (!el.share.hidden) {
       if (e.key === "Escape") { closeShare(); }
       return;
@@ -1077,8 +1176,10 @@
     if (d.user) {
       el.whoami.textContent = d.user.username;
       if (d.user.is_admin) {
+        state.isAdmin = true;
         el.adminlink.hidden = false;
         el.rescan.hidden = false;
+        el.lbDelete.hidden = false;
       }
     }
     state.searchReady = !!d.search;
