@@ -40,7 +40,6 @@
     lbDelete: document.getElementById("lbDelete"),
     confirm: document.getElementById("confirm"),
     confirmText: document.getElementById("confirmText"),
-    confirmWarn: document.getElementById("confirmWarn"),
     confirmHint: document.getElementById("confirmHint"),
     confirmYes: document.getElementById("confirmYes"),
     confirmNo: document.getElementById("confirmNo"),
@@ -598,12 +597,6 @@
     if (!item) { return; }
     delTarget = item;
     el.confirmText.textContent = item.name;
-    // Файлы из папки TerraSync живут ещё и на телефоне — там они тоже исчезнут.
-    var synced = /\/sync(\/|$)/.test(item.path);
-    el.confirmWarn.hidden = !synced;
-    el.confirmWarn.textContent = synced
-      ? "Файл лежит в папке синхронизации — с телефона он тоже исчезнет."
-      : "";
     el.confirmHint.className = "confirm__hint";
     el.confirmHint.textContent = "";
     el.confirmYes.disabled = false;

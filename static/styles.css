@@ -709,17 +709,6 @@ body:not(.folders-collapsed) .foldersBtn { border-color: var(--accent); color: v
   color: #cfd6e4;
   word-break: break-all;
 }
-.confirm__warn {
-  margin-top: 10px;
-  padding: 9px 11px;
-  border-radius: 9px;
-  font-size: 12.5px;
-  line-height: 1.4;
-  color: #ffd9a8;
-  background: rgba(226, 150, 40, .14);
-  border: 1px solid rgba(226, 150, 40, .32);
-}
-.confirm__warn[hidden] { display: none; }
 .confirm__hint {
   margin-top: 10px;
   font-size: 12.5px;
