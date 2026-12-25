@@ -36,7 +36,21 @@ body { display: flex; flex-direction: column; }
 }
 
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 600; }
-.brand__logo { font-size: 20px; }
+.brand__logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  color: var(--text);
+  cursor: pointer;
+}
+.brand__logo:hover { background: rgba(255, 255, 255, .08); color: var(--accent); }
+.brand__logo .icon { width: 21px; height: 21px; }
 .brand__name { letter-spacing: -0.01em; white-space: nowrap; }
 
 /* левая группа пиктограмм: сортировка и папки идут вплотную друг за другом */

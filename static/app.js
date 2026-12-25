@@ -13,6 +13,7 @@
     searchForm: document.getElementById("searchForm"),
     searchGo: document.getElementById("searchGo"),
     prefs: document.getElementById("prefs"),
+    homeBtn: document.getElementById("homeBtn"),
     prefsDlg: document.getElementById("prefsDlg"),
     prefsClose: document.getElementById("prefsClose"),
     prefsAuto: document.getElementById("prefsAuto"),
@@ -1189,6 +1190,27 @@
     renderCrumbs();
     loadPhotos(true);
   }
+
+  // Домик в шапке — как кнопка Home в мобильном приложении: сбрасывает всё
+  // к состоянию «свежая лента» (папка, период, поиск, тип, сортировка).
+  function goHome() {
+    var dirty = state.dir || state.q || state.kind || state.year || state.month ||
+      state.sort !== "taken_desc";
+    if (!dirty) { return; }
+    if (searchTimer) { clearTimeout(searchTimer); searchTimer = null; }
+    state.dir = "";
+    state.q = "";
+    state.kind = "";
+    state.year = "";
+    state.month = "";
+    state.sort = "taken_desc";
+    el.search.value = "";
+    syncKindSeg();
+    syncSort();
+    refreshAll();
+  }
+
+  if (el.homeBtn) { el.homeBtn.addEventListener("click", goHome); }
 
   el.logout.addEventListener("click", function () {
     fetch("/api/logout", { method: "POST", credentials: "same-origin" })
