@@ -515,15 +515,45 @@ def is_video(path):
     return os.path.splitext(path)[1].lower() in VID_EXTS
 
 
+def run_timeout(cmd, timeout):
+    """Запустить процесс и вернуть stdout, но НЕ ждать вечно.
+
+    subprocess.run(timeout=…) не спасает, если ребёнок ушёл в D state на диске:
+    kill() отправляет сигнал, а внутренний wait() висит вместе с ним. Здесь
+    таймаут завершает попытку и бросает процесс: забирать его код будет
+    отдельный демон-поток, а сканирование пойдёт дальше.
+    """
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    try:
+        out, _ = p.communicate(timeout=timeout)
+        return out
+    except subprocess.TimeoutExpired:
+        try:
+            p.kill()
+        except OSError:
+            pass
+        threading.Thread(target=p.wait, daemon=True).start()
+        return None
+
+
 def ffprobe_json(path, args):
     """Запускает ffprobe и разбирает JSON. None, если ffprobe нет или он упал."""
     cmd = ["ffprobe", "-v", "error", "-print_format", "json"] + args + [path]
+    out = run_timeout(cmd, 20)
+    if out is None:
+        # Отдельное сообщение: такой файл не перепроверяем каждый скан
+        return {"w": None, "h": None, "dur": None, "taken": None,
+                "err": "ffprobe: таймаут"}
     try:
-        out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                             timeout=30).stdout
-        return json.loads(out.decode("utf-8", "replace") or "{}")
-    except (OSError, ValueError, subprocess.SubprocessError):
+        data = json.loads(out.decode("utf-8", "replace") or "{}")
+    except ValueError:
+        data = None
+    if not data:
         return None
+    return data
 
 
 def probe_video(path):
@@ -534,6 +564,9 @@ def probe_video(path):
     """
     data = ffprobe_json(path, ["-select_streams", "v:0", "-show_entries",
                                "stream=width,height:format=duration:format_tags=creation_time"])
+    # ffprobe_json либо словарь с данными, либо готовый ответ с ошибкой
+    if data and data.get("err"):
+        return data
     if not data:
         return {"w": None, "h": None, "dur": None, "taken": None,
                 "err": "ffprobe: файл не читается"}
@@ -602,12 +635,19 @@ def scan():
             except OSError:
                 continue
             prev = existing.get(path)
-            # файлы с прошлой ошибкой перечитываем всегда — вдруг уже читаются
+            # файлы с прошлой ошибкой перечитываем всегда — вдруг уже читаются,
+            # кроме таймаутов ffprobe: такой файл будет тормозить каждый скан
             if prev and prev[2] is None and prev[0] == st.st_size \
                     and abs(prev[1] - st.st_mtime) < 1.0:
                 continue
+            if prev and (prev[2] or "").startswith("ffprobe: таймаут") \
+                    and prev[0] == st.st_size and abs(prev[1] - st.st_mtime) < 1.0:
+                continue
             root = next((r for r in roots if path.startswith(r + "/")), "")
             rel = os.path.relpath(os.path.dirname(path), root) if root else ""
+            # Коммитим до чтения метаданных: иначе открытая транзакция висит всё
+            # время ffprobe, а админ в это время получает «database is locked».
+            conn.commit()
             meta = read_meta(path)
             if meta.get("err"):
                 SCAN["errors"] += 1
@@ -780,11 +820,7 @@ def render_poster(path, size, st=None):
         data = None
         for args in attempts:
             cmd = ["ffmpeg", "-v", "error", "-nostdin"] + args
-            try:
-                out = subprocess.run(cmd, stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, timeout=120).stdout
-            except (OSError, subprocess.SubprocessError):
-                return None
+            out = run_timeout(cmd, 60)
             if out and len(out) > 200:
                 data = out
                 break
