@@ -112,9 +112,7 @@
       </div>
     </form>
     <div class="topbar__right">
-      <button id="rescan" class="btn btn--ghost" title="Пересканировать" hidden>↻</button>
       <button id="prefs" class="btn btn--ghost" title="Настройки">⚙</button>
-      <a id="adminlink" class="btn btn--ghost" href="/admin" title="Пользователи" hidden>👥</a>
       <span id="whoami" class="whoami"></span>
       <button id="logout" class="btn btn--ghost iconbtn" type="button"
               title="Выйти" aria-label="Выйти">
@@ -213,9 +211,10 @@
   </div>
 
   <div class="share" id="prefsDlg" hidden>
-    <div class="share__card" role="dialog" aria-modal="true" aria-label="Настройки поиска">
+    <div class="share__card" role="dialog" aria-modal="true" aria-label="Настройки">
       <button class="share__close" id="prefsClose" aria-label="Закрыть">✕</button>
-      <div class="share__title">Поиск</div>
+      <div class="share__title">Настройки</div>
+      <div class="prefs__sub">Поиск</div>
       <label class="prefs__opt">
         <input type="radio" name="prefsMode" id="prefsAuto" value="auto">
         <span>
@@ -230,6 +229,11 @@
           <i>или Enter</i>
         </span>
       </label>
+      <div class="prefs__admin" id="adminBox" hidden>
+        <div class="prefs__sub">Администрирование</div>
+        <button class="prefs__row" id="rescan" type="button" hidden>Пересканировать всё</button>
+        <a class="prefs__row" id="adminlink" href="/admin" hidden>Пользователи и права</a>
+      </div>
       <div class="share__hint" id="prefsHint"></div>
       <div class="share__foot">
         <button class="btn btn--primary" id="prefsSave" type="button">Сохранить</button>

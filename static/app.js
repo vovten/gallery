@@ -59,6 +59,7 @@
     shareNative: document.getElementById("shareNative"),
     whoami: document.getElementById("whoami"),
     adminlink: document.getElementById("adminlink"),
+    adminBox: document.getElementById("adminBox"),
     logout: document.getElementById("logout"),
     foldersToggle: document.getElementById("foldersToggle")
   };
@@ -1085,6 +1086,7 @@
     el.rescan.disabled = true;
     fetch("/api/scan", { method: "POST" }).then(function () {
       el.rescan.disabled = false;
+      closePrefs();
       el.scanbar.hidden = false;
       el.scanText.textContent = "Запущено сканирование…";
       pollScan();
@@ -1308,6 +1310,7 @@
       el.whoami.textContent = d.user.username;
       if (d.user.is_admin) {
         state.isAdmin = true;
+        if (el.adminBox) { el.adminBox.hidden = false; }
         el.adminlink.hidden = false;
         el.rescan.hidden = false;
         el.lbDelete.hidden = false;
