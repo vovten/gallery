@@ -32,7 +32,9 @@
     lightbox: document.getElementById("lightbox"),
     lbImg: document.getElementById("lbImg"),
     lbVideo: document.getElementById("lbVideo"),
-    kindSeg: document.getElementById("kindSeg"),
+    kindWrap: document.getElementById("kindWrap"),
+    kindBtn: document.getElementById("kindBtn"),
+    kindMenu: document.getElementById("kindMenu"),
     lbMeta: document.getElementById("lbMeta"),
     lbName: document.getElementById("lbName"),
     lbClose: document.getElementById("lbClose"),
@@ -1029,7 +1031,10 @@
     var open = el.sortMenu.hidden;
     el.sortMenu.hidden = !open;
     el.sortBtn.setAttribute("aria-expanded", open ? "true" : "false");
-    if (open) { syncSort(); }
+    if (open) {
+      syncSort();
+      closeKind();
+    }
   });
 
   el.sortMenu.addEventListener("click", function (e) {
@@ -1237,29 +1242,64 @@
   }
 
   /* ----------------------------------------------------------------- init */
-  // Переключатель «Все · Фото · Видео». Одна из трёх кнопок всегда активна,
-  // выбор уезжает в адресную строку — ссылкой можно поделиться.
+  // Фильтр «что показывать» — воронка в шапке. Раньше это была группа
+  // подписанных кнопок, но три слова в узкой шапке теснили поиск.
+  var KIND_LABELS = { "": "всё", photo: "только фото", video: "только видео" };
+
   function syncKindSeg() {
-    if (!el.kindSeg) { return; }
-    var btns = el.kindSeg.querySelectorAll(".kindseg__btn");
-    for (var i = 0; i < btns.length; i++) {
-      var on = (btns[i].getAttribute("data-kind") || "") === state.kind;
-      btns[i].classList.toggle("is-on", on);
-      btns[i].setAttribute("aria-pressed", on ? "true" : "false");
+    if (!el.kindMenu) { return; }
+    var label = KIND_LABELS[state.kind] || "всё";
+    el.kindBtn.title = "Что показывать: " + label;
+    // Воронка подсвечена, когда включён не «всё»: видно, что лента отфильтрована.
+    el.kindBtn.classList.toggle("is-filtered", !!state.kind);
+    var items = el.kindMenu.querySelectorAll(".menu__item");
+    for (var i = 0; i < items.length; i++) {
+      var on = (items[i].getAttribute("data-kind") || "") === state.kind;
+      items[i].classList.toggle("menu__item--on", on);
     }
   }
 
-  if (el.kindSeg) {
-    el.kindSeg.addEventListener("click", function (e) {
-      var btn = e.target.closest(".kindseg__btn");
-      if (!btn) { return; }
-      var next = btn.getAttribute("data-kind") || "";
+  function closeKind() {
+    if (!el.kindMenu) { return; }
+    el.kindMenu.hidden = true;
+    el.kindBtn.setAttribute("aria-expanded", "false");
+  }
+
+  if (el.kindBtn) {
+    el.kindBtn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var open = el.kindMenu.hidden;
+      el.kindMenu.hidden = !open;
+      el.kindBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) {
+        syncKindSeg();
+        // Открыли воронку — соседнее меню сортировки закрываем: два
+        // выпадающих списка сразу в шапке выглядят как глюк.
+        if (typeof closeSort === "function") { closeSort(); }
+      }
+    });
+
+    el.kindMenu.addEventListener("click", function (e) {
+      var item = e.target.closest ? e.target.closest(".menu__item") : null;
+      if (!item) { return; }
+      var next = item.getAttribute("data-kind") || "";
+      closeKind();
       if (next === state.kind) { return; }
       state.kind = next;
       syncKindSeg();
       writeHash();
       loadPhotos(true);
       loadTimeline();
+    });
+
+    document.addEventListener("click", function (e) {
+      if (el.kindMenu.hidden) { return; }
+      if (el.kindWrap.contains(e.target)) { return; }
+      closeKind();
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !el.kindMenu.hidden) { closeKind(); }
     });
   }
 

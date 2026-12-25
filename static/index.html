@@ -13,10 +13,41 @@
       <span class="brand__name">Фотографии</span>
     </div>
     <div class="bargroup">
-      <div class="kindseg" id="kindSeg" role="group" aria-label="Что показывать">
-        <button class="kindseg__btn is-on" type="button" data-kind="">Все</button>
-        <button class="kindseg__btn" type="button" data-kind="photo">Фото</button>
-        <button class="kindseg__btn" type="button" data-kind="video">Видео</button>
+      <div class="sortwrap" id="kindWrap">
+        <button id="kindBtn" class="btn btn--ghost iconbtn" type="button"
+                aria-haspopup="true" aria-expanded="false" title="Что показывать: всё">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+               aria-hidden="true">
+            <path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/>
+          </svg>
+        </button>
+        <div id="kindMenu" class="menu" role="menu" hidden>
+          <button class="menu__item" type="button" role="menuitem" data-kind="">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2"/>
+              <circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 21"/>
+            </svg>
+            <span>Всё</span>
+          </button>
+          <button class="menu__item" type="button" role="menuitem" data-kind="photo">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2"/>
+              <circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 21"/>
+            </svg>
+            <span>Только фото</span>
+          </button>
+          <button class="menu__item" type="button" role="menuitem" data-kind="video">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m22 8-6 4 6 4V8z"/>
+              <rect x="2" y="6" width="14" height="12" rx="2"/>
+            </svg>
+            <span>Только видео</span>
+          </button>
+        </div>
       </div>
       <div class="sortwrap" id="sortWrap">
         <button id="sortBtn" class="btn btn--ghost iconbtn" type="button"
@@ -25,8 +56,7 @@
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
                aria-hidden="true">
-            <path d="m21 16-4 4-4-4"/><path d="M17 20V4"/>
-            <path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>
+            <path d="M3 5h18"/><path d="M3 12h12"/><path d="M3 19h6"/>
           </svg>
         </button>
         <div id="sortMenu" class="menu" role="menu" hidden>
