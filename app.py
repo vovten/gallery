@@ -588,6 +588,12 @@ def probe_video(path):
                 .replace(tzinfo=timezone.utc).timestamp()
         except (ValueError, TypeError):
             taken = None
+    # Мусорный тег лучше, чем ничего: встречаются ролики «снятые» в 2036-м
+    # (пустой/сбитый creation_time у конвертеров). Такой файл улетал бы
+    # в начало ленты навсегда, поэтому не верим датам из будущего и из
+    # глубокого прошлого — для них останется mtime, как у фото без EXIF.
+    if taken is not None and not (631152000 <= taken <= time.time() + 86400):
+        taken = None
     return {"w": w, "h": h, "dur": dur, "taken": taken, "err": None}
 
 
