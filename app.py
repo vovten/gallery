@@ -10,11 +10,12 @@ import re
 import secrets
 import shutil
 import sqlite3
+import subprocess
 import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import auth
@@ -93,9 +94,33 @@ TRUSTED_PROXIES = {
 # Рендер миниатюр ограничен 3 одновременно: иначе сетка из 120 плиток даёт
 # 120 потоков, и каждый держит распакованный кадр (3456×4608 RGB ≈ 47 МБ).
 RENDER_SEM = threading.BoundedSemaphore(3)
+# Обложки видео — отдельная очередь в два слота: ffmpeg при разборе 4K-кадра
+# ест сотни мегабайт, а на NAS всего 2 ГБ на контейнер. Фото рендерятся
+# отдельным семафором и обложки им не мешают.
+POSTER_SEM = threading.BoundedSemaphore(2)
 
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif",
             ".tif", ".tiff", ".avif", ".jfif"}
+# Видео лежит в той же таблице, что и фото: сетка, годы, папки и ссылки
+# работают одинаково, различает их только поле kind.
+VID_EXTS = {".mp4", ".m4v", ".mov", ".3gp", ".3gpp", ".avi", ".mkv",
+            ".webm", ".mts", ".m2ts", ".mpg", ".mpeg", ".wmv", ".flv",
+            ".ogv", ".ts"}
+MEDIA_EXTS = IMG_EXTS | VID_EXTS
+
+# Content-Type по расширению: и для отдачи файла, и для скачивания по ссылке.
+CTYPES = {
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+    ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp",
+    ".heic": "image/heic", ".heif": "image/heif", ".avif": "image/avif",
+    ".tif": "image/tiff", ".tiff": "image/tiff", ".jfif": "image/jpeg",
+    ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
+    ".3gp": "video/3gpp", ".3gpp": "video/3gpp", ".webm": "video/webm",
+    ".mkv": "video/x-matroska", ".avi": "video/x-msvideo",
+    ".mts": "video/mp2t", ".m2ts": "video/mp2t", ".ts": "video/mp2t",
+    ".mpg": "video/mpeg", ".mpeg": "video/mpeg", ".wmv": "video/x-ms-wmv",
+    ".flv": "video/x-flv", ".ogv": "video/ogg",
+}
 SKIP_DIRS = {"@DockerData", "@apps", "@cache", "@system", "@thumbnail", "@videoframe",
              "@TerraSyncTrash", "@desktop", "@zlog", "lost+found", "@RecycleBox"}
 SKIP_FILE_PREFIXES = (".trashed-", ".@__thumb", "@eaDir", "._")
@@ -149,6 +174,16 @@ def init_db():
         if "name_fold" not in cols:
             conn.execute("ALTER TABLE photos ADD COLUMN name_fold TEXT")
             cols.append("name_fold")
+        # kind: 'photo' или 'video'. dur — длительность видео в секундах.
+        # Колонки добавляются миграцией: база уже живёт с 25 тысячами строк.
+        if "kind" not in cols:
+            conn.execute("ALTER TABLE photos ADD COLUMN kind TEXT NOT NULL"
+                         " DEFAULT 'photo'")
+            cols.append("kind")
+        if "dur" not in cols:
+            conn.execute("ALTER TABLE photos ADD COLUMN dur REAL")
+            cols.append("dur")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_kind ON photos(kind)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_name_fold"
                      " ON photos(name_fold)")
         if conn.execute("SELECT COUNT(*) FROM photos WHERE name_fold IS NULL"
@@ -472,11 +507,60 @@ def walk_images():
             for fn in filenames:
                 if fn in SKIP_FILE_NAMES or fn.startswith(SKIP_FILE_PREFIXES):
                     continue
-                if os.path.splitext(fn)[1].lower() in IMG_EXTS:
+                if os.path.splitext(fn)[1].lower() in MEDIA_EXTS:
                     yield os.path.join(dirpath, fn)
 
 
+def is_video(path):
+    return os.path.splitext(path)[1].lower() in VID_EXTS
+
+
+def ffprobe_json(path, args):
+    """Запускает ffprobe и разбирает JSON. None, если ffprobe нет или он упал."""
+    cmd = ["ffprobe", "-v", "error", "-print_format", "json"] + args + [path]
+    try:
+        out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             timeout=30).stdout
+        return json.loads(out.decode("utf-8", "replace") or "{}")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def probe_video(path):
+    """Ширина/высота/длительность/дата съёмки видео — через ffprobe.
+
+    Дата берётся из тега creation_time (телефоны его пишут). Если тега нет,
+    остаётся mtime — как у фото без EXIF.
+    """
+    data = ffprobe_json(path, ["-select_streams", "v:0", "-show_entries",
+                               "stream=width,height:format=duration:format_tags=creation_time"])
+    if not data:
+        return {"w": None, "h": None, "dur": None, "taken": None,
+                "err": "ffprobe: файл не читается"}
+    w = h = dur = taken = None
+    for st in data.get("streams") or []:
+        if st.get("width") and st.get("height"):
+            w, h = int(st["width"]), int(st["height"])
+            break
+    fmt = data.get("format") or {}
+    try:
+        dur = float(fmt.get("duration"))
+    except (TypeError, ValueError):
+        dur = None
+    raw = (fmt.get("tags") or {}).get("creation_time")
+    if raw:
+        try:
+            # «2020-04-15T18:02:11.000000Z» — ISO 8601 с Z
+            taken = datetime.strptime(raw[:19], "%Y-%m-%dT%H:%M:%S") \
+                .replace(tzinfo=timezone.utc).timestamp()
+        except (ValueError, TypeError):
+            taken = None
+    return {"w": w, "h": h, "dur": dur, "taken": taken, "err": None}
+
+
 def read_meta(path):
+    if is_video(path):
+        return probe_video(path)
     if not HAVE_PIL:
         return {}
     try:
@@ -491,9 +575,9 @@ def read_meta(path):
                                               "%Y:%m:%d %H:%M:%S").timestamp()
             except Exception:
                 pass
-            return {"w": w, "h": h, "taken": taken, "err": None}
+            return {"w": w, "h": h, "taken": taken, "dur": None, "err": None}
     except Exception as exc:
-        return {"w": None, "h": None, "taken": None, "err": str(exc)[:200]}
+        return {"w": None, "h": None, "taken": None, "dur": None, "err": str(exc)[:200]}
 
 
 def scan():
@@ -527,19 +611,21 @@ def scan():
             meta = read_meta(path)
             if meta.get("err"):
                 SCAN["errors"] += 1
+            kind = "video" if is_video(path) else "photo"
             try:
                 conn.execute(
                     """INSERT INTO photos (path, root, rel, name, ext, size, mtime,
-                                           taken, w, h, err, name_fold)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                                           taken, w, h, err, name_fold, kind, dur)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                        ON CONFLICT(path) DO UPDATE SET
                            size=excluded.size, mtime=excluded.mtime, taken=excluded.taken,
                            w=excluded.w, h=excluded.h, err=excluded.err,
-                           name_fold=excluded.name_fold""",
+                           name_fold=excluded.name_fold, kind=excluded.kind,
+                           dur=excluded.dur""",
                     (path, root, rel, os.path.basename(path),
                      os.path.splitext(path)[1].lower(), st.st_size, st.st_mtime,
                      meta.get("taken"), meta.get("w"), meta.get("h"), meta.get("err"),
-                     fold(os.path.basename(path))),
+                     fold(os.path.basename(path)), kind, meta.get("dur")),
                 )
                 if prev:
                     SCAN["updated"] += 1
@@ -636,11 +722,142 @@ def render_crop(path, box, size):
         return None
 
 
+def poster_cache(path, size, st=None):
+    """Путь в дисковом кэше для обложки видео (или None, если файла нет).
+
+    Ключ — путь+mtime+размер: перекодированное видео само получит новую обложку.
+    """
+    if st is None:
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+    key = hashlib.sha1(("%s|%d|%d|%d" % (path, size, st.st_mtime_ns,
+                                        st.st_size)).encode()).hexdigest()
+    return os.path.join(CACHE_DIR, str(size), key[:2], key + ".jpg")
+
+
+def render_poster(path, size, st=None):
+    """Кадр-обложка видео через ffmpeg, с тем же дисковым кэшем, что у фото.
+
+    Снимаем кадр на 2-й секунде: на нулевой часто чёрный кадр или логотип.
+
+    Главный трюк — `-skip_frame nokey`: декодируем только ключевые кадры.
+    На NAS (Celeron J3355 без AVX2) это разница 8,8 с против 0,82 с на файл
+    1080p — без него первая прогрузка сетки с видео длилась бы часами.
+
+    Кэш ключуется путём+mtime+размером, так что перекодированное видео
+    само получит новую обложку.
+    """
+    cached = poster_cache(path, size, st)
+    if not cached:
+        return None
+    if os.path.isfile(cached):
+        try:
+            with open(cached, "rb") as fh:
+                return fh.read()
+        except OSError:
+            pass
+    vf = "scale=%d:%d:force_original_aspect_ratio=decrease" % (size, size)
+    tail = ["-frames:v", "1", "-vf", vf, "-threads", "2",
+            "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "-"]
+    # По убыванию скорости: точный кадр на 2-й секунде, первая же точка
+    # (для роликов короче двух секунд), потом обычный точный seek для файлов,
+    # которые не понимают -skip_frame.
+    attempts = [
+        ["-skip_frame", "nokey", "-i", path, "-ss", "2"] + tail,
+        ["-skip_frame", "nokey", "-i", path] + tail,
+        ["-ss", "2", "-i", path] + tail,
+        ["-i", path] + tail,
+    ]
+    with POSTER_SEM:
+        if os.path.isfile(cached):
+            try:
+                with open(cached, "rb") as fh:
+                    return fh.read()
+            except OSError:
+                pass
+        data = None
+        for args in attempts:
+            cmd = ["ffmpeg", "-v", "error", "-nostdin"] + args
+            try:
+                out = subprocess.run(cmd, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, timeout=120).stdout
+            except (OSError, subprocess.SubprocessError):
+                return None
+            if out and len(out) > 200:
+                data = out
+                break
+        if data is None:
+            return None
+        try:
+            os.makedirs(os.path.dirname(cached), exist_ok=True)
+            tmp = cached + ".%d.tmp" % os.getpid()
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+            os.replace(tmp, cached)
+        except OSError:
+            pass
+        return data
+
+
+POSTER_WARM = os.environ.get("POSTER_WARM", "1") == "1"
+WARM = {"running": False, "done": 0, "total": 0}
+
+
+def warm_posters():
+    """Фоновая подготовка обложек видео (по одной, чтобы не грузить NAS).
+
+    Без этого первая прогрузка сетки с 4000 роликов тянула бы ffmpeg на
+    каждую плитку в момент просмотра: 0,8–3 с на кадр даже с -skip_frame nokey.
+    Заранее греем только размер сетки (400 px); крупные обложки для лайтбокса
+    делаются по требованию — их запрашивают единицы плиток.
+    """
+    WARM["running"] = True
+    try:
+        # Скан сам ест CPU и диск — подождём, пока он закончит.
+        time.sleep(5)
+        while SCAN["running"]:
+            time.sleep(5)
+        with db() as conn:
+            rows = conn.execute("SELECT path FROM photos WHERE kind = 'video'")
+            paths = [r["path"] for r in rows]
+        todo = []
+        sizes = [THUMB_SIZE, TV_THUMB_SIZE]
+        for p in paths:
+            need = []
+            for s in sizes:
+                c = poster_cache(p, s)
+                if c and not os.path.isfile(c):
+                    need.append(s)
+            if need:
+                todo.append((p, need))
+        WARM.update(total=len(todo), done=0)
+        if todo:
+            print("обложки: нужно подготовить %d" % len(todo), flush=True)
+        for i, item in enumerate(todo, 1):
+            p, need = item
+            if not os.path.isfile(p):
+                continue
+            for s in need:
+                render_poster(p, s)
+            WARM["done"] = i
+            if i % 100 == 0:
+                print("обложки: %d/%d" % (i, len(todo)), flush=True)
+    except Exception as exc:  # pragma: no cover
+        print("обложки: остановлено (%s)" % exc, flush=True)
+    finally:
+        WARM["running"] = False
+        print("обложки: готово %d" % WARM["done"], flush=True)
+
+
 def render(path, size):
     try:
         st = os.stat(path)
     except OSError:
         return None
+    if is_video(path):
+        return render_poster(path, size, st)
     key = hashlib.sha1(("%s|%d|%d|%d" % (path, size, st.st_mtime_ns,
                                         st.st_size)).encode()).hexdigest()
     cached = os.path.join(CACHE_DIR, str(size), key[:2], key + ".jpg")
@@ -863,7 +1080,13 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _full_url(real_path):
-        """Относительный URL картинки на весь экран (длинная сторона TV_FULL_SIZE)."""
+        """Относительный URL картинки на весь экран (длинная сторона TV_FULL_SIZE).
+
+        Для видео — это сам файл, а не отрендеренный кадр: клиент играет его
+        потоком (Range-запросы), обложку берёт из thumb.
+        """
+        if is_video(real_path):
+            return "/img/full/?p=" + urlquote(real_path)
         return "/img/tv/full/?p=" + urlquote(real_path)
 
     @staticmethod
@@ -883,6 +1106,7 @@ class Handler(BaseHTTPRequestHandler):
         веб-интерфейс. Новые добавляются рядом, ничего не переименовывая.
         """
         real = row["path"]
+        kind = row["kind"] if "kind" in row.keys() else "photo"
         return {
             "id": row["id"],
             "name": row["name"],
@@ -891,6 +1115,8 @@ class Handler(BaseHTTPRequestHandler):
             "h": row["h"],
             "ts": row["ts"],
             "path": real,
+            "kind": kind or "photo",
+            "duration": (row["dur"] if "dur" in row.keys() else None),
             # --- то, чего ждёт нативный клиент ---
             "title": row["name"],
             "width": row["w"],
@@ -928,6 +1154,8 @@ class Handler(BaseHTTPRequestHandler):
             token, _, sub = rest.partition("/")
             if sub == "raw":
                 self._share_image(token)
+            elif sub == "poster":
+                self._share_poster(token)
             elif sub == "download":
                 self._share_image(token, download=True)
             elif sub == "":
@@ -1886,6 +2114,11 @@ class Handler(BaseHTTPRequestHandler):
                 return None, None
             where.append("path LIKE ? ESCAPE '\\'")
             params.append(like_prefix(real) + "/%")
+        # ?kind=video — только видео, ?kind=photo — только снимки, пусто — всё
+        kind = (query.get("kind", [""])[0] or "").strip()
+        if kind in ("photo", "video"):
+            where.append("kind = ?")
+            params.append(kind)
         text = (query.get("q", [""])[0] or "").strip()
         if text and not query.get("sem"):
             # Ищем одновременно по имени файла и по имени человека на фото.
@@ -2080,7 +2313,7 @@ class Handler(BaseHTTPRequestHandler):
         marks = ",".join("?" * len(pool))
         with db() as conn:
             rows = conn.execute(
-                "SELECT id, path, name, size, w, h, COALESCE(taken, mtime) AS ts"
+                "SELECT id, path, name, size, w, h, kind, dur, COALESCE(taken, mtime) AS ts"
                 " FROM photos WHERE " + base_where +
                 " AND id IN (" + marks + ")", params + pool).fetchall()
         by_id = {r["id"]: r for r in rows}
@@ -2162,7 +2395,8 @@ class Handler(BaseHTTPRequestHandler):
         with db() as conn:
             total = conn.execute("SELECT COUNT(*) FROM photos" + clause, params).fetchone()[0]
             rows = conn.execute(
-                "SELECT id, path, name, size, w, h, COALESCE(taken, mtime) AS ts"
+                "SELECT id, path, name, size, w, h, kind, dur,"
+                " COALESCE(taken, mtime) AS ts"
                 " FROM photos" + clause + " ORDER BY " + order + " LIMIT ? OFFSET ?",
                 params + [limit, offset],
             ).fetchall()
@@ -2196,7 +2430,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         with db() as conn:
             row = conn.execute(
-                "SELECT id, path, name, size, w, h, COALESCE(taken, mtime) AS ts"
+                "SELECT id, path, name, size, w, h, kind, dur, COALESCE(taken, mtime) AS ts"
                 " FROM photos WHERE id = ? AND " + vis, [pid] + list(vparams)
             ).fetchone()
         if row is None:
@@ -2243,12 +2477,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _serve_file(self, real):
         ext = os.path.splitext(real)[1].lower()
-        ctype = {
-            ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
-            ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp",
-            ".heic": "image/heic", ".heif": "image/heif", ".avif": "image/avif",
-            ".tif": "image/tiff", ".tiff": "image/tiff", ".jfif": "image/jpeg",
-        }.get(ext, "application/octet-stream")
+        ctype = CTYPES.get(ext, "application/octet-stream")
         try:
             size = os.path.getsize(real)
             fh = open(real, "rb")
@@ -2433,6 +2662,15 @@ class Handler(BaseHTTPRequestHandler):
         name = html_mod.escape(row["name"])
         title = html_mod.escape(os.path.splitext(row["name"])[0])
         img = html_mod.escape(self._abs("/share/%s/raw" % row["token"]))
+        is_vid = is_video(row["path"])
+        media = ("<video src=\"%s\" controls playsinline preload=\"metadata\""
+                 " poster=\"/share/%s/poster\"></video>" % (img, html_mod.escape(row["token"]))
+                 if is_vid else "<img src=\"%s\" alt=\"%s\">" % (img, name))
+        css_media = ("video{max-width:100%%;max-height:calc(100vh - 130px);"
+                     "border-radius:8px;box-shadow:0 20px 60px rgba(0,0,0,.6)}"
+                     if is_vid else
+                     "img{max-width:100%%;max-height:calc(100vh - 130px);object-fit:contain;"
+                     "border-radius:8px;box-shadow:0 20px 60px rgba(0,0,0,.6)}")
         page = """<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -2447,20 +2685,43 @@ class Handler(BaseHTTPRequestHandler):
  html,body{margin:0;height:100%%;background:#0b0d12;color:#e7ecf5;
    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
  body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:18px;box-sizing:border-box}
- img{max-width:100%%;max-height:calc(100vh - 130px);object-fit:contain;border-radius:8px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+ %(css_media)s
  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center}
  a.btn{color:#0b0d12;background:#8fb6ff;text-decoration:none;padding:9px 16px;border-radius:9px;font-size:14px;font-weight:600}
  a.ghost{color:#cfd6e4;text-decoration:none;font-size:13px;opacity:.75}
  .cap{font-size:13px;color:#93a0b8;text-align:center;word-break:break-word}
 </style></head><body>
-<img src="%(img)s" alt="%(name)s">
+%(media)s
 <div class="cap">%(name)s</div>
 <div class="row">
   <a class="btn" href="/share/%(token)s/download">Скачать</a>
   <a class="ghost" href="/login">Открыть галерею</a>
 </div>
-</body></html>""" % {"title": title, "name": name, "img": img, "token": html_mod.escape(row["token"])}
+</body></html>""" % {"title": title, "name": name, "img": img, "media": media,
+                "css_media": css_media, "token": html_mod.escape(row["token"])}
         self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+
+    def _share_poster(self, token):
+        """Кадр-обложка видео для публичной страницы (не сам файл)."""
+        row = self._share_lookup(token)
+        if row is None or not os.path.isfile(row["path"]):
+            self._send(404, b"gone", "text/plain; charset=utf-8")
+            return
+        data = render_poster(row["path"], PREVIEW_SIZE)
+        if not data:
+            data = b""
+            self._send(404, b"no poster", "text/plain; charset=utf-8")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "public, max-age=86400")
+        self.end_headers()
+        if self.command != "HEAD":
+            try:
+                self.wfile.write(data)
+            except OSError:
+                pass
 
     def _share_image(self, token, download=False):
         row = self._share_lookup(token)
@@ -2471,8 +2732,9 @@ class Handler(BaseHTTPRequestHandler):
             real = row["path"]
             name = os.path.basename(real)
             ext = os.path.splitext(real)[1].lower()
-            ctype = {".png": "image/png", ".gif": "image/gif", ".webp": "image/webp"}.get(
-                ext, "image/jpeg")
+            ctype = CTYPES.get(ext, "application/octet-stream")
+            if ctype.startswith("video/"):
+                ctype = "application/octet-stream"
             try:
                 size = os.path.getsize(real)
                 fh = open(real, "rb")
@@ -2499,6 +2761,11 @@ class Handler(BaseHTTPRequestHandler):
                     fh.close()
             else:
                 fh.close()
+            return
+        if not download and is_video(row["path"]):
+            # Видео по публичной ссылке отдаём файлом: браузер сам его проиграет,
+            # а обложка-кадр тут только мешала бы.
+            self._serve_file(row["path"])
             return
         data = render(row["path"], PREVIEW_SIZE)
         if data is None:
@@ -2571,6 +2838,8 @@ def main():
     with db() as conn:
         auth.ensure_admin(conn, log=lambda m: print(m, flush=True))
     threading.Thread(target=scan_loop, daemon=True).start()
+    if POSTER_WARM:
+        threading.Thread(target=warm_posters, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print("gallery listening on :%d, roots=%s" % (PORT, ROOTS), flush=True)
     srv.serve_forever()

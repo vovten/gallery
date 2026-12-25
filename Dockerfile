@@ -9,6 +9,10 @@ ENV PYTHONUNBUFFERED=1 \
     PHOTO_DB=/data/gallery.db \
     PHOTO_CACHE=/cache
 
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg \
+ && rm -rf /var/lib/apt/lists/*
+
 RUN pip install --no-cache-dir pillow==11.1.0 pillow-heif==0.21.0
 
 WORKDIR /app

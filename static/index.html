@@ -13,6 +13,11 @@
       <span class="brand__name">Фотографии</span>
     </div>
     <div class="bargroup">
+      <div class="kindseg" id="kindSeg" role="group" aria-label="Что показывать">
+        <button class="kindseg__btn is-on" type="button" data-kind="">Все</button>
+        <button class="kindseg__btn" type="button" data-kind="photo">Фото</button>
+        <button class="kindseg__btn" type="button" data-kind="video">Видео</button>
+      </div>
       <div class="sortwrap" id="sortWrap">
         <button id="sortBtn" class="btn btn--ghost iconbtn" type="button"
                 aria-haspopup="true" aria-expanded="false"
@@ -119,6 +124,7 @@
     <button class="lb__close" id="lbClose" aria-label="Закрыть">✕</button>
     <button class="lb__nav lb__nav--prev" id="lbPrev" aria-label="Назад">‹</button>
     <img class="lb__img" id="lbImg" alt="">
+    <video class="lb__video" id="lbVideo" controls playsinline preload="metadata" hidden></video>
     <button class="lb__nav lb__nav--next" id="lbNext" aria-label="Вперёд">›</button>
     <div class="lb__bottom">
       <div class="lb__row">

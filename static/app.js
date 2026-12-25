@@ -31,6 +31,8 @@
     scanFill: document.getElementById("scanFill"),
     lightbox: document.getElementById("lightbox"),
     lbImg: document.getElementById("lbImg"),
+    lbVideo: document.getElementById("lbVideo"),
+    kindSeg: document.getElementById("kindSeg"),
     lbMeta: document.getElementById("lbMeta"),
     lbName: document.getElementById("lbName"),
     lbClose: document.getElementById("lbClose"),
@@ -63,6 +65,8 @@
     dir: "",
     q: "",
     sort: "taken_desc",
+    // "" — всё, "photo" — только снимки, "video" — только видео
+    kind: "",
     year: "",
     month: "",
     offset: 0,
@@ -137,6 +141,18 @@
     var i = 0;
     while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
     return bytes.toFixed(i === 0 ? 0 : 1) + " " + units[i];
+  }
+
+  // Длительность видео для плашки на плитке: «2:14», «1:02:05».
+  function fmtDur(sec) {
+    if (!sec || sec < 1) { return ""; }
+    sec = Math.round(sec);
+    var h = Math.floor(sec / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    var s = sec % 60;
+    var ss = String(s).padStart(2, "0");
+    if (h) { return h + ":" + String(m).padStart(2, "0") + ":" + ss; }
+    return m + ":" + ss;
   }
 
   function fmtDate(ts) {
@@ -303,6 +319,7 @@
     // год пропадает из списка вместе с подсветкой и с списком месяцев.
     // К тому же счётчики по названию файла врáли бы при смысловом поиске.
     if (state.dir) { qs.push("dir=" + encodeURIComponent(state.dir)); }
+    if (state.kind) { qs.push("kind=" + encodeURIComponent(state.kind)); }
     // Дерево дат должно считаться в том же поясе, что и подписи под фото,
     // иначе на границе месяца счётчики разъезжаются с содержимым.
     qs.push("tz=" + tzOffset());
@@ -456,6 +473,7 @@
       if (state.q) { url += "&q=" + encodeURIComponent(state.q); }
     }
     if (state.dir) { url += "&dir=" + encodeURIComponent(state.dir); }
+    if (state.kind) { url += "&kind=" + encodeURIComponent(state.kind); }
     if (state.year) {
       url += "&year=" + encodeURIComponent(state.year) +
              "&tz=" + tzOffset();
@@ -523,8 +541,9 @@
   }
 
   function appendTile(p, index) {
+    var isVid = p.kind === "video";
     var tile = document.createElement("div");
-    tile.className = "tile";
+    tile.className = "tile" + (isVid ? " tile--video" : "");
     tile.title = p.name + " · " + fmtSize(p.size) + " · " + fmtDate(p.ts);
 
     var img = document.createElement("img");
@@ -541,6 +560,22 @@
     });
 
     tile.appendChild(img);
+
+    // Видео: треугольник по центру и длительность в углу. Кадр-обложку
+    // рисует сервер (ffmpeg), так что это обычный <img>.
+    if (isVid) {
+      var play = document.createElement("div");
+      play.className = "tile__play";
+      play.textContent = "▶";
+      tile.appendChild(play);
+      var dur = fmtDur(p.duration);
+      if (dur) {
+        var db = document.createElement("div");
+        db.className = "tile__dur";
+        db.textContent = dur;
+        tile.appendChild(db);
+      }
+    }
 
     // в режиме поиска по смыслу показываем относительную похожесть:
     // сырой косинус SigLIP (0.12–0.17) человеку ничего не говорит
@@ -572,18 +607,49 @@
     var item = state.items[index];
     if (!item) { return; }
     el.lightbox.dataset.index = String(index);
-    el.lbImg.src = "/img/preview/?p=" + encodeURIComponent(item.path);
+    var isVid = item.kind === "video";
+    if (isVid) {
+      el.lbImg.hidden = true;
+      el.lbImg.removeAttribute("src");
+      el.lbVideo.hidden = false;
+      // src не переставляем, если это то же видео: иначе перезапуск при
+      // переключении туда-обратно сбрасывал бы позицию воспроизведения.
+      if (el.lbVideo.dataset.pid !== String(item.id)) {
+        el.lbVideo.dataset.pid = String(item.id);
+        el.lbVideo.poster = "/img/thumb/?p=" + encodeURIComponent(item.path);
+        el.lbVideo.src = "/img/full/?p=" + encodeURIComponent(item.path);
+        el.lbVideo.load();
+      }
+    } else {
+      stopVideo();
+      el.lbImg.hidden = false;
+      el.lbImg.src = "/img/preview/?p=" + encodeURIComponent(item.path);
+    }
     el.lbName.textContent = item.name;
     el.lbName.title = item.name;
+    var dur = isVid ? fmtDur(item.duration) : "";
     el.lbMeta.textContent = fmtWhen(item.ts) + " · " + fmtSize(item.size) +
+      (dur ? " · " + dur : "") +
       " · " + (index + 1) + "/" + state.items.length;
     el.lbPrev.style.visibility = index > 0 ? "visible" : "hidden";
     el.lbNext.style.visibility = index < state.items.length - 1 ? "visible" : "hidden";
   }
 
+  // Остановить и отпустить видеофайл: иначе браузер продолжает тянуть поток
+  // из сети и держать декодер, пока лайтбокс закрыт.
+  function stopVideo() {
+    if (!el.lbVideo) { return; }
+    try { el.lbVideo.pause(); } catch (e) {}
+    el.lbVideo.hidden = true;
+    el.lbVideo.removeAttribute("src");
+    el.lbVideo.dataset.pid = "";
+    try { el.lbVideo.load(); } catch (e) {}
+  }
+
   function closeLightbox() {
     el.lightbox.hidden = true;
     el.lbImg.removeAttribute("src");
+    stopVideo();
     closeShare();
   }
 
@@ -1061,7 +1127,10 @@
       return;
     }
     if (el.lightbox.hidden) { return; }
-    if (e.key === "Escape") { closeLightbox(); }
+    // В видео стрелки заняты перемоткой: иначе смотр записи прыгал бы на соседнюю.
+    var vidActive = el.lbVideo && !el.lbVideo.hidden;
+    if (e.key === "Escape") { closeLightbox(); return; }
+    if (vidActive && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { return; }
     if (e.key === "ArrowLeft") { step(-1); }
     if (e.key === "ArrowRight") { step(1); }
     if (e.key === "s" || e.key === "S" || e.key === "ы" || e.key === "Ы") { openShare(); }
@@ -1083,6 +1152,7 @@
     var parts = [];
     if (state.dir) { parts.push("dir=" + encodeURIComponent(state.dir)); }
     if (state.q) { parts.push("q=" + encodeURIComponent(state.q)); }
+    if (state.kind) { parts.push("kind=" + state.kind); }
     if (state.year) { parts.push("year=" + state.year); }
     if (state.month) { parts.push("month=" + state.month); }
     var next = parts.length ? "#" + parts.join("&") : "";
@@ -1095,6 +1165,8 @@
     var h = readHash();
     state.dir = h.dir || "";
     state.q = h.q || "";
+    state.kind = h.kind === "video" || h.kind === "photo" ? h.kind : "";
+    syncKindSeg();
     state.year = h.year || "";
     state.month = h.month || "";
     el.search.value = state.q;
@@ -1165,6 +1237,32 @@
   }
 
   /* ----------------------------------------------------------------- init */
+  // Переключатель «Все · Фото · Видео». Одна из трёх кнопок всегда активна,
+  // выбор уезжает в адресную строку — ссылкой можно поделиться.
+  function syncKindSeg() {
+    if (!el.kindSeg) { return; }
+    var btns = el.kindSeg.querySelectorAll(".kindseg__btn");
+    for (var i = 0; i < btns.length; i++) {
+      var on = (btns[i].getAttribute("data-kind") || "") === state.kind;
+      btns[i].classList.toggle("is-on", on);
+      btns[i].setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  }
+
+  if (el.kindSeg) {
+    el.kindSeg.addEventListener("click", function (e) {
+      var btn = e.target.closest(".kindseg__btn");
+      if (!btn) { return; }
+      var next = btn.getAttribute("data-kind") || "";
+      if (next === state.kind) { return; }
+      state.kind = next;
+      syncKindSeg();
+      writeHash();
+      loadPhotos(true);
+      loadTimeline();
+    });
+  }
+
   api("/api/me").then(function (d) {
     if (d.user) {
       el.whoami.textContent = d.user.username;
@@ -1187,6 +1285,7 @@
 
   applyHash();
   syncSort();
+  syncKindSeg();
   initFoldersBar();
   loadFolders();
   loadTimeline();
