@@ -80,6 +80,10 @@ def init_auth(conn):
     cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
     if "search_mode" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN search_mode TEXT NOT NULL DEFAULT 'auto'")
+    # 0 — обычный пользователь: видит всю галерею в пределах своих корней.
+    # 1 — «гость альбомов»: видит только фото из альбомов, к которым дан доступ.
+    if "albums_only" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN albums_only INTEGER NOT NULL DEFAULT 0")
     conn.commit()
 
 
@@ -93,6 +97,7 @@ def _row_to_user(row, roots):
         "disabled": bool(row["disabled"]),
         "created_at": row["created_at"],
         "search_mode": (row["search_mode"] if "search_mode" in keys else "auto") or "auto",
+        "albums_only": bool(row["albums_only"]) if "albums_only" in keys else False,
         "roots": list(roots),
     }
 
@@ -128,7 +133,7 @@ def count_users(conn):
     return conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
 
-def create_user(conn, username, password, is_admin=False):
+def create_user(conn, username, password, is_admin=False, albums_only=False):
     username = (username or "").strip()
     if not (2 <= len(username) <= 32):
         raise ValueError("Имя пользователя: от 2 до 32 символов")
@@ -136,9 +141,10 @@ def create_user(conn, username, password, is_admin=False):
         raise ValueError("Пароль: минимум 6 символов")
     try:
         cur = conn.execute(
-            "INSERT INTO users (username, pass_hash, is_admin, created_at)"
-            " VALUES (?,?,?,?)",
-            (username, hash_password(password), 1 if is_admin else 0, time.time()),
+            "INSERT INTO users (username, pass_hash, is_admin, albums_only, created_at)"
+            " VALUES (?,?,?,?,?)",
+            (username, hash_password(password), 1 if is_admin else 0,
+             1 if albums_only else 0, time.time()),
         )
         conn.commit()
     except sqlite3.IntegrityError:
@@ -147,7 +153,7 @@ def create_user(conn, username, password, is_admin=False):
 
 
 def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
-                search_mode=None):
+                search_mode=None, albums_only=None):
     if password is not None:
         if len(password) < 6:
             raise ValueError("Пароль: минимум 6 символов")
@@ -166,6 +172,9 @@ def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
     if search_mode is not None:
         mode = "button" if search_mode == "button" else "auto"
         conn.execute("UPDATE users SET search_mode = ? WHERE id = ?", (mode, user_id))
+    if albums_only is not None:
+        conn.execute("UPDATE users SET albums_only = ? WHERE id = ?",
+                     (1 if albums_only else 0, user_id))
     conn.commit()
 
 

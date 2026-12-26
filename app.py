@@ -276,6 +276,34 @@ def init_db():
                )"""
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_favorites_user ON favorites(user_id, ts DESC)")
+        # Виртуальные альбомы: не папки на диске, а списки фото в базе.
+        # owner_id IS NULL — общий альбом (создаёт только админ), иначе личный.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS albums (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   title TEXT NOT NULL,
+                   owner_id INTEGER,
+                   created_ts REAL NOT NULL
+               )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS album_photos (
+                   album_id INTEGER NOT NULL,
+                   photo_id INTEGER NOT NULL,
+                   ts REAL NOT NULL,
+                   PRIMARY KEY (album_id, photo_id)
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_album_photos_photo ON album_photos(photo_id)")
+        # Кому выдан доступ к альбому (админ раздаёт вручную).
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS album_access (
+                   album_id INTEGER NOT NULL,
+                   user_id INTEGER NOT NULL,
+                   ts REAL NOT NULL,
+                   PRIMARY KEY (album_id, user_id)
+               )"""
+        )
         # Кластеры лиц. Считаются офлайн на хосте (InsightFace + greedy centroid),
         # сюда импортируются. Имя кластера задаёт админ, оно же — метка человека.
         conn.execute(
@@ -501,11 +529,36 @@ def allowed_path(real, user):
     """Лежит ли resolved-путь внутри доступных пользователю корней."""
     if not real:
         return False
+    if user and user.get("albums_only") and not user.get("is_admin"):
+        # прямые ссылки /img/ и /share/ для такого пользователя — только из альбомов
+        return album_path_visible(real, user)
     for root in user_roots(user):
         rroot = os.path.realpath(root)
         if real == rroot or real.startswith(rroot + os.sep):
             return True
     return False
+
+
+def valbum_can_view(user, vid, conn):
+    """Можно ли этому человеку смотреть альбом."""
+    if user["is_admin"]:
+        return True
+    row = conn.execute("SELECT owner_id FROM albums WHERE id = ?", (vid,)).fetchone()
+    if row is None:
+        return False
+    if row["owner_id"] is None or row["owner_id"] == user["id"]:
+        return True
+    return conn.execute(
+        "SELECT 1 FROM album_access WHERE album_id = ? AND user_id = ?",
+        (vid, user["id"])).fetchone() is not None
+
+
+def valbum_can_edit(user, vid, conn):
+    """Менять состав альбома: владелец или админ. Общий альбом правит только админ."""
+    if user["is_admin"]:
+        return True
+    row = conn.execute("SELECT owner_id FROM albums WHERE id = ?", (vid,)).fetchone()
+    return row is not None and row["owner_id"] == user["id"]
 
 
 def hide_one(pid, on=None):
@@ -563,7 +616,7 @@ def delete_one(pid):
                          "id": pid}
     with db() as conn:
         conn.execute("DELETE FROM photos WHERE id = ?", (pid,))
-        for table in ("doc_flags", "trash_flags", "doc_label"):
+        for table in ("doc_flags", "trash_flags", "doc_label", "album_photos"):
             conn.execute("DELETE FROM %s WHERE photo_id = ?" % table, (pid,))
     FOLDER_CACHE["ts"] = 0.0
     return 200, {"ok": True, "id": pid, "name": row["name"],
@@ -599,8 +652,33 @@ def valid_root_path(path):
     return False
 
 
+def album_path_visible(real, user):
+    """Виден ли файл «гостю альбомов»: он должен лежать в доступном ему альбоме."""
+    try:
+        with db() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM photos p"
+                " JOIN album_photos ap ON ap.photo_id = p.id"
+                " JOIN albums al ON al.id = ap.album_id"
+                " LEFT JOIN album_access aa ON aa.album_id = al.id AND aa.user_id = ?"
+                " WHERE p.path = ? AND (al.owner_id = ? OR aa.user_id IS NOT NULL)"
+                " LIMIT 1", (user["id"], real, user["id"])).fetchone()
+        return row is not None
+    except sqlite3.Error:
+        return False
+
+
 def visible_sql(user):
     """SQL-фильтр по допустимым корням: (clause, params) или (None, None) если ничего."""
+    if user and user.get("albums_only") and not user.get("is_admin"):
+        # «Гость альбомов»: корней у него нет, вся лента закрыта. Видно только то,
+        # что лежит в его собственных или выданных ему альбомах.
+        return ("EXISTS (SELECT 1 FROM album_photos ap"
+                " JOIN albums al ON al.id = ap.album_id"
+                " LEFT JOIN album_access aa ON aa.album_id = al.id AND aa.user_id = ?"
+                " WHERE ap.photo_id = photos.id"
+                " AND (al.owner_id = ? OR aa.user_id IS NOT NULL))",
+                [user["id"], user["id"]])
     roots = user_roots(user)
     if not roots:
         return None, None
@@ -1664,6 +1742,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "bad id"})
                 return
             self._photo_one(int(tail), user)
+        elif path == "/api/valbums":
+            self._json(200, self._valbums(user))
         elif path == "/api/albums":
             self._json(200, self._albums(user))
         elif path.startswith("/api/albums/"):
@@ -1794,6 +1874,18 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_photos_delete(user)
+        elif path == "/api/valbums/create":
+            self._valbums_create(user)
+        elif path == "/api/valbums/add":
+            self._valbums_add(user)
+        elif path == "/api/valbums/remove":
+            self._valbums_remove(user)
+        elif path == "/api/valbums/delete":
+            self._valbums_delete(user)
+        elif path == "/api/valbums/access":
+            if not self._admin_guard(user):
+                return
+            self._valbums_access(user)
         elif path == "/api/admin/photos/hide":
             if not self._admin_guard(user):
                 return
@@ -2416,7 +2508,8 @@ class Handler(BaseHTTPRequestHandler):
                 if action == "create":
                     user = auth.create_user(conn, data.get("username"),
                                             data.get("password"),
-                                            bool(data.get("is_admin")))
+                                            bool(data.get("is_admin")),
+                                            bool(data.get("albums_only")))
                     roots = [r for r in (data.get("roots") or [])
                              if valid_root_path(r)]
                     auth.set_roots(conn, user["id"], roots)
@@ -2431,10 +2524,14 @@ class Handler(BaseHTTPRequestHandler):
                     if uid == self_user["id"] and data.get("is_admin") is False:
                         raise ValueError("Нельзя снять админа с самого себя")
                     pwd = data.get("password") or None
+                    albums_only = data.get("albums_only")
+                    if uid == self_user["id"] and albums_only:
+                        raise ValueError("Себе «только альбомы» включить нельзя")
                     auth.update_user(conn, uid, password=pwd,
                                      is_admin=data.get("is_admin"),
                                      disabled=data.get("disabled"),
-                                     search_mode=data.get("search_mode"))
+                                     search_mode=data.get("search_mode"),
+                                     albums_only=albums_only)
                     if data.get("roots") is not None:
                         roots = [r for r in (data.get("roots") or [])
                                  if valid_root_path(r)]
@@ -2532,6 +2629,189 @@ class Handler(BaseHTTPRequestHandler):
         FOLDER_CACHE["ts"] = now
         return result
 
+    def _valbums(self, user):
+        """Виртуальные альбомы, которые человеку видно.
+
+        Админ видит все. Остальные — общие (owner_id IS NULL), свои и те, к которым
+        выдан доступ. Кладём сразу обложку и счётчик, чтобы клиенту хватило одного
+        запроса на весь список.
+        """
+        with db() as conn:
+            if user["is_admin"]:
+                rows = conn.execute(
+                    "SELECT * FROM albums ORDER BY title COLLATE NOCASE").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM albums WHERE owner_id IS NULL OR owner_id = ?"
+                    " OR id IN (SELECT album_id FROM album_access WHERE user_id = ?)"
+                    " ORDER BY title COLLATE NOCASE",
+                    (user["id"], user["id"])).fetchall()
+            out = []
+            for r in rows:
+                cnt = conn.execute(
+                    "SELECT COUNT(*) FROM album_photos WHERE album_id = ?",
+                    (r["id"],)).fetchone()[0]
+                cover = conn.execute(
+                    "SELECT p.id, p.path FROM album_photos ap"
+                    " JOIN photos p ON p.id = ap.photo_id"
+                    " WHERE ap.album_id = ?"
+                    " ORDER BY COALESCE(p.taken, p.mtime) DESC LIMIT 1",
+                    (r["id"],)).fetchone()
+                out.append({
+                    "id": r["id"],
+                    "title": r["title"],
+                    "count": cnt,
+                    "owner_id": r["owner_id"],
+                    "shared": r["owner_id"] is None,
+                    "can_edit": user["is_admin"] or r["owner_id"] == user["id"],
+                    "cover_id": cover["id"] if cover else None,
+                    "cover": self._thumb_url(cover["path"]) if cover else None,
+                })
+        return {"albums": out, "items": out}
+
+    def _valbum_title(self, data):
+        title = (data.get("title") or "").strip()
+        if not (1 <= len(title) <= 60):
+            return None
+        return title
+
+    def _valbums_create(self, user):
+        """Создать альбом. {'title': str, 'shared': bool} — общий только для админа."""
+        data = self._read_json() or {}
+        title = self._valbum_title(data)
+        if title is None:
+            self._json(400, {"error": "название: от 1 до 60 символов"})
+            return
+        shared = bool(data.get("shared")) and user["is_admin"]
+        owner = None if shared else user["id"]
+        with db() as conn:
+            cur = conn.execute(
+                "INSERT INTO albums (title, owner_id, created_ts) VALUES (?,?,?)",
+                (title, owner, time.time()))
+            conn.commit()
+            vid = cur.lastrowid
+        self._json(200, {"ok": True, "album": next(
+            (a for a in self._valbums(user)["albums"] if a["id"] == vid), None)})
+
+    def _valbum_ids(self, data):
+        ids, err = parse_ids(data)
+        if err:
+            return None, err
+        if not ids:
+            return None, "пустой список ids"
+        return ids, None
+
+    def _valbums_add(self, user):
+        """Добавить выделенные файлы в альбом. {'id': N, 'ids': [...]}."""
+        data = self._read_json() or {}
+        try:
+            vid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужен id альбома"})
+            return
+        ids, err = self._valbum_ids(data)
+        if err:
+            self._json(400, {"error": err})
+            return
+        with db() as conn:
+            if not valbum_can_edit(user, vid, conn):
+                self._json(403, {"error": "этот альбом вам не принадлежит"})
+                return
+            # добавлять можно только то, что человек реально видит
+            vis, vparams = access_sql(user)
+            if vis is None:
+                self._json(403, {"error": "нет доступа к этим файлам"})
+                return
+            marks = ",".join("?" * len(ids))
+            allowed = {r[0] for r in conn.execute(
+                "SELECT id FROM photos WHERE id IN (" + marks + ") AND " + vis,
+                list(ids) + list(vparams))}
+            added, skipped = 0, 0
+            now = time.time()
+            for pid in ids:
+                if pid not in allowed:
+                    skipped += 1
+                    continue
+                cur = conn.execute(
+                    "INSERT OR IGNORE INTO album_photos (album_id, photo_id, ts)"
+                    " VALUES (?,?,?)", (vid, pid, now))
+                added += cur.rowcount
+            conn.commit()
+        self._json(200, {"ok": True, "added": added, "skipped": skipped})
+
+    def _valbums_remove(self, user):
+        """Убрать файлы из альбома. Сами файлы остаются на месте."""
+        data = self._read_json() or {}
+        try:
+            vid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужен id альбома"})
+            return
+        ids, err = self._valbum_ids(data)
+        if err:
+            self._json(400, {"error": err})
+            return
+        with db() as conn:
+            if not valbum_can_edit(user, vid, conn):
+                self._json(403, {"error": "этот альбом вам не принадлежит"})
+                return
+            marks = ",".join("?" * len(ids))
+            cur = conn.execute(
+                "DELETE FROM album_photos WHERE album_id = ? AND photo_id IN ("
+                + marks + ")", [vid] + list(ids))
+            conn.commit()
+        self._json(200, {"ok": True, "removed": cur.rowcount})
+
+    def _valbums_delete(self, user):
+        """Удалить альбом целиком. Фотографии на диске не трогаем."""
+        data = self._read_json() or {}
+        try:
+            vid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужен id альбома"})
+            return
+        with db() as conn:
+            if not valbum_can_edit(user, vid, conn):
+                self._json(403, {"error": "этот альбом вам не принадлежит"})
+                return
+            conn.execute("DELETE FROM album_photos WHERE album_id = ?", (vid,))
+            conn.execute("DELETE FROM album_access WHERE album_id = ?", (vid,))
+            conn.execute("DELETE FROM albums WHERE id = ?", (vid,))
+            conn.commit()
+        self._json(200, {"ok": True, "id": vid})
+
+    def _valbums_access(self, user):
+        """Выдать или отозвать доступ к альбому. {'id': N, 'user_id': N, 'on': bool}."""
+        data = self._read_json() or {}
+        try:
+            vid = int(data.get("id"))
+            uid = int(data.get("user_id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужны id альбома и user_id"})
+            return
+        on = data.get("on")
+        on = True if on is None else bool(on)
+        with db() as conn:
+            if conn.execute("SELECT 1 FROM albums WHERE id = ?", (vid,)).fetchone() is None:
+                self._json(404, {"error": "альбом не найден"})
+                return
+            if conn.execute("SELECT 1 FROM users WHERE id = ?", (uid,)).fetchone() is None:
+                self._json(404, {"error": "пользователь не найден"})
+                return
+            if on:
+                conn.execute(
+                    "INSERT OR IGNORE INTO album_access (album_id, user_id, ts)"
+                    " VALUES (?,?,?)", (vid, uid, time.time()))
+            else:
+                conn.execute(
+                    "DELETE FROM album_access WHERE album_id = ? AND user_id = ?",
+                    (vid, uid))
+            conn.commit()
+            who = [r[0] for r in conn.execute(
+                "SELECT u.id FROM album_access a JOIN users u ON u.id = a.user_id"
+                " WHERE a.album_id = ? ORDER BY u.username COLLATE NOCASE", (vid,))]
+        self._json(200, {"ok": True, "id": vid, "user_ids": who})
+
     def _albums(self, user):
         """Альбомы = верхние папки (у нас их нет как отдельной сущности).
 
@@ -2607,6 +2887,18 @@ class Handler(BaseHTTPRequestHandler):
         if kind in ("photo", "video"):
             where.append("kind = ?")
             params.append(kind)
+        # ?valbum=N — содержимое виртуального альбома
+        valbum = (query.get("valbum", [""])[0] or "").strip()
+        if valbum:
+            try:
+                vid = int(valbum)
+            except ValueError:
+                return None, None
+            with db() as conn:
+                if not valbum_can_view(user, vid, conn):
+                    return None, None
+            where.append("id IN (SELECT photo_id FROM album_photos WHERE album_id = ?)")
+            params.append(vid)
         # ?fav=1 — только личное избранное (и фото, и видео)
         if (query.get("fav", [""])[0] or "").strip().lower() in ("1", "true", "yes"):
             where.append("id IN (SELECT photo_id FROM favorites WHERE user_id = ?)")
