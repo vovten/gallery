@@ -688,6 +688,31 @@ body:not(.folders-collapsed) .foldersBtn { border-color: var(--accent); color: v
   max-width: 100%;
 }
 
+/* каталог файла в просмотре: кликабельная строка — «покажи эту папку» */
+.lb__folder {
+  display: block;
+  margin: 6px auto 0;
+  max-width: 100%;
+  padding: 5px 13px;
+  border: 0;
+  border-radius: 20px;
+  background: rgba(0, 0, 0, .5);
+  color: #cfd6e4;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lb__folder[hidden] { display: none !important; }
+
+.lb__folder:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, .16);
+}
+
 /* ---------------------------------------------------------------- share --- */
 .share {
   position: fixed;

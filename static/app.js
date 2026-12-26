@@ -37,6 +37,7 @@
     kindBtn: document.getElementById("kindBtn"),
     kindMenu: document.getElementById("kindMenu"),
     lbMeta: document.getElementById("lbMeta"),
+    lbFolder: document.getElementById("lbFolder"),
     lbName: document.getElementById("lbName"),
     lbClose: document.getElementById("lbClose"),
     lbPrev: document.getElementById("lbPrev"),
@@ -1220,6 +1221,42 @@
   }
 
   /* ------------------------------------------------------------ lightbox */
+  /* -------------------------------------------------- каталог файла в просмотре */
+  // Путь фото → «корень/подпапка» без самого имени файла. Так же считает мобилка
+  // (Photo.album): первый сегмент после /photos/ — корень, его в подписи не надо.
+  function folderOf(item) {
+    if (!item || !item.path) { return null; }
+    var path = String(item.path);
+    var cut = path.lastIndexOf("/");
+    if (cut <= 0) { return null; }
+    var dir = path.substring(0, cut);
+    var parts = dir.split("/").filter(Boolean);
+    var label = parts.length > 1 ? parts.slice(1).join("/") : parts.join("/");
+    return { path: dir, label: label || dir };
+  }
+
+  // Тап по строке каталога: закрываем просмотр и показываем ленту этой папки.
+  // Поиск, тип, альбом и годы сбрасываем — иначе в папке можно оказаться в пустоте
+  // (например, воронка осталась на «Видео», а в папке одни снимки).
+  function openFolderFromLightbox() {
+    var item = currentItem();
+    var folder = folderOf(item);
+    if (!folder) { return; }
+    closeLightbox();
+    state.dir = folder.path;
+    state.album = null;
+    state.albumTitle = "";
+    state.q = "";
+    state.kind = "";
+    state.year = "";
+    state.month = "";
+    el.search.value = "";
+    syncKindSeg();
+    exitSelect();
+    refreshAll();
+    window.scrollTo(0, 0);
+  }
+
   function openLightbox(index) {
     el.lightbox.hidden = false;
     el.lightbox.dataset.index = String(index);
@@ -1254,6 +1291,11 @@
     el.lbMeta.textContent = fmtWhen(item.ts) + " · " + fmtSize(item.size) +
       (dur ? " · " + dur : "") +
       " · " + (index + 1) + "/" + state.items.length;
+    // каталог файла — отдельной кликабельной строкой (как в мобилке)
+    var folder = folderOf(item);
+    el.lbFolder.hidden = !folder;
+    el.lbFolder.textContent = folder ? "📁 " + folder.label + "  ›" : "";
+    el.lbFolder.title = folder ? "Показать папку: " + folder.path : "";
     syncLbActions(item);
     el.lbPrev.style.visibility = index > 0 ? "visible" : "hidden";
     el.lbNext.style.visibility = index < state.items.length - 1 ? "visible" : "hidden";
@@ -1865,6 +1907,7 @@
   if (el.selDelete) { el.selDelete.addEventListener("click", runSelDelete); }
 
   el.lbClose.addEventListener("click", closeLightbox);
+  el.lbFolder.addEventListener("click", openFolderFromLightbox);
   el.lbPrev.addEventListener("click", function () { step(-1); });
   el.lbNext.addEventListener("click", function () { step(1); });
   el.lbShare.addEventListener("click", openShare);
