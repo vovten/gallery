@@ -190,6 +190,11 @@ def init_db():
             cols.append("hidden")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_hidden ON photos(hidden)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_kind ON photos(kind)")
+        # Кэш перекодированных копий: path → состояние (done/fail/skip/gone).
+        # Отдельная таблица, потому что к сканированию она отношения не имеет.
+        conn.execute("CREATE TABLE IF NOT EXISTS proxy ("
+                     " path TEXT PRIMARY KEY, state TEXT NOT NULL,"
+                     " ts REAL NOT NULL, codec TEXT)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_name_fold"
                      " ON photos(name_fold)")
         if conn.execute("SELECT COUNT(*) FROM photos WHERE name_fold IS NULL"
@@ -876,6 +881,141 @@ def render_poster(path, size, st=None):
 
 POSTER_WARM = os.environ.get("POSTER_WARM", "1") == "1"
 WARM = {"running": False, "done": 0, "total": 0}
+
+# ------------------------------------------------------------ прокси-копии ---
+# Часть архива снята кодеками, которых в Android нет вообще: старые Canon'ы
+# пишут MJPEG (последовательность JPEG-кадров), DivX/Xvid — это MPEG-4 ASP,
+# есть MJPEG-мыльницы и WMV. Такой файл не откроет ни один плеер на телефоне,
+# сколько ни меняй контейнер. Лечится только перекодированием, поэтому один
+# раз делаем H.264-копию в 720p и кладём в кэш. Приложение об этом не знает:
+# на запрос файла сервер сам отдаёт копию, и ролик просто играет.
+PROXY_DIR = os.environ.get("PROXY_DIR", "/cache/proxy")
+PROXY_WARM = os.environ.get("PROXY_WARM", "1") == "1"
+PROXY = {"running": False, "done": 0, "fail": 0, "skip": 0, "total": 0}
+
+# Кодеки без аппаратного декодера в Android (и без софтового в ExoPlayer).
+PROXY_CODECS = {
+    "mjpeg", "mpeg1video", "mpeg2video", "mpeg4", "msmpeg4", "msmpeg4v2",
+    "msmpeg4v3", "wmv1", "wmv2", "wmv3", "vc1", "flv1", "h263", "h263p",
+    "rv30", "rv40", "theora", "dnxhd", "prores", "cinepak", "indeo3",
+}
+
+
+def proxy_file(path):
+    """Путь кэша перекодированной копии для файла."""
+    key = hashlib.sha1(path.encode("utf-8", "replace")).hexdigest()
+    return os.path.join(PROXY_DIR, key[:2], key + ".mp4")
+
+
+def proxy_ready(path):
+    """Есть ли готовая копия (по ней же решается, что отдавать клиенту)."""
+    return os.path.isfile(proxy_file(path))
+
+
+def needs_proxy(codec, pix):
+    """Нужна ли перекодировка: кодек или формат пикселей вне аппаратных."""
+    codec = (codec or "").lower()
+    pix = (pix or "").lower()
+    if codec in PROXY_CODECS:
+        return True
+    # 10/12-битный H.264 (Hi10P) и 4:2:2/4:4:4 — тоже мимо телефонов
+    if codec in ("h264", "hevc") and (
+            "10le" in pix or "12le" in pix or "422" in pix or "444" in pix):
+        return True
+    return False
+
+
+def make_proxy(path):
+    """Перекодировать файл в H.264 720p. True — копия готова."""
+    dst = proxy_file(path)
+    # расширение важно: по нему ffmpeg выбирает мультиплексор (".part" он не понял)
+    tmp = dst + ".part.mp4"
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        cmd = ["nice", "-n", "19", "ffmpeg", "-nostdin", "-loglevel", "error",
+               "-y", "-i", path,
+               "-map", "0:v:0", "-map", "0:a:0?",
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+               # выше 720p не поднимаем: смысл копии — совместимость, а не 4K
+               "-vf", "scale=w=min(1280\\,iw):h=-2",
+               "-pix_fmt", "yuv420p",
+               "-c:a", "aac", "-b:a", "128k", "-ac", "2",
+               "-movflags", "+faststart", tmp]
+        run_timeout(cmd, 7200)
+        if not os.path.isfile(tmp) or os.path.getsize(tmp) < 1024:
+            _rm(tmp)
+            return False
+        os.replace(tmp, dst)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        print("прокси: ошибка на %s (%s)" % (path, exc), flush=True)
+        _rm(tmp)
+        return False
+
+
+def _rm(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def warm_proxies():
+    """Один проход: найти несовместимые ролики и сделать им копии.
+
+    Работает по одному файлу, с nice 19, и только когда скан и кадры уже
+    закончили: ffmpeg на J3355 один, и три задачи одновременно его душат.
+    Результат пишется в таблицу proxy, поэтому перезапуск продолжает с места.
+    """
+    PROXY["running"] = True
+    try:
+        time.sleep(5)
+        while SCAN["running"] or FRAMES["running"]:
+            time.sleep(10)
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT p.path AS path FROM photos p"
+                " LEFT JOIN proxy x ON x.path = p.path"
+                " WHERE p.kind = 'video' AND x.path IS NULL").fetchall()
+        todo = [r["path"] for r in rows]
+        PROXY["total"] = len(todo)
+        if todo:
+            print("прокси: проверить %d роликов" % len(todo), flush=True)
+        for i, path in enumerate(todo, 1):
+            state, codec = "skip", ""
+            if not os.path.isfile(path):
+                state = "gone"
+            else:
+                data = ffprobe_json(path, ["-select_streams", "v:0",
+                                           "-show_entries",
+                                           "stream=codec_name,pix_fmt"])
+                stream = None
+                if data and not data.get("err"):
+                    streams = data.get("streams") or []
+                    stream = streams[0] if streams else None
+                if stream:
+                    codec = stream.get("codec_name") or ""
+                    if needs_proxy(codec, stream.get("pix_fmt")):
+                        state = "done" if make_proxy(path) else "fail"
+            with db() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO proxy(path, state, ts, codec)"
+                    " VALUES (?,?,?,?)", (path, state, time.time(), codec))
+                conn.commit()
+            if state == "done":
+                PROXY["done"] += 1
+            elif state == "fail":
+                PROXY["fail"] += 1
+            else:
+                PROXY["skip"] += 1
+            if state == "done":
+                print("прокси: готов %s" % os.path.basename(path), flush=True)
+    except Exception as exc:  # pragma: no cover
+        print("прокси: остановлено (%s)" % exc, flush=True)
+    finally:
+        PROXY["running"] = False
+        print("прокси: готово %d, ошибок %d, не требует %d"
+              % (PROXY["done"], PROXY["fail"], PROXY["skip"]), flush=True)
 
 
 def warm_posters():
@@ -2759,6 +2899,11 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, "image/jpeg", cache=True)
 
     def _serve_file(self, real):
+        # Есть перекодированная копия — отдаём её вместо оригинала. Клиент
+        # просит старый AVI/MJPEG, а получает обычный H.264 и играет молча.
+        alt = proxy_file(real)
+        if os.path.isfile(alt):
+            real = alt
         ext = os.path.splitext(real)[1].lower()
         ctype = CTYPES.get(ext, "application/octet-stream")
         try:
@@ -3171,6 +3316,8 @@ def main():
         threading.Thread(target=warm_frames, daemon=True).start()
     if POSTER_WARM:
         threading.Thread(target=warm_posters, daemon=True).start()
+    if PROXY_WARM:
+        threading.Thread(target=warm_proxies, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print("gallery listening on :%d, roots=%s" % (PORT, ROOTS), flush=True)
     srv.serve_forever()
