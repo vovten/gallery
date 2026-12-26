@@ -186,6 +186,10 @@
     var u = "/api/admin/faces?limit=120&offset=" + (offset || 0) +
             "&min_size=" + (parseInt(el.facesMin.value, 10) || 3);
     if (el.facesUnnamed.checked) { u += "&named=no"; }
+    // Поиск идёт на сервере — по имени и псевдонимам сразу по всем кластерам,
+    // а не только по тем 120, что уже подгружены в сетку.
+    var q = (state.facesFilter || "").trim();
+    if (q) { u += "&q=" + encodeURIComponent(q); }
     return u;
   }
 
@@ -511,8 +515,9 @@
     clearTimeout(facesTimer);
     facesTimer = setTimeout(function () {
       state.facesFilter = el.facesSearch.value;
-      applyFacesFilter();
-    }, 200);
+      // фильтруем на сервере: он знает и псевдонимы, и кластеры за пределами страницы
+      loadFaces(true);
+    }, 250);
   });
 
   function render() {

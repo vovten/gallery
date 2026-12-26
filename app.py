@@ -2375,6 +2375,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             limit, offset, min_size = 300, 0, 3
         named = (query.get("named", [""])[0] or "").strip()
+        q = (query.get("q", [""])[0] or "").strip()
         with db() as conn:
             where = ["size >= ?"]
             params = [min_size]
@@ -2382,6 +2383,22 @@ class Handler(BaseHTTPRequestHandler):
                 where.append("name IS NOT NULL AND name <> ''")
             elif named == "no":
                 where.append("(name IS NULL OR name = '')")
+            # Поиск по имени и псевдонимам. SQLite LIKE не знает кириллицу,
+            # а именованных кластеров сотни — фильтруем в Python и подставляем id.
+            if q:
+                ql = q.casefold()
+                hit = set()
+                for r in conn.execute("SELECT id, name FROM face_cluster"):
+                    if ql in (r["name"] or "").casefold():
+                        hit.add(r["id"])
+                for a in conn.execute("SELECT cluster_id, alias FROM face_alias"):
+                    if ql in (a["alias"] or "").casefold():
+                        hit.add(a["cluster_id"])
+                if not hit:
+                    where.append("1 = 0")
+                else:
+                    where.append("id IN (" + ",".join("?" * len(hit)) + ")")
+                    params.extend(sorted(hit))
             clause = " WHERE " + " AND ".join(where)
             total = conn.execute("SELECT COUNT(*) FROM face_cluster" + clause,
                                  params).fetchone()[0]
