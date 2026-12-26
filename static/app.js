@@ -623,7 +623,9 @@
     albumHint("");
     renderPick();
     el.albumDlg.hidden = false;
-    el.albumTitle.focus();
+    // фокус в поле — как в мобилке: окно только что раскрылось,
+    // поэтому ставим его следующим тиком, иначе браузер его теряет
+    setTimeout(function () { el.albumTitle.focus(); }, 30);
   }
 
   function closeAlbumDlg() {
