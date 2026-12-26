@@ -252,6 +252,19 @@ def init_db():
                )"""
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_label_label ON doc_label(label)")
+        # Избранное: личные закладки. Ключ (пользователь, файл) — у каждого свой
+        # список, поэтому user_id обязателен: «сердечко» Вовы не должно всплывать
+        # у Ксюши. Отдельная таблица, а не колонка в photos: фото пересканируются
+        # и строки перезаписываются, закладки при этом должны выжить.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS favorites (
+                   user_id INTEGER NOT NULL,
+                   photo_id INTEGER NOT NULL,
+                   ts REAL NOT NULL,
+                   PRIMARY KEY (user_id, photo_id)
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_favorites_user ON favorites(user_id, ts DESC)")
         # Кластеры лиц. Считаются офлайн на хосте (InsightFace + greedy centroid),
         # сюда импортируются. Имя кластера задаёт админ, оно же — метка человека.
         conn.execute(
@@ -1285,7 +1298,25 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError, OverflowError):
             return None
 
-    def _photo_out(self, row, faces=None):
+    def _fav_ids(self, user):
+        """Все id избранного текущего пользователя — одним запросом на запрос.
+
+        Список маленький (закладки, а не весь архив), поэтому держим его set'ом
+        и переиспользуем в пределах одного HTTP-запроса: иначе на страницу из
+        120 фото уходило бы 120 отдельных COUNT'ов.
+        """
+        if not user:
+            return set()
+        cache = getattr(self, "_fav_cache", None)
+        if cache is not None and cache[0] == user["id"]:
+            return cache[1]
+        with db() as conn:
+            ids = {r[0] for r in conn.execute(
+                "SELECT photo_id FROM favorites WHERE user_id = ?", (user["id"],))}
+        self._fav_cache = (user["id"], ids)
+        return ids
+
+    def _photo_out(self, row, faces=None, user=None):
         """Объект Photo: id/thumb/full — обязательные, остальное по возможности.
 
         Старые поля (name/size/w/h/ts/path) остаются на месте: на них держится
@@ -1311,6 +1342,8 @@ class Handler(BaseHTTPRequestHandler):
             "thumb": self._thumb_url(real),
             "full": self._full_url(real),
             "faces": faces,
+            # сердечко в сетке и в просмотре рисуется по этому полю
+            "fav": row["id"] in self._fav_ids(user),
         }
 
     # ---- routes
@@ -1478,6 +1511,8 @@ class Handler(BaseHTTPRequestHandler):
             self._save_prefs(user)
         elif path == "/api/share":
             self._share_create(user)
+        elif path == "/api/favorite":
+            self._favorite_toggle(user)
         elif path.startswith("/api/admin/users"):
             if not self._admin_guard(user):
                 return
@@ -2279,7 +2314,7 @@ class Handler(BaseHTTPRequestHandler):
             return SEARCH_HEALTH["ok"]
         ok = False
         try:
-            with urllib.request.urlopen(SEARCH_URL + "/health", timeout=2) as r:
+            with urllib.request.urlopen(SEARCH_URL + "/health", timeout=6) as r:
                 ok = r.status == 200
         except Exception:
             ok = False
@@ -2305,6 +2340,10 @@ class Handler(BaseHTTPRequestHandler):
         if kind in ("photo", "video"):
             where.append("kind = ?")
             params.append(kind)
+        # ?fav=1 — только личное избранное (и фото, и видео)
+        if (query.get("fav", [""])[0] or "").strip().lower() in ("1", "true", "yes"):
+            where.append("id IN (SELECT photo_id FROM favorites WHERE user_id = ?)")
+            params.append(user["id"])
         text = (query.get("q", [""])[0] or "").strip()
         if text and not query.get("sem"):
             # Ищем одновременно по имени файла и по имени человека на фото.
@@ -2514,7 +2553,7 @@ class Handler(BaseHTTPRequestHandler):
         cos = meta.pop("cos", {}) or {}
         items = []
         for r in page:
-            d = self._photo_out(r, fc.get(r["id"], 0))
+            d = self._photo_out(r, fc.get(r["id"], 0), user)
             d["score"] = scores.get(r["id"], 0.0)
             d["cos"] = cos.get(r["id"])
             items.append(d)
@@ -2587,7 +2626,7 @@ class Handler(BaseHTTPRequestHandler):
                 params + [limit, offset],
             ).fetchall()
         fc = self._face_counts([r["id"] for r in rows])
-        items = [self._photo_out(r, fc.get(r["id"], 0)) for r in rows]
+        items = [self._photo_out(r, fc.get(r["id"], 0), user) for r in rows]
         return {
             "total": total,
             "limit": limit,
@@ -2623,7 +2662,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
             return
         faces = self._face_counts([row["id"]]).get(row["id"], 0)
-        self._json(200, self._photo_out(row, faces))
+        self._json(200, self._photo_out(row, faces, user))
 
     def _image(self, path, query, user):
         raw = query.get("p", [""])[0]
@@ -2772,6 +2811,48 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, data, "image/jpeg", cache=False)
             return
         self._send(200, data, "image/jpeg", cache=True)
+
+    def _favorite_toggle(self, user):
+        """Сердечко: добавить файл в избранное или убрать оттуда.
+
+        Тело: {"id": 123, "on": true|false}. Без "on" — просто переключить.
+        Права те же, что и на просмотр: чужое фото в избранное не положить,
+        иначе личный список стал бы обходным путём к чужим папкам.
+        """
+        data = self._read_json() or {}
+        try:
+            pid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужен id"})
+            return
+        vis, vparams = access_sql(user)
+        if vis is None:
+            self._json(404, {"error": "not found"})
+            return
+        with db() as conn:
+            row = conn.execute(
+                "SELECT id FROM photos WHERE id = ? AND " + vis,
+                [pid] + list(vparams)).fetchone()
+            if row is None:
+                self._json(404, {"error": "not found"})
+                return
+            cur = conn.execute(
+                "SELECT 1 FROM favorites WHERE user_id = ? AND photo_id = ?",
+                (user["id"], pid)).fetchone()
+            on = data.get("on")
+            want = (not bool(cur)) if on is None else bool(on)
+            if want and not cur:
+                conn.execute("INSERT OR IGNORE INTO favorites VALUES (?, ?, ?)",
+                             (user["id"], pid, time.time()))
+            elif not want and cur:
+                conn.execute("DELETE FROM favorites WHERE user_id = ? AND photo_id = ?",
+                             (user["id"], pid))
+            conn.commit()
+            count = conn.execute(
+                "SELECT COUNT(*) FROM favorites WHERE user_id = ?",
+                (user["id"],)).fetchone()[0]
+        self._fav_cache = None
+        self._json(200, {"id": pid, "fav": bool(want), "count": count})
 
     def _share_create(self, user):
         data = self._read_json() or {}
