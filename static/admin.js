@@ -1001,7 +1001,109 @@
 
     el.editor.appendChild(rootsPanel);
 
+    /* --- альбомы (виртуальные подборки) --- */
+    // Альбомы выдаются тут же, рядом с каталогами: «видит эти папки и эти
+    // подборки» — одна мысль в одном месте. Отдельный ключик у каждого
+    // альбома в галерее убрали, чтобы не было двух мест для одного действия.
+    var albPanel = document.createElement("div");
+    albPanel.className = "panel";
+    albPanel.innerHTML =
+      "<h2 class=\"panel__title\">Доступные альбомы</h2>" +
+      "<p class=\"panel__hint\">Отметьте подборки, которые видит " +
+      esc(u.username) + "." +
+      (u.is_admin ? " Администратор видит все альбомы." :
+        " Чтобы человек видел <b>только</b> альбомы, включите флаг" +
+        " «Только альбомы» выше.") + "</p>";
+
+    var albList = document.createElement("div");
+    albList.className = "albumsacl";
+    albPanel.appendChild(albList);
+    el.editor.appendChild(albPanel);
+    loadAlbumGrants(u, albList);
+
     renderTree();
+  }
+
+  /* --------------------------------------------------- доступ к альбомам */
+  // Список альбомов берём из /api/valbums: админу он отдаёт заодно и тех,
+  // кому доступ уже выдан (user_ids), поэтому одного запроса хватает.
+  function loadAlbumGrants(u, box) {
+    box.textContent = "Загрузка…";
+    api("/api/valbums").then(function (d) {
+      box.textContent = "";
+      var albums = d.albums || [];
+      if (!albums.length) {
+        var none = document.createElement("p");
+        none.className = "panel__hint";
+        none.textContent = "Альбомов пока нет. Создайте их в галерее — кнопка «+» на полке «Альбомы».";
+        box.appendChild(none);
+        return;
+      }
+
+      var rows = [];
+      albums.forEach(function (a) {
+        var on = (a.user_ids || []).indexOf(u.id) >= 0;
+        var lab = document.createElement("label");
+        lab.className = "albumsacl__row";
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = on;
+        cb.disabled = !!u.is_admin;
+        var nm = document.createElement("span");
+        nm.className = "albumsacl__name";
+        nm.textContent = a.title;
+        var mt = document.createElement("span");
+        mt.className = "albumsacl__meta";
+        mt.textContent = (a.shared ? "общий · " : "") + (a.count || 0) + " файлов";
+        lab.appendChild(cb);
+        lab.appendChild(nm);
+        lab.appendChild(mt);
+        box.appendChild(lab);
+        rows.push({ id: a.id, cb: cb, was: on });
+      });
+
+      var actions = document.createElement("div");
+      actions.className = "formrow";
+      actions.style.marginTop = "14px";
+      var save = document.createElement("button");
+      save.className = "btn btn--primary";
+      save.type = "button";
+      save.textContent = "Сохранить альбомы";
+      save.disabled = !!u.is_admin;
+      save.addEventListener("click", function () {
+        var todo = rows.filter(function (r) { return r.cb.checked !== r.was; });
+        if (!todo.length) {
+          toast("Изменений нет");
+          return;
+        }
+        // по одному: два быстрых запроса по одному альбому гоняются за строку
+        save.disabled = true;
+        var i = 0;
+        var step = function () {
+          if (i >= todo.length) {
+            toast("Доступы к альбомам сохранены");
+            loadAlbumGrants(u, box);
+            return;
+          }
+          var r = todo[i++];
+          post("/api/valbums/access", { id: r.id, user_id: u.id, on: r.cb.checked })
+            .then(step)
+            .catch(function (e) {
+              save.disabled = false;
+              toast(e.message, "err");
+            });
+        };
+        step();
+      });
+      actions.appendChild(save);
+      box.appendChild(actions);
+    }).catch(function (e) {
+      box.textContent = "";
+      var err = document.createElement("p");
+      err.className = "panel__hint";
+      err.textContent = "Не удалось загрузить альбомы: " + e.message;
+      box.appendChild(err);
+    });
   }
 
   /* ---------------------------------------------------------------- tree */

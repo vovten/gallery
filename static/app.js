@@ -373,19 +373,8 @@
       open.addEventListener("click", function () { openAlbum(a.id, a.title); });
       row.appendChild(open);
 
-      // доступ правит только админ — остальным кнопка бессмысленна
-      if (state.isAdmin) {
-        var acc = document.createElement("button");
-        acc.type = "button";
-        acc.className = "albumrow__act";
-        acc.title = "Кому виден альбом";
-        acc.textContent = "🔑";
-        acc.addEventListener("click", function (e) {
-          e.stopPropagation();
-          openAccess(a);
-        });
-        row.appendChild(acc);
-      }
+      // Доступ к альбому выдаётся в админке, рядом с каталогами пользователя:
+      // одно место для «что человек видит», без второго ключика в галерее.
       if (a.can_edit) {
         var del = document.createElement("button");
         del.type = "button";
