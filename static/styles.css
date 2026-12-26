@@ -1,3 +1,9 @@
+/* Атрибут hidden обязан побеждать любые display: flex/inline-flex из классов.
+   Без !important `.menu__item { display: flex }` и `.lb__icon { display: inline-flex }`
+   перебивали встроенное правило браузера, и админские пункты (скрытые, глазик,
+   корзина) оставались на экране у обычного пользователя. */
+[hidden] { display: none !important; }
+
 :root {
   --bg: #0c0e12;
   --panel: #15181f;
