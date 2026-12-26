@@ -508,6 +508,87 @@ def allowed_path(real, user):
     return False
 
 
+def hide_one(pid, on=None):
+    """Скрыть или вернуть один файл. Возвращает (код ответа, тело)."""
+    with db() as conn:
+        row = conn.execute(
+            "SELECT id, hidden FROM photos WHERE id = ?", (pid,)).fetchone()
+        if row is None:
+            return 404, {"error": "not found", "id": pid}
+        want = (not bool(row["hidden"])) if on is None else bool(on)
+        conn.execute("UPDATE photos SET hidden = ? WHERE id = ?",
+                     (1 if want else 0, pid))
+        conn.commit()
+    return 200, {"id": pid, "hidden": want}
+
+
+def delete_one(pid):
+    """Убрать один файл в корзину и вычистить его записи. (код, тело)."""
+    with db() as conn:
+        row = conn.execute("SELECT id, path, name, size FROM photos WHERE id = ?",
+                           (pid,)).fetchone()
+    if row is None:
+        return 404, {"error": "фотография не найдена", "id": pid}
+    src = row["path"]
+    real = os.path.realpath(src)
+    # Только внутри фото-корней и только обычный файл, не симлинк.
+    if not valid_root_path(real) or os.path.islink(src):
+        return 403, {"error": "файл вне разрешённых корней", "id": pid}
+    moved, missing = None, not os.path.exists(real)
+    if not missing:
+        if not os.path.isfile(real):
+            return 409, {"error": "это не обычный файл", "id": pid}
+        dest_dir = os.path.join(TRASH_DIR, datetime.now().strftime("%Y-%m-%d"))
+        dest = os.path.join(dest_dir, "%d_%s" % (pid, os.path.basename(real)))
+        try:
+            os.makedirs(dest_dir, exist_ok=True)
+            stem, ext = os.path.splitext(dest)
+            n = 1
+            while os.path.exists(dest):
+                dest = "%s-%d%s" % (stem, n, ext)
+                n += 1
+            try:
+                os.replace(src, dest)
+            except OSError as exc:
+                if exc.errno != errno.EXDEV:
+                    raise
+                shutil.copy2(src, dest)
+                os.unlink(src)
+            moved = dest
+        except PermissionError:
+            return 500, {"error": "нет прав на запись: фото-корни смонтированы "
+                                  "только для чтения", "id": pid}
+        except OSError as exc:
+            return 500, {"error": "не удалось удалить файл: %s" % str(exc)[:150],
+                         "id": pid}
+    with db() as conn:
+        conn.execute("DELETE FROM photos WHERE id = ?", (pid,))
+        for table in ("doc_flags", "trash_flags", "doc_label"):
+            conn.execute("DELETE FROM %s WHERE photo_id = ?" % table, (pid,))
+    FOLDER_CACHE["ts"] = 0.0
+    return 200, {"ok": True, "id": pid, "name": row["name"],
+                 "trashed": moved, "missing": missing}
+
+
+def parse_ids(data):
+    """Достать список id из тела запроса. (ids, ошибка) — ровно одно из двух."""
+    if not isinstance(data, dict):
+        return None, "нужен JSON"
+    raw = data.get("ids")
+    if raw is None and data.get("id") is not None:
+        raw = [data.get("id")]
+    if not isinstance(raw, list):
+        return None, "нужен список ids"
+    out = []
+    for v in raw:
+        try:
+            out.append(int(v))
+        except (TypeError, ValueError):
+            continue
+    # Больше 500 за раз не берём: это сотни файлов и минуты работы на NAS.
+    return out[:500], None
+
+
 def valid_root_path(path):
     """Путь допускается, если это корень или его потомок (и реально существует)."""
     if not isinstance(path, str) or not path:
@@ -1709,6 +1790,14 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_photo_hide(user)
+        elif path == "/api/admin/photos/delete":
+            if not self._admin_guard(user):
+                return
+            self._admin_photos_delete(user)
+        elif path == "/api/admin/photos/hide":
+            if not self._admin_guard(user):
+                return
+            self._admin_photos_hide(user)
         else:
             self._json(404, {"error": "not found"})
 
@@ -2115,18 +2204,32 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             self._json(400, {"error": "нужен id"})
             return
+        code, payload = hide_one(pid, data.get("on"))
+        self._json(code, payload)
+
+    def _admin_photos_hide(self, user):
+        """Пакетно: {"ids": [..], "on": true|false}. Ответ — что реально изменилось."""
+        data = self._read_json()
+        ids, err = parse_ids(data)
+        if err:
+            self._json(400, {"error": err})
+            return
+        if not ids:
+            self._json(400, {"error": "пустой список ids"})
+            return
         on = data.get("on")
-        with db() as conn:
-            row = conn.execute(
-                "SELECT id, hidden FROM photos WHERE id = ?", (pid,)).fetchone()
-            if row is None:
-                self._json(404, {"error": "not found"})
-                return
-            want = (not bool(row["hidden"])) if on is None else bool(on)
-            conn.execute("UPDATE photos SET hidden = ? WHERE id = ?",
-                         (1 if want else 0, pid))
-            conn.commit()
-        self._json(200, {"id": pid, "hidden": want})
+        want = None if on is None else bool(on)
+        done, errors = [], []
+        for pid in ids:
+            code, payload = hide_one(pid, want)
+            if code == 200:
+                done.append(pid)
+                if want is None:
+                    want = bool(payload.get("hidden"))
+            else:
+                errors.append({"id": pid, "error": payload.get("error")})
+        self._json(200, {"ids": done, "count": len(done), "errors": errors,
+                         "hidden": bool(want)})
 
     def _admin_photo_delete(self, user):
         """Удалить фотографию с сервера.
@@ -2144,54 +2247,28 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             self._json(400, {"error": "нужен id фотографии"})
             return
-        with db() as conn:
-            row = conn.execute("SELECT id, path, name, size FROM photos WHERE id = ?",
-                               (pid,)).fetchone()
-        if row is None:
-            self._json(404, {"error": "фотография не найдена"})
+        code, payload = delete_one(pid)
+        self._json(code, payload)
+
+    def _admin_photos_delete(self, user):
+        """Пакетное удаление: {"ids": [..]}. Возвращает список удалённых и ошибки."""
+        data = self._read_json()
+        ids, err = parse_ids(data)
+        if err:
+            self._json(400, {"error": err})
             return
-        src = row["path"]
-        real = os.path.realpath(src)
-        # Только внутри фото-корней и только обычный файл, не симлинк.
-        if not valid_root_path(real) or os.path.islink(src):
-            self._json(403, {"error": "файл вне разрешённых корней"})
+        if not ids:
+            self._json(400, {"error": "пустой список ids"})
             return
-        moved, missing = None, not os.path.exists(real)
-        if not missing:
-            if not os.path.isfile(real):
-                self._json(409, {"error": "это не обычный файл"})
-                return
-            dest_dir = os.path.join(TRASH_DIR, datetime.now().strftime("%Y-%m-%d"))
-            dest = os.path.join(dest_dir, "%d_%s" % (pid, os.path.basename(real)))
-            try:
-                os.makedirs(dest_dir, exist_ok=True)
-                stem, ext = os.path.splitext(dest)
-                n = 1
-                while os.path.exists(dest):
-                    dest = "%s-%d%s" % (stem, n, ext)
-                    n += 1
-                try:
-                    os.replace(src, dest)
-                except OSError as exc:
-                    if exc.errno != errno.EXDEV:
-                        raise
-                    shutil.copy2(src, dest)
-                    os.unlink(src)
-                moved = dest
-            except PermissionError:
-                self._json(500, {"error": "нет прав на запись: фото-корни смонтированы "
-                                          "только для чтения"})
-                return
-            except OSError as exc:
-                self._json(500, {"error": "не удалось удалить файл: %s" % str(exc)[:150]})
-                return
-        with db() as conn:
-            conn.execute("DELETE FROM photos WHERE id = ?", (pid,))
-            for table in ("doc_flags", "trash_flags", "doc_label"):
-                conn.execute("DELETE FROM %s WHERE photo_id = ?" % table, (pid,))
-        FOLDER_CACHE["ts"] = 0.0
-        self._json(200, {"ok": True, "id": pid, "name": row["name"],
-                         "trashed": moved, "missing": missing})
+        done, errors = [], []
+        for pid in ids:
+            code, payload = delete_one(pid)
+            if code == 200:
+                done.append(pid)
+            else:
+                errors.append({"id": pid, "error": payload.get("error")})
+        self._json(200, {"ok": True, "ids": done, "deleted": len(done),
+                         "errors": errors})
 
     def _admin_faces(self, query, user):
         """Список кластеров лиц: обложка, размер, имя.
