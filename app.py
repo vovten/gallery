@@ -183,6 +183,12 @@ def init_db():
         if "dur" not in cols:
             conn.execute("ALTER TABLE photos ADD COLUMN dur REAL")
             cols.append("dur")
+        # hidden: файл скрыт от всех, кроме админа. Сам файл остаётся на месте —
+        # это не корзина: снять галочку можно в любой момент, и ничего не пропадёт.
+        if "hidden" not in cols:
+            conn.execute("ALTER TABLE photos ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+            cols.append("hidden")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_hidden ON photos(hidden)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_kind ON photos(kind)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_name_fold"
                      " ON photos(name_fold)")
@@ -429,6 +435,18 @@ def access_sql(user):
         clause = "(" + clause + ") AND " + doc
         params = list(params) + docparams
     return clause, params
+
+
+def hidden_photo_path(real):
+    """Скрыт ли файл вручную (колонка hidden) — защита прямых ссылок на /img/."""
+    try:
+        with db() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM photos WHERE path = ? AND hidden = 1 LIMIT 1",
+                (real,)).fetchone()
+        return row is not None
+    except sqlite3.Error:
+        return False
 
 
 def doc_hidden_path(real):
@@ -1344,6 +1362,8 @@ class Handler(BaseHTTPRequestHandler):
             "faces": faces,
             # сердечко в сетке и в просмотре рисуется по этому полю
             "fav": row["id"] in self._fav_ids(user),
+            # скрытый файл видит только админ — у него и глазик зачёркнут
+            "hidden": bool(row["hidden"]) if "hidden" in row.keys() else False,
         }
 
     # ---- routes
@@ -1545,6 +1565,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_photo_delete(user)
+        elif path == "/api/admin/photo/hide":
+            if not self._admin_guard(user):
+                return
+            self._admin_photo_hide(user)
         else:
             self._json(404, {"error": "not found"})
 
@@ -1937,6 +1961,32 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"ok": True, "id": pid, "label": label,
                          "score": score[0] if score else None,
                          "counts": counts})
+
+    def _admin_photo_hide(self, user):
+        """Скрыть файл от всех или вернуть обратно.
+
+        Тело: {"id": N, "on": true|false}. Скрытое не отдаётся ни в ленте, ни в
+        поиске, ни в таймлайне, ни по прямой ссылке /img/, ни в шаринге — только
+        админу. Файл при этом не трогаем: это не корзина, всё обратимо.
+        """
+        data = self._read_json() or {}
+        try:
+            pid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужен id"})
+            return
+        on = data.get("on")
+        with db() as conn:
+            row = conn.execute(
+                "SELECT id, hidden FROM photos WHERE id = ?", (pid,)).fetchone()
+            if row is None:
+                self._json(404, {"error": "not found"})
+                return
+            want = (not bool(row["hidden"])) if on is None else bool(on)
+            conn.execute("UPDATE photos SET hidden = ? WHERE id = ?",
+                         (1 if want else 0, pid))
+            conn.commit()
+        self._json(200, {"id": pid, "hidden": want})
 
     def _admin_photo_delete(self, user):
         """Удалить фотографию с сервера.
@@ -2344,6 +2394,9 @@ class Handler(BaseHTTPRequestHandler):
         if (query.get("fav", [""])[0] or "").strip().lower() in ("1", "true", "yes"):
             where.append("id IN (SELECT photo_id FROM favorites WHERE user_id = ?)")
             params.append(user["id"])
+        # скрытые файлы не видит никто, кроме админа: он же должен их вернуть
+        if not user["is_admin"]:
+            where.append("hidden = 0")
         text = (query.get("q", [""])[0] or "").strip()
         if text and not query.get("sem"):
             # Ищем одновременно по имени файла и по имени человека на фото.
@@ -2538,7 +2591,8 @@ class Handler(BaseHTTPRequestHandler):
         marks = ",".join("?" * len(pool))
         with db() as conn:
             rows = conn.execute(
-                "SELECT id, path, name, size, w, h, kind, dur, COALESCE(taken, mtime) AS ts"
+                "SELECT id, path, name, size, w, h, kind, dur, hidden,"
+                " COALESCE(taken, mtime) AS ts"
                 " FROM photos WHERE " + base_where +
                 " AND id IN (" + marks + ")", params + pool).fetchall()
         by_id = {r["id"]: r for r in rows}
@@ -2620,7 +2674,7 @@ class Handler(BaseHTTPRequestHandler):
         with db() as conn:
             total = conn.execute("SELECT COUNT(*) FROM photos" + clause, params).fetchone()[0]
             rows = conn.execute(
-                "SELECT id, path, name, size, w, h, kind, dur,"
+                "SELECT id, path, name, size, w, h, kind, dur, hidden,"
                 " COALESCE(taken, mtime) AS ts"
                 " FROM photos" + clause + " ORDER BY " + order + " LIMIT ? OFFSET ?",
                 params + [limit, offset],
@@ -2655,7 +2709,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         with db() as conn:
             row = conn.execute(
-                "SELECT id, path, name, size, w, h, kind, dur, COALESCE(taken, mtime) AS ts"
+                "SELECT id, path, name, size, w, h, kind, dur, hidden,"
+                " COALESCE(taken, mtime) AS ts"
                 " FROM photos WHERE id = ? AND " + vis, [pid] + list(vparams)
             ).fetchone()
         if row is None:
@@ -2676,6 +2731,9 @@ class Handler(BaseHTTPRequestHandler):
         # Скрытый мусор не отдаём по прямому пути — но админу отдаём, иначе
         # он не увидит, что именно скрыто, и не сможет снять ошибочную метку.
         if doc_hidden_path(real) and not user["is_admin"]:
+            self._json(404, {"error": "not found"})
+            return
+        if hidden_photo_path(real) and not user["is_admin"]:
             self._json(404, {"error": "not found"})
             return
         if path.startswith("/img/full/"):
@@ -2871,6 +2929,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
             return
         if doc_hidden_path(real):
+            self._json(404, {"error": "not found"})
+            return
+        # скрытое вручную не расшариваем никому, включая тех, у кого есть ссылка
+        if hidden_photo_path(real):
             self._json(404, {"error": "not found"})
             return
         token = secrets.token_urlsafe(18)
