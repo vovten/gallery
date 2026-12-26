@@ -46,7 +46,7 @@
               <rect x="3" y="4" width="18" height="16" rx="2"/>
               <circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 21"/>
             </svg>
-            <span>Только фото</span>
+            <span>Фото</span>
           </button>
           <button class="menu__item" type="button" role="menuitem" data-kind="video">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -54,7 +54,26 @@
               <path d="m22 8-6 4 6 4V8z"/>
               <rect x="2" y="6" width="14" height="12" rx="2"/>
             </svg>
-            <span>Только видео</span>
+            <span>Видео</span>
+          </button>
+          <button class="menu__item" type="button" role="menuitem" data-kind="fav">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 21s-6.7-4.35-9.33-8.02C.9 10.2 1.9 6.6 5.1 5.5c1.9-.65 3.9.06 5 1.7
+                       1.1-1.64 3.1-2.35 5-1.7 3.2 1.1 4.2 4.7 2.43 7.48C18.7 16.65 12 21 12 21z"/>
+            </svg>
+            <span>Избранное</span>
+          </button>
+          <!-- скрытое видит и возвращает только админ -->
+          <button class="menu__item" type="button" role="menuitem" data-kind="hidden"
+                  id="kindHiddenItem" hidden>
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6z"/>
+              <circle cx="12" cy="12" r="2.5"/>
+              <path d="m3 21 18-18"/>
+            </svg>
+            <span>Скрытые</span>
           </button>
         </div>
       </div>
@@ -166,6 +185,25 @@
     <div class="lb__bottom">
       <div class="lb__row">
         <div class="lb__name" id="lbName"></div>
+        <button class="lb__icon lb__icon--fav" id="lbFav" type="button"
+                title="В избранное (F)" aria-label="В избранное">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+               aria-hidden="true" focusable="false">
+            <path d="M12 20.5s-6.2-4-8.7-7.4C1.5 10.4 2.4 7.2 5.4 6.2c1.8-.6 3.6.06 4.6 1.6
+                     1-1.54 2.8-2.2 4.6-1.6 3 1 3.9 4.2 2.1 6.9C18.2 16.5 12 20.5 12 20.5z"/>
+          </svg>
+        </button>
+        <button class="lb__icon" id="lbHide" type="button"
+                title="Скрыть от всех (только админ)" aria-label="Скрыть от всех" hidden>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+               aria-hidden="true" focusable="false">
+            <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6z"/>
+            <circle cx="12" cy="12" r="2.6"/>
+            <path id="lbHideSlash" d="m4 20 16-16" style="display:none"/>
+          </svg>
+        </button>
         <button class="lb__icon" id="lbShare" type="button" title="Поделиться (S)" aria-label="Поделиться">
           <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
             <path fill="currentColor" d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/>

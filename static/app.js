@@ -42,7 +42,11 @@
     lbPrev: document.getElementById("lbPrev"),
     lbNext: document.getElementById("lbNext"),
     lbShare: document.getElementById("lbShare"),
+    lbFav: document.getElementById("lbFav"),
+    lbHide: document.getElementById("lbHide"),
+    lbHideSlash: document.getElementById("lbHideSlash"),
     lbDelete: document.getElementById("lbDelete"),
+    kindHiddenItem: document.getElementById("kindHiddenItem"),
     confirm: document.getElementById("confirm"),
     confirmText: document.getElementById("confirmText"),
     confirmHint: document.getElementById("confirmHint"),
@@ -69,7 +73,8 @@
     dir: "",
     q: "",
     sort: "taken_desc",
-    // "" — всё, "photo" — только снимки, "video" — только видео
+    // "" — всё, "photo" — снимки, "video" — ролики,
+    // "fav" — избранное, "hidden" — скрытые (только у админа)
     kind: "",
     year: "",
     month: "",
@@ -138,6 +143,22 @@
         if (!r.ok) { throw new Error("HTTP " + r.status); }
         return r.json();
       });
+  }
+
+  function postJson(url, body) {
+    return fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      if (r.status === 401) {
+        location.href = "/login?next=" + encodeURIComponent(location.pathname + location.hash);
+        throw new Error("unauthorized");
+      }
+      if (!r.ok) { throw new Error("HTTP " + r.status); }
+      return r.json();
+    });
   }
 
   function fmtSize(bytes) {
@@ -310,6 +331,17 @@
     }
   }
 
+  // «Избранное» и «Скрытые» — не kind, а отдельные флаги: там и фото, и видео,
+  // одной колонкой kind их не выразить.
+  function kindQuery() {
+    if (state.kind === "fav") { return "fav=1"; }
+    if (state.kind === "hidden") { return "hidden=1"; }
+    if (state.kind === "photo" || state.kind === "video") {
+      return "kind=" + encodeURIComponent(state.kind);
+    }
+    return "";
+  }
+
   function fmtNum(n) {
     return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
   }
@@ -323,7 +355,8 @@
     // год пропадает из списка вместе с подсветкой и с списком месяцев.
     // К тому же счётчики по названию файла врáли бы при смысловом поиске.
     if (state.dir) { qs.push("dir=" + encodeURIComponent(state.dir)); }
-    if (state.kind) { qs.push("kind=" + encodeURIComponent(state.kind)); }
+    var kq = kindQuery();
+    if (kq) { qs.push(kq); }
     // Дерево дат должно считаться в том же поясе, что и подписи под фото,
     // иначе на границе месяца счётчики разъезжаются с содержимым.
     qs.push("tz=" + tzOffset());
@@ -477,7 +510,8 @@
       if (state.q) { url += "&q=" + encodeURIComponent(state.q); }
     }
     if (state.dir) { url += "&dir=" + encodeURIComponent(state.dir); }
-    if (state.kind) { url += "&kind=" + encodeURIComponent(state.kind); }
+    var kq = kindQuery();
+    if (kq) { url += "&" + kq; }
     if (state.year) {
       url += "&year=" + encodeURIComponent(state.year) +
              "&tz=" + tzOffset();
@@ -547,7 +581,8 @@
   function appendTile(p, index) {
     var isVid = p.kind === "video";
     var tile = document.createElement("div");
-    tile.className = "tile" + (isVid ? " tile--video" : "");
+    tile.className = "tile" + (isVid ? " tile--video" : "") +
+      (p.hidden ? " tile--hidden" : "");
     tile.title = p.name + " · " + fmtSize(p.size) + " · " + fmtDate(p.ts);
 
     var img = document.createElement("img");
@@ -588,6 +623,25 @@
       badge.className = "tile__score";
       badge.textContent = Math.round(p.score) + "%";
       tile.appendChild(badge);
+    }
+
+    // сердечко избранного — без плашки, только тень: на светлом кадре
+    // серая подложка выглядела бы заплаткой
+    if (p.fav) {
+      var hb = document.createElement("div");
+      hb.className = "tile__fav";
+      hb.textContent = "\u2665";
+      tile.appendChild(hb);
+    }
+    // скрытое от всех: перечёркнутый глазик, плитка приглушена
+    if (p.hidden) {
+      var eb = document.createElement("div");
+      eb.className = "tile__hidden";
+      eb.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
+        ' stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6z"/>' +
+        '<circle cx="12" cy="12" r="2.6"/><path d="m4 20 16-16"/></svg>';
+      tile.appendChild(eb);
     }
 
     var nm = document.createElement("div");
@@ -635,8 +689,96 @@
     el.lbMeta.textContent = fmtWhen(item.ts) + " · " + fmtSize(item.size) +
       (dur ? " · " + dur : "") +
       " · " + (index + 1) + "/" + state.items.length;
+    syncLbActions(item);
     el.lbPrev.style.visibility = index > 0 ? "visible" : "hidden";
     el.lbNext.style.visibility = index < state.items.length - 1 ? "visible" : "hidden";
+  }
+
+  function currentItem() {
+    var idx = parseInt(el.lightbox.dataset.index || "0", 10);
+    return state.items[idx] || null;
+  }
+
+  // Сердечко и глазик живут в просмотре, но состояние у них общее с плиткой,
+  // поэтому после переключения лента перерисовывается из state.items.
+  function redrawGrid() {
+    el.grid.textContent = "";
+    state.items.forEach(function (p, i) { appendTile(p, i); });
+  }
+
+  function syncLbActions(item) {
+    if (!item) { return; }
+    if (el.lbFav) {
+      el.lbFav.classList.toggle("lb__icon--fav-on", !!item.fav);
+      el.lbFav.title = item.fav ? "Убрать из избранного (F)" : "В избранное (F)";
+    }
+    if (el.lbHide) {
+      el.lbHide.hidden = !state.isAdmin;
+      // у SVG нет атрибута hidden — прячем перечёркивание через style
+      if (el.lbHideSlash) {
+        el.lbHideSlash.style.display = item.hidden ? "" : "none";
+      }
+      el.lbHide.classList.toggle("lb__icon--warn", !!item.hidden);
+      el.lbHide.title = item.hidden
+        ? "Вернуть всем (только админ)" : "Скрыть от всех (только админ)";
+    }
+  }
+
+  // Короткое сообщение в строке статуса: своё действие человек должен увидеть
+  // там же, где обычно читает «найдено N».
+  var flashTimer = null;
+  function flash(text) {
+    el.status.textContent = text;
+    if (flashTimer) { clearTimeout(flashTimer); }
+    flashTimer = setTimeout(function () {
+      flashTimer = null;
+      el.status.textContent = state.total
+        ? "Найдено: " + state.total + " · показано " + state.items.length
+        : "Ничего не найдено";
+    }, 4000);
+  }
+
+  function toggleFav() {
+    var item = currentItem();
+    if (!item) { return; }
+    var want = !item.fav;
+    item.fav = want;
+    syncLbActions(item);
+    redrawGrid();
+    postJson("/api/favorite", { id: item.id, on: want }).then(function (d) {
+      item.fav = d.fav;
+      syncLbActions(item);
+      redrawGrid();
+      flash(d.fav ? "Добавлено в избранное" : "Убрано из избранного");
+      // в «Избранном» убранный файл должен уйти из ленты
+      if (state.kind === "fav" && !d.fav) { removeItemLocally(item.id); }
+    }).catch(function () {
+      item.fav = !want;
+      syncLbActions(item);
+      redrawGrid();
+      flash("Не удалось изменить избранное");
+    });
+  }
+
+  function toggleHide() {
+    var item = currentItem();
+    if (!item || !state.isAdmin) { return; }
+    var want = !item.hidden;
+    item.hidden = want;
+    syncLbActions(item);
+    redrawGrid();
+    postJson("/api/admin/photo/hide", { id: item.id, on: want }).then(function (d) {
+      item.hidden = d.hidden;
+      syncLbActions(item);
+      redrawGrid();
+      flash(d.hidden ? "Файл скрыт — виден только вам" : "Файл снова виден всем");
+      if (state.kind === "hidden" && !d.hidden) { removeItemLocally(item.id); }
+    }).catch(function () {
+      item.hidden = !want;
+      syncLbActions(item);
+      redrawGrid();
+      flash("Не удалось скрыть файл");
+    });
   }
 
   // Остановить и отпустить видеофайл: иначе браузер продолжает тянуть поток
@@ -1100,6 +1242,8 @@
   el.lbPrev.addEventListener("click", function () { step(-1); });
   el.lbNext.addEventListener("click", function () { step(1); });
   el.lbShare.addEventListener("click", openShare);
+  if (el.lbFav) { el.lbFav.addEventListener("click", toggleFav); }
+  if (el.lbHide) { el.lbHide.addEventListener("click", toggleHide); }
   el.shareClose.addEventListener("click", closeShare);
   el.shareCopy.addEventListener("click", copyShareLink);
   el.shareUrl.addEventListener("click", function () { el.shareUrl.select(); });
@@ -1142,6 +1286,7 @@
     if (e.key === "ArrowLeft") { step(-1); }
     if (e.key === "ArrowRight") { step(1); }
     if (e.key === "s" || e.key === "S" || e.key === "ы" || e.key === "Ы") { openShare(); }
+    if (e.key === "f" || e.key === "F" || e.key === "а" || e.key === "А") { toggleFav(); }
   });
 
   /* ------------------------------------------------------------ hash sync */
@@ -1173,7 +1318,8 @@
     var h = readHash();
     state.dir = h.dir || "";
     state.q = h.q || "";
-    state.kind = h.kind === "video" || h.kind === "photo" ? h.kind : "";
+    state.kind = (h.kind === "video" || h.kind === "photo" ||
+      h.kind === "fav" || h.kind === "hidden") ? h.kind : "";
     syncKindSeg();
     state.year = h.year || "";
     state.month = h.month || "";
@@ -1268,7 +1414,10 @@
   /* ----------------------------------------------------------------- init */
   // Фильтр «что показывать» — воронка в шапке. Раньше это была группа
   // подписанных кнопок, но три слова в узкой шапке теснили поиск.
-  var KIND_LABELS = { "": "всё", photo: "только фото", video: "только видео" };
+  var KIND_LABELS = {
+    "": "всё", photo: "только фото", video: "только видео",
+    fav: "избранное", hidden: "скрытые"
+  };
 
   function syncKindSeg() {
     if (!el.kindMenu) { return; }
@@ -1336,6 +1485,8 @@
         el.adminlink.hidden = false;
         el.rescan.hidden = false;
         el.lbDelete.hidden = false;
+        if (el.kindHiddenItem) { el.kindHiddenItem.hidden = false; }
+        if (el.lbHide) { el.lbHide.hidden = false; }
       }
     }
     state.searchReady = !!d.search;
