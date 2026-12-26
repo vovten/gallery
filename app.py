@@ -861,6 +861,10 @@ def warm_posters():
         time.sleep(5)
         while SCAN["running"]:
             time.sleep(5)
+        # Кадры для смыслового поиска важнее: один ffmpeg на этой машине
+        # упирается в CPU, и две грелки одновременно только мешают друг другу.
+        while FRAMES["running"]:
+            time.sleep(15)
         with db() as conn:
             rows = conn.execute("SELECT path FROM photos WHERE kind = 'video'")
             paths = [r["path"] for r in rows]
@@ -891,6 +895,146 @@ def warm_posters():
     finally:
         WARM["running"] = False
         print("обложки: готово %d" % WARM["done"], flush=True)
+
+
+# ------------------------------------------------------- кадры для смысла ---
+# Семантический поиск по видео: SigLIP не умеет видео, поэтому индексируем
+# несколько кадров-«ключей» из каждого ролика. Кадры делает ffmpeg здесь, на
+# NAS (на PC его нет, а тянуть 258 ГБ видео на PC — безумие), а забирает их
+# индексатор на PC прямо из этого кэша по SSH.
+FRAME_WARM = os.environ.get("FRAME_WARM", "1") == "1"
+FRAME_N = max(1, min(6, int(os.environ.get("FRAME_N", "3") or 3)))
+FRAME_SIZE = int(os.environ.get("FRAME_SIZE", "400") or 400)
+FRAME_DIR = os.path.join(CACHE_DIR, "frames")
+FRAME_SEM = threading.BoundedSemaphore(1)
+# Кадры — фоновая задача: на NAS всего два ядра, и без nice ffmpeg съедает
+# их целиком. Тогда HTTP-запросы галереи (в том числе health-чек сервиса
+# смыслового поиска с таймаутом 2 с) начинают отваливаться по времени.
+NICE = ["nice", "-n", "19"] if shutil.which("nice") else []
+FRAMES = {"running": False, "done": 0, "total": 0, "failed": 0, "ts": 0.0}
+
+
+def frame_file(pid, idx):
+    """Кадр номер idx ролика pid. Имя по id, а не по хэшу: индексатору на PC
+    нужно найти кадры по photo_id, которое он знает из gallery.db."""
+    return os.path.join(FRAME_DIR, str(int(pid)), "%d.jpg" % idx)
+
+
+def frame_marker(pid):
+    """Пустой файл-метка: кадры снять не удалось, повторять не надо."""
+    return os.path.join(FRAME_DIR, str(int(pid)), ".none")
+
+
+def frame_times(dur):
+    """Метки времени для кадров: 15%, 50%, 85% длительности.
+
+    Края пропускаем намеренно — в начале часто чёрный кадр или логотип,
+    в конце — затемнение.
+    """
+    try:
+        dur = float(dur or 0)
+    except (TypeError, ValueError):
+        dur = 0.0
+    if dur <= 0:
+        return [2.0]
+    if dur <= 4:
+        return [max(0.0, dur / 2.0)]
+    out = []
+    for i in range(FRAME_N):
+        frac = 0.5 if FRAME_N == 1 else 0.15 + 0.7 * (i / (FRAME_N - 1))
+        out.append(round(min(max(dur * frac, 0.3), dur - 0.3), 2))
+    return out
+
+
+def grab_frame(path, t):
+    """Один кадр на секунде t. Тот же приём, что у обложек: -skip_frame nokey,
+    иначе на J3355 один кадр 4K считается десятками секунд."""
+    vf = "scale=%d:%d:force_original_aspect_ratio=decrease" % (FRAME_SIZE, FRAME_SIZE)
+    tail = ["-frames:v", "1", "-vf", vf, "-threads", "1",
+            "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "5", "-"]
+    # Замер на 4K-ролике (3840x2160, 3 мин): -ss ДО -i + -skip_frame nokey —
+    # 3,2 с; -ss после -i (как у обложек) — 22,5 с. Разница в том, что входной
+    # seek прыгает по индексу контейнера сразу к нужному ключевому кадру, а не
+    # декодирует все ключевые кадры от начала файла.
+    attempts = [
+        ["-skip_frame", "nokey", "-ss", str(t), "-i", path] + tail,
+        ["-ss", str(t), "-i", path] + tail,
+        ["-skip_frame", "nokey", "-i", path] + tail,
+    ]
+    for args in attempts:
+        out = run_timeout(NICE + ["ffmpeg", "-v", "error", "-nostdin"] + args, 45)
+        if out and len(out) > 200:
+            return out
+    return None
+
+
+def make_frames(pid, path, dur):
+    """Снять все кадры одного ролика. Возвращает, сколько получилось."""
+    got = 0
+    for idx, t in enumerate(frame_times(dur)):
+        dst = frame_file(pid, idx)
+        if os.path.isfile(dst):
+            got += 1
+            continue
+        with FRAME_SEM:
+            data = grab_frame(path, t)
+        if not data:
+            continue
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            tmp = dst + ".%d.tmp" % os.getpid()
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+            os.replace(tmp, dst)
+            got += 1
+        except OSError:
+            return got
+    if got == 0:
+        # Битый ролик: ставим метку, чтобы не долбить его при каждом запуске.
+        try:
+            os.makedirs(os.path.dirname(frame_marker(pid)), exist_ok=True)
+            with open(frame_marker(pid), "w"):
+                pass
+        except OSError:
+            pass
+    return got
+
+
+def warm_frames():
+    """Фон: кадры для всех роликов (по одному ffmpeg за раз).
+
+    Обложки специально не ждём: кадры нужны смысловому поиску, а обложка
+    и так отрисуется по требованию при первом показе плитки.
+    """
+    FRAMES["running"] = True
+    try:
+        time.sleep(10)
+        while SCAN["running"]:
+            time.sleep(5)
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT id, path, dur FROM photos WHERE kind = 'video'").fetchall()
+        todo = [(r["id"], r["path"], r["dur"]) for r in rows
+                if not os.path.isfile(frame_file(r["id"], 0))
+                and not os.path.isfile(frame_marker(r["id"]))]
+        FRAMES.update(total=len(todo), done=0)
+        if todo:
+            print("кадры: нужно снять у %d роликов" % len(todo), flush=True)
+        for i, (pid, path, dur) in enumerate(todo, 1):
+            if os.path.isfile(path):
+                if make_frames(pid, path, dur) == 0:
+                    FRAMES["failed"] += 1
+            FRAMES["done"] = i
+            if i % 50 == 0:
+                print("кадры: %d/%d, без кадров %d" % (i, len(todo),
+                                                       FRAMES["failed"]), flush=True)
+    except Exception as exc:  # pragma: no cover
+        print("кадры: остановлено (%s)" % exc, flush=True)
+    finally:
+        FRAMES["running"] = False
+        FRAMES["ts"] = time.time()
+        print("кадры: готово %d из %d" % (FRAMES["done"], FRAMES["total"]),
+              flush=True)
 
 
 def render(path, size):
@@ -2880,6 +3024,8 @@ def main():
     with db() as conn:
         auth.ensure_admin(conn, log=lambda m: print(m, flush=True))
     threading.Thread(target=scan_loop, daemon=True).start()
+    if FRAME_WARM:
+        threading.Thread(target=warm_frames, daemon=True).start()
     if POSTER_WARM:
         threading.Thread(target=warm_posters, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
