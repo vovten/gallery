@@ -2534,6 +2534,11 @@ class Handler(BaseHTTPRequestHandler):
         if (query.get("fav", [""])[0] or "").strip().lower() in ("1", "true", "yes"):
             where.append("id IN (SELECT photo_id FROM favorites WHERE user_id = ?)")
             params.append(user["id"])
+        # ?hidden=1 — только скрытые: личный «список спрятанного» у админа.
+        # Не админу смысла нет: у него ниже всё равно hidden = 0.
+        if user["is_admin"] and (query.get("hidden", [""])[0] or "").strip().lower() \
+                in ("1", "true", "yes"):
+            where.append("hidden = 1")
         # скрытые файлы не видит никто, кроме админа: он же должен их вернуть
         if not user["is_admin"]:
             where.append("hidden = 0")
