@@ -881,3 +881,276 @@ body:not(.folders-collapsed) .foldersBtn { border-color: var(--accent); color: v
   .share__grid { grid-template-columns: repeat(3, 1fr); }
   .brand__name { display: none; }
 }
+
+/* --------------------------------------------------------------- альбомы */
+/* Полка альбомов живёт в той же строке, что и папки, но отдельным блоком:
+   слева диск, справа подборки. На узком экране панель и так в колонку. */
+.albums {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  max-width: 46%;
+}
+
+.albums__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.albums__title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--muted);
+}
+
+.albums__new {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+.albums__new:hover { border-color: var(--accent); color: var(--accent); }
+
+.albums__list { max-height: 118px; flex-wrap: nowrap; overflow-x: auto; }
+
+/* строка альбома: кнопка-открыть + мелкие кнопки справа */
+.albumrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 9px;
+  padding: 2px 4px 2px 0;
+  max-width: 240px;
+}
+.albumrow--active { background: rgba(91, 141, 255, .18); border-color: rgba(91, 141, 255, .45); }
+
+.albumrow__open {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 6px 5px 9px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+  min-width: 0;
+}
+.albumrow--active .albumrow__open { color: #bcd0ff; }
+.albumrow__icon { flex: 0 0 auto; opacity: .75; }
+.albumrow__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 150px;
+}
+.albumrow__count {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.albumrow__act {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  flex: 0 0 auto;
+}
+.albumrow__act:hover { background: rgba(255, 255, 255, .09); color: var(--text); }
+.albumrow__act--danger:hover { color: #ff8b8b; }
+
+/* кружок выделения на плитке — как в Google Фото и в мобилке */
+.tile__sel {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, .85);
+  background: rgba(12, 14, 18, .35);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .45);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  z-index: 3;
+}
+/* в обычном режиме кружок появляется при наведении, в режиме выделения — всегда */
+.tile:hover .tile__sel { display: flex; }
+body.selecting .tile__sel { display: flex; }
+.tile--checked .tile__sel {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.tile--checked .tile__sel::after { content: "✓"; font-weight: 700; }
+.tile--checked { border-color: var(--accent); }
+.tile--checked::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(91, 141, 255, .28);
+  z-index: 2;
+}
+body.selecting .tile { cursor: pointer; }
+
+/* нижняя панель выделения */
+.selbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: rgba(18, 21, 28, .97);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, .5);
+}
+.selbar[hidden] { display: none; }
+.selbar__info { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.selbar__x {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 14px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.selbar__x:hover { border-color: var(--accent); color: var(--accent); }
+.selbar__count { font-size: 13.5px; white-space: nowrap; }
+.selbar__all {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 4px 2px;
+  white-space: nowrap;
+}
+.selbar__all:hover { text-decoration: underline; }
+.selbar__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.selbar__btn {
+  padding: 8px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.selbar__btn:hover { border-color: var(--accent); }
+.selbar__btn:disabled { opacity: .45; cursor: default; border-color: var(--line); }
+.selbar__btn--danger { color: #ff8b8b; }
+.selbar__btn--danger:hover { border-color: #d9483a; color: #ffb0b0; }
+
+/* список выбора альбома / доступов */
+.albumpick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+  margin-bottom: 14px;
+}
+.albumpick:empty { display: none; }
+
+.albumpick__item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  background: #0f131b;
+  color: #e7ecf5;
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.albumpick__item:hover { border-color: #8fb6ff; }
+.albumpick__item--on { border-color: var(--accent); background: rgba(91, 141, 255, .14); }
+.albumpick__name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.albumpick__meta { color: #8e9cb5; font-size: 11.5px; flex: 0 0 auto; }
+.albumpick__empty { color: #8e9cb5; font-size: 13px; padding: 6px 2px; }
+
+.albumpick__new { display: flex; gap: 8px; margin-bottom: 8px; }
+.albumpick__new .share__input { font-family: inherit; }
+
+.share__note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #8e9cb5;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #8e9cb5;
+  cursor: pointer;
+  user-select: none;
+  margin-bottom: 6px;
+}
+.check input { accent-color: var(--accent); }
+
+@media (max-width: 760px) {
+  .albums { max-width: none; border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 7px; }
+  .albums__list { max-height: 76px; }
+  .albumrow__name { max-width: 120px; }
+  .selbar { flex-direction: column; align-items: stretch; gap: 8px; padding: 9px 12px; }
+  .selbar__actions { justify-content: space-between; }
+  .selbar__btn { flex: 1 1 0; padding: 9px 6px; font-size: 12.5px; }
+}
+
+/* Альбом в крошках: имя активное, рядом крестик выхода. */
+.crumbs__album { font-weight: 600; }
+.crumbs__x {
+  margin-left: 2px;
+  padding: 0 5px;
+  border: 0;
+  background: none;
+  color: inherit;
+  opacity: .6;
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+}
+.crumbs__x:hover { opacity: 1; color: var(--accent); }

@@ -545,6 +545,13 @@
         off.textContent = "выкл";
         b.appendChild(off);
       }
+      if (u.albums_only) {
+        var alb = document.createElement("span");
+        alb.className = "badge";
+        alb.textContent = "альбомы";
+        alb.title = "Видит только выданные ему альбомы";
+        b.appendChild(alb);
+      }
       b.addEventListener("click", function () {
         state.faces = false;
         state.trash = false;
@@ -793,6 +800,21 @@
     disLabel.appendChild(disSpan);
     flags.appendChild(disLabel);
 
+    // «Только альбомы» — жёсткий режим: в ленте и поиске человек видит лишь то,
+    // что лежит в выданных ему альбомах. Себе включить нельзя (сервер откажет).
+    var albBox = document.createElement("input");
+    albBox.type = "checkbox";
+    albBox.checked = !!u.albums_only;
+    albBox.disabled = !!u.is_admin;
+    var albLabel = document.createElement("label");
+    albLabel.className = "check";
+    albLabel.appendChild(albBox);
+    var albSpan = document.createElement("span");
+    albSpan.textContent = "Только альбомы";
+    albLabel.appendChild(albSpan);
+    if (u.is_admin) { albLabel.title = "Администратор видит всё"; }
+    flags.appendChild(albLabel);
+
     var saveFlags = document.createElement("button");
     saveFlags.className = "btn";
     saveFlags.type = "button";
@@ -800,7 +822,8 @@
     saveFlags.addEventListener("click", function () {
       post("/api/admin/users", {
         action: "update", id: u.id,
-        is_admin: admBox.checked, disabled: disBox.checked
+        is_admin: admBox.checked, disabled: disBox.checked,
+        albums_only: albBox.checked
       }).then(function (d) {
         state.users = d.users || state.users;
         toast("Сохранено");

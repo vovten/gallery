@@ -66,7 +66,36 @@
     adminlink: document.getElementById("adminlink"),
     adminBox: document.getElementById("adminBox"),
     logout: document.getElementById("logout"),
-    foldersToggle: document.getElementById("foldersToggle")
+    foldersToggle: document.getElementById("foldersToggle"),
+    // полка альбомов
+    albumsBox: document.getElementById("albumsBox"),
+    valbums: document.getElementById("valbums"),
+    albumNew: document.getElementById("albumNew"),
+    albumDlg: document.getElementById("albumDlg"),
+    albumDlgClose: document.getElementById("albumDlgClose"),
+    albumDlgTitle: document.getElementById("albumDlgTitle"),
+    albumPick: document.getElementById("albumPick"),
+    albumTitle: document.getElementById("albumTitle"),
+    albumCreate: document.getElementById("albumCreate"),
+    albumShared: document.getElementById("albumShared"),
+    albumSharedBox: document.getElementById("albumSharedBox"),
+    albumHint: document.getElementById("albumHint"),
+    // доступ к альбому (админ)
+    accessDlg: document.getElementById("accessDlg"),
+    accessClose: document.getElementById("accessClose"),
+    accessTitle: document.getElementById("accessTitle"),
+    accessList: document.getElementById("accessList"),
+    accessHint: document.getElementById("accessHint"),
+    // выделение
+    selbar: document.getElementById("selbar"),
+    selClear: document.getElementById("selClear"),
+    selCount: document.getElementById("selCount"),
+    selAll: document.getElementById("selAll"),
+    selAdd: document.getElementById("selAdd"),
+    selRemove: document.getElementById("selRemove"),
+    selHide: document.getElementById("selHide"),
+    selDelete: document.getElementById("selDelete"),
+    confirmTitle: document.getElementById("confirmTitle")
   };
 
   var state = {
@@ -89,8 +118,20 @@
     // mode остаётся только чтобы помнить, что искать можно (searchReady).
     searchReady: false,   // сервис смыслового поиска доступен
     searchMode: "auto",   // персональная настройка: auto | button
-    isAdmin: false        // админу в просмотре доступна кнопка удаления
+    isAdmin: false,       // админу в просмотре доступна кнопка удаления
+    // Виртуальные альбомы: список с сервера и id открытого альбома.
+    // null — обычная лента по всему диску.
+    albums: [],
+    album: null,
+    albumTitle: "",
+    // Выделение пачкой, как в Google Фото: id → сам объект плитки,
+    // чтобы действия не искали элементы по всему массиву каждый раз.
+    selecting: false,
+    selected: {}
   };
+
+  // плитка по id: нужно, чтобы подсвечивать выделение без перерисовки сетки
+  var tileNodes = {};
 
   var MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
     "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
@@ -104,7 +145,8 @@
     document.body.classList.toggle("folders-collapsed", collapsed);
     if (el.foldersToggle) {
       el.foldersToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
-      el.foldersToggle.title = collapsed ? "Показать папки (Ctrl+B)" : "Скрыть папки (Ctrl+B)";
+      el.foldersToggle.title = collapsed ? "Показать папки и альбомы (Ctrl+B)"
+        : "Скрыть папки и альбомы (Ctrl+B)";
     }
     if (remember) {
       try { localStorage.setItem(FOLDERS_KEY, collapsed ? "1" : "0"); } catch (e) {}
@@ -270,6 +312,479 @@
     api(url).then(renderFolders).catch(function () {});
   }
 
+  /* -------------------------------------------------------------- альбомы */
+  // Альбом — это подборка, а не папка: файлы лежат где угодно на диске,
+  // в альбоме хранятся только ссылки. Поэтому альбом открывается флагом
+  // ?valbum=N в запросах, а папка при этом сбрасывается.
+  function albumById(id) {
+    for (var i = 0; i < state.albums.length; i++) {
+      if (state.albums[i].id === id) { return state.albums[i]; }
+    }
+    return null;
+  }
+
+  function currentAlbum() {
+    return state.album ? albumById(state.album) : null;
+  }
+
+  function loadAlbums() {
+    api("/api/valbums").then(function (d) {
+      state.albums = d.albums || [];
+      var cur = state.album ? albumById(state.album) : null;
+      if (state.album && !cur) {
+        // альбом удалили в другой вкладке — не залипаем в пустом экране
+        state.album = null;
+        state.albumTitle = "";
+        writeHash();
+        loadPhotos(true);
+      } else if (cur) {
+        state.albumTitle = cur.title;
+      }
+      renderAlbums();
+      renderCrumbs();
+      syncSelBar();
+    }).catch(function () {});
+  }
+
+  function renderAlbums() {
+    if (!el.valbums) { return; }
+    el.valbums.textContent = "";
+    state.albums.forEach(function (a) {
+      var row = document.createElement("div");
+      row.className = "albumrow" + (state.album === a.id ? " albumrow--active" : "");
+
+      var open = document.createElement("button");
+      open.type = "button";
+      open.className = "albumrow__open";
+      open.title = a.title + (a.shared ? " · общий" : "") +
+        " · файлов: " + fmtNum(a.count || 0);
+      var ic = document.createElement("span");
+      ic.className = "albumrow__icon";
+      ic.textContent = a.shared ? "📚" : "🖼";
+      var nm = document.createElement("span");
+      nm.className = "albumrow__name";
+      nm.textContent = a.title;
+      var cn = document.createElement("span");
+      cn.className = "albumrow__count";
+      cn.textContent = fmtNum(a.count || 0);
+      open.appendChild(ic);
+      open.appendChild(nm);
+      open.appendChild(cn);
+      open.addEventListener("click", function () { openAlbum(a.id, a.title); });
+      row.appendChild(open);
+
+      // доступ правит только админ — остальным кнопка бессмысленна
+      if (state.isAdmin) {
+        var acc = document.createElement("button");
+        acc.type = "button";
+        acc.className = "albumrow__act";
+        acc.title = "Кому виден альбом";
+        acc.textContent = "🔑";
+        acc.addEventListener("click", function (e) {
+          e.stopPropagation();
+          openAccess(a);
+        });
+        row.appendChild(acc);
+      }
+      if (a.can_edit) {
+        var del = document.createElement("button");
+        del.type = "button";
+        del.className = "albumrow__act albumrow__act--danger";
+        del.title = "Удалить альбом (файлы останутся)";
+        del.textContent = "✕";
+        del.addEventListener("click", function (e) {
+          e.stopPropagation();
+          askDeleteAlbum(a);
+        });
+        row.appendChild(del);
+      }
+      el.valbums.appendChild(row);
+    });
+    if (!state.albums.length) {
+      var empty = document.createElement("span");
+      empty.className = "albumrow__count";
+      empty.textContent = "пока нет";
+      el.valbums.appendChild(empty);
+    }
+  }
+
+  function openAlbum(id, title) {
+    state.album = id;
+    state.albumTitle = title || "";
+    state.dir = "";
+    state.q = "";
+    state.kind = "";
+    state.year = "";
+    state.month = "";
+    el.search.value = "";
+    syncKindSeg();
+    exitSelect();
+    refreshAll();
+    loadAlbums();
+  }
+
+  function closeAlbum() {
+    if (!state.album) { return; }
+    state.album = null;
+    state.albumTitle = "";
+    exitSelect();
+    refreshAll();
+    loadAlbums();
+  }
+
+  /* ------------------------------------------------------------ выделение */
+  // Кружок на плитке (как в Google Фото) включает режим; дальше клик по плитке
+  // переключает отметку. Esc — выйти, Ctrl+A — выбрать всё загруженное.
+  function itemById(id) {
+    for (var i = 0; i < state.items.length; i++) {
+      if (state.items[i].id === id) { return state.items[i]; }
+    }
+    return null;
+  }
+
+  function selectedIds() {
+    var out = [];
+    for (var k in state.selected) {
+      if (Object.prototype.hasOwnProperty.call(state.selected, k)) {
+        out.push(parseInt(k, 10));
+      }
+    }
+    return out;
+  }
+
+  function enterSelect() {
+    if (state.selecting) { return; }
+    state.selecting = true;
+    document.body.classList.add("selecting");
+    el.selbar.hidden = false;
+    syncSelBar();
+  }
+
+  function exitSelect() {
+    state.selecting = false;
+    state.selected = {};
+    document.body.classList.remove("selecting");
+    if (el.selbar) { el.selbar.hidden = true; }
+    redrawSelection();
+  }
+
+  function redrawSelection() {
+    for (var id in tileNodes) {
+      if (!Object.prototype.hasOwnProperty.call(tileNodes, id)) { continue; }
+      tileNodes[id].classList.toggle("tile--checked", !!state.selected[id]);
+    }
+  }
+
+  function toggleSel(id) {
+    var item = itemById(id);
+    if (!item) { return; }
+    if (state.selected[id]) { delete state.selected[id]; }
+    else { state.selected[id] = item; }
+    redrawSelection();
+    syncSelBar();
+  }
+
+  function selectAllItems() {
+    state.items.forEach(function (p) { state.selected[p.id] = p; });
+    redrawSelection();
+    syncSelBar();
+  }
+
+  function syncSelBar() {
+    if (!el.selbar) { return; }
+    var n = selectedIds().length;
+    el.selCount.textContent = "Выбрано: " + n;
+    var none = n === 0;
+    el.selAll.textContent = (n > 0 && n >= state.items.length) ? "Снять все" : "Все";
+    el.selAdd.disabled = none;
+
+    var alb = currentAlbum();
+    el.selRemove.hidden = !(alb && alb.can_edit);
+    el.selRemove.disabled = none;
+
+    el.selHide.hidden = !state.isAdmin;
+    el.selDelete.hidden = !state.isAdmin;
+    el.selHide.disabled = none;
+    el.selDelete.disabled = none;
+    if (state.isAdmin) {
+      var allHidden = n > 0;
+      for (var k in state.selected) {
+        if (!Object.prototype.hasOwnProperty.call(state.selected, k)) { continue; }
+        if (!state.selected[k].hidden) { allHidden = false; break; }
+      }
+      el.selHide.textContent = allHidden ? "Показать" : "Скрыть";
+    }
+  }
+
+  function runSelHide() {
+    if (!state.isAdmin) { return; }
+    var ids = selectedIds();
+    if (!ids.length) { return; }
+    var allHidden = true;
+    ids.forEach(function (id) {
+      var it = itemById(id);
+      if (it && !it.hidden) { allHidden = false; }
+    });
+    var on = !allHidden;
+    postJson("/api/admin/photos/hide", { ids: ids, on: on }).then(function (d) {
+      (d.ids || ids).forEach(function (id) {
+        var it = itemById(id);
+        if (it) { it.hidden = !!d.hidden; }
+      });
+      if (d.errors && d.errors.length) {
+        flash("Не всё получилось: ошибок " + d.errors.length);
+      } else {
+        flash((d.hidden ? "Скрыто: " : "Снова видно: ") + (d.count || ids.length));
+      }
+      exitSelect();
+      redrawGrid();
+      loadAlbums();
+    }).catch(function (e) {
+      flash("Не удалось скрыть: " + e.message);
+    });
+  }
+
+  function runSelDelete() {
+    if (!state.isAdmin) { return; }
+    var ids = selectedIds();
+    if (!ids.length) { return; }
+    var single = ids.length === 1 ? itemById(ids[0]) : null;
+    askConfirm({
+      title: ids.length === 1 ? "Удалить файл?" : "Удалить файлы: " + ids.length + "?",
+      text: single ? single.name : "Файлы уедут в корзину на сервере",
+      yes: "Удалить",
+      onYes: function () {
+        el.confirmYes.disabled = true;
+        el.confirmHint.className = "confirm__hint";
+        el.confirmHint.textContent = "Удаляю…";
+        postJson("/api/admin/photos/delete", { ids: ids }).then(function (d) {
+          closeConfirm();
+          var gone = d.ids || ids;
+          gone.forEach(function (id) { removeItemLocally(id, true); });
+          exitSelect();
+          redrawGrid();
+          flash("Удалено: " + (d.deleted || gone.length));
+          loadAlbums();
+          loadFolders();
+          loadTimeline();
+        }).catch(function (e) {
+          el.confirmYes.disabled = false;
+          el.confirmHint.className = "confirm__hint confirm__hint--err";
+          el.confirmHint.textContent = "Не удалось удалить: " + e.message;
+        });
+      }
+    });
+  }
+
+  function runSelRemove() {
+    var alb = currentAlbum();
+    var ids = selectedIds();
+    if (!alb || !ids.length) { return; }
+    postJson("/api/valbums/remove", { id: alb.id, ids: ids }).then(function (d) {
+      exitSelect();
+      flash("Убрано из альбома: " + (d.removed || ids.length));
+      loadAlbums();
+      loadPhotos(true);
+      loadTimeline();
+    }).catch(function (e) {
+      flash("Не удалось убрать: " + e.message);
+    });
+  }
+
+  function askDeleteAlbum(a) {
+    askConfirm({
+      title: "Удалить альбом?",
+      text: "«" + a.title + "» · файлов: " + fmtNum(a.count || 0) +
+        ". Сами файлы останутся на диске.",
+      yes: "Удалить",
+      onYes: function () {
+        el.confirmYes.disabled = true;
+        el.confirmHint.className = "confirm__hint";
+        el.confirmHint.textContent = "Удаляю…";
+        postJson("/api/valbums/delete", { id: a.id }).then(function () {
+          closeConfirm();
+          flash("Альбом удалён");
+          if (state.album === a.id) {
+            state.album = null;
+            state.albumTitle = "";
+            refreshAll();
+          }
+          loadAlbums();
+        }).catch(function (e) {
+          el.confirmYes.disabled = false;
+          el.confirmHint.className = "confirm__hint confirm__hint--err";
+          el.confirmHint.textContent = "Не удалось: " + e.message;
+        });
+      }
+    });
+  }
+
+  /* ------------------------------------------------- выбор альбома из пачки */
+  function albumHint(text, kind) {
+    if (!el.albumHint) { return; }
+    el.albumHint.textContent = text || "";
+    el.albumHint.className = "share__hint" + (kind ? " share__hint--" + kind : "");
+  }
+
+  function openAlbumPicker() {
+    el.albumTitle.value = "";
+    el.albumShared.checked = false;
+    el.albumSharedBox.hidden = !state.isAdmin;
+    el.albumCreate.disabled = false;
+    albumHint("");
+    renderPick();
+    el.albumDlg.hidden = false;
+    el.albumTitle.focus();
+  }
+
+  function closeAlbumDlg() {
+    if (el.albumDlg) { el.albumDlg.hidden = true; }
+  }
+
+  function renderPick() {
+    el.albumPick.textContent = "";
+    // добавлять можно только в те альбомы, которые человек вправе менять
+    var list = state.albums.filter(function (a) { return a.can_edit; });
+    if (!list.length) {
+      var e = document.createElement("div");
+      e.className = "albumpick__empty";
+      e.textContent = "Пока нет альбомов, куда вы можете добавлять.";
+      el.albumPick.appendChild(e);
+      return;
+    }
+    list.forEach(function (a) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "albumpick__item" +
+        (state.album === a.id ? " albumpick__item--on" : "");
+      var nm = document.createElement("span");
+      nm.className = "albumpick__name";
+      nm.textContent = a.title;
+      var mt = document.createElement("span");
+      mt.className = "albumpick__meta";
+      mt.textContent = fmtNum(a.count || 0) + " файлов" + (a.shared ? " · общий" : "");
+      b.appendChild(nm);
+      b.appendChild(mt);
+      b.addEventListener("click", function () { addToAlbum(a); });
+      el.albumPick.appendChild(b);
+    });
+  }
+
+  function addToAlbum(a) {
+    var ids = selectedIds();
+    if (!ids.length) { closeAlbumDlg(); return; }
+    el.albumCreate.disabled = true;
+    postJson("/api/valbums/add", { id: a.id, ids: ids }).then(function (d) {
+      closeAlbumDlg();
+      exitSelect();
+      var msg = "Добавлено в «" + a.title + "»: " + (d.added || 0);
+      if (d.skipped) { msg += " · пропущено " + d.skipped; }
+      flash(msg);
+      loadAlbums();
+      if (state.album === a.id) { loadPhotos(true); }
+    }).catch(function (e) {
+      el.albumCreate.disabled = false;
+      albumHint("Не удалось добавить: " + e.message, "err");
+    });
+  }
+
+  function createAlbum() {
+    var title = (el.albumTitle.value || "").trim();
+    if (!title) {
+      albumHint("Введите название", "err");
+      el.albumTitle.focus();
+      return;
+    }
+    el.albumCreate.disabled = true;
+    albumHint("Создаю…");
+    postJson("/api/valbums/create", { title: title, shared: !!el.albumShared.checked })
+      .then(function (d) {
+        el.albumCreate.disabled = false;
+        var alb = d.album;
+        if (!alb) {
+          albumHint("Альбом создан, но сервер не вернул его — обновите страницу", "err");
+          loadAlbums();
+          return;
+        }
+        var ids = selectedIds();
+        if (ids.length) {
+          addToAlbum(alb);
+        } else {
+          closeAlbumDlg();
+          openAlbum(alb.id, alb.title);
+        }
+      })
+      .catch(function (e) {
+        el.albumCreate.disabled = false;
+        albumHint("Не удалось создать: " + e.message, "err");
+      });
+  }
+
+  /* ------------------------------------------------ доступ к альбому (админ) */
+  function accessHint(text, kind) {
+    if (!el.accessHint) { return; }
+    el.accessHint.textContent = text || "";
+    el.accessHint.className = "share__hint" + (kind ? " share__hint--" + kind : "");
+  }
+
+  function closeAccess() {
+    if (el.accessDlg) { el.accessDlg.hidden = true; }
+  }
+
+  function openAccess(a) {
+    if (!state.isAdmin) { return; }
+    el.accessTitle.textContent = "Доступ: " + a.title;
+    el.accessList.textContent = "";
+    accessHint("");
+    el.accessDlg.hidden = false;
+    api("/api/admin/users").then(function (d) {
+      // админ и так видит всё — галочка ему не нужна
+      var users = (d.users || []).filter(function (u) { return !u.is_admin; });
+      var granted = {};
+      (a.user_ids || []).forEach(function (id) { granted[id] = true; });
+      if (!users.length) {
+        var e = document.createElement("div");
+        e.className = "albumpick__empty";
+        e.textContent = "Кроме админа пользователей нет.";
+        el.accessList.appendChild(e);
+        return;
+      }
+      users.forEach(function (u) {
+        var lab = document.createElement("label");
+        lab.className = "albumpick__item";
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = !!granted[u.id];
+        cb.style.accentColor = "var(--accent)";
+        var nm = document.createElement("span");
+        nm.className = "albumpick__name";
+        nm.textContent = u.username;
+        var mt = document.createElement("span");
+        mt.className = "albumpick__meta";
+        mt.textContent = u.albums_only ? "только альбомы" : "";
+        lab.appendChild(cb);
+        lab.appendChild(nm);
+        lab.appendChild(mt);
+        cb.addEventListener("change", function () {
+          cb.disabled = true;
+          postJson("/api/valbums/access", { id: a.id, user_id: u.id, on: cb.checked })
+            .then(function (r) {
+              a.user_ids = r.user_ids || [];
+              accessHint(cb.checked ? "Доступ выдан" : "Доступ отозван", "ok");
+            })
+            .catch(function (e) {
+              cb.checked = !cb.checked;
+              accessHint("Не удалось: " + e.message, "err");
+            })
+            .then(function () { cb.disabled = false; });
+        });
+        el.accessList.appendChild(lab);
+      });
+    }).catch(function (e) {
+      accessHint("Список пользователей недоступен: " + e.message, "err");
+    });
+  }
+
   /* -------------------------------------------------------------- crumbs */
   function renderCrumbs() {
     el.crumbs.textContent = "";
@@ -278,9 +793,31 @@
     root.textContent = "Все фото";
     root.addEventListener("click", function () {
       state.dir = "";
+      state.album = null;
+      state.albumTitle = "";
       refreshAll();
     });
     el.crumbs.appendChild(root);
+
+    // открытый альбом: имя в крошках и крестик, чтобы вернуться к общей ленте
+    if (state.album) {
+      var alSep = document.createElement("span");
+      alSep.textContent = "›";
+      el.crumbs.appendChild(alSep);
+      var alBtn = document.createElement("button");
+      alBtn.type = "button";
+      alBtn.className = "crumbs__album";
+      alBtn.textContent = "🖼 " + (state.albumTitle || "Альбом");
+      el.crumbs.appendChild(alBtn);
+      var alX = document.createElement("button");
+      alX.type = "button";
+      alX.className = "crumbs__x";
+      alX.textContent = "✕";
+      alX.title = "Выйти из альбома";
+      alX.setAttribute("aria-label", "Выйти из альбома");
+      alX.addEventListener("click", closeAlbum);
+      el.crumbs.appendChild(alX);
+    }
 
     if (state.dir) {
       var parts = state.dir.split("/").filter(Boolean);
@@ -355,6 +892,7 @@
     // год пропадает из списка вместе с подсветкой и с списком месяцев.
     // К тому же счётчики по названию файла врáли бы при смысловом поиске.
     if (state.dir) { qs.push("dir=" + encodeURIComponent(state.dir)); }
+    if (state.album) { qs.push("valbum=" + state.album); }
     var kq = kindQuery();
     if (kq) { qs.push(kq); }
     // Дерево дат должно считаться в том же поясе, что и подписи под фото,
@@ -491,6 +1029,7 @@
       state.offset = 0;
       state.items = [];
       el.grid.textContent = "";
+      tileNodes = {};
     }
     state.loading = true;
     el.status.textContent = "Загрузка…";
@@ -510,6 +1049,7 @@
       if (state.q) { url += "&q=" + encodeURIComponent(state.q); }
     }
     if (state.dir) { url += "&dir=" + encodeURIComponent(state.dir); }
+    if (state.album) { url += "&valbum=" + encodeURIComponent(state.album); }
     var kq = kindQuery();
     if (kq) { url += "&" + kq; }
     if (state.year) {
@@ -649,7 +1189,26 @@
     nm.textContent = p.name;
     tile.appendChild(nm);
 
-    tile.addEventListener("click", function () { openLightbox(index); });
+    // кружок выделения: в обычном режиме виден только при наведении,
+    // в режиме выделения — на всех плитках сразу
+    var sel = document.createElement("div");
+    sel.className = "tile__sel";
+    sel.title = "Выделить";
+    sel.addEventListener("click", function (e) {
+      e.stopPropagation();
+      enterSelect();
+      toggleSel(p.id);
+    });
+    tile.appendChild(sel);
+
+    tile.dataset.id = String(p.id);
+    tileNodes[p.id] = tile;
+    if (state.selected[p.id]) { tile.classList.add("tile--checked"); }
+
+    tile.addEventListener("click", function () {
+      if (state.selecting) { toggleSel(p.id); return; }
+      openLightbox(index);
+    });
 
     el.grid.appendChild(tile);
   }
@@ -703,7 +1262,9 @@
   // поэтому после переключения лента перерисовывается из state.items.
   function redrawGrid() {
     el.grid.textContent = "";
+    tileNodes = {};
     state.items.forEach(function (p, i) { appendTile(p, i); });
+    redrawSelection();
   }
 
   function syncLbActions(item) {
@@ -801,6 +1362,22 @@
 
   /* ------------------------------------------ удаление фото (только админ) */
   var delTarget = null;
+  // Диалог подтверждения один на всё: удаление фото, пачки, альбома.
+  // Что делать по «Да» — задаёт тот, кто его открыл.
+  var confirmOnYes = null;
+
+  function askConfirm(opt) {
+    el.confirmTitle.textContent = opt.title || "Удалить фотографию?";
+    el.confirmText.textContent = opt.text || "";
+    el.confirmHint.className = "confirm__hint";
+    el.confirmHint.textContent = "";
+    el.confirmYes.disabled = false;
+    el.confirmYes.textContent = opt.yes || "Да";
+    el.confirmYes.className = "btn " + (opt.danger === false ? "" : "btn--danger");
+    confirmOnYes = opt.onYes || null;
+    el.confirm.hidden = false;
+    el.confirmYes.focus();
+  }
 
   function openConfirmDelete() {
     if (!state.isAdmin) { return; }
@@ -808,20 +1385,21 @@
     var item = state.items[idx];
     if (!item) { return; }
     delTarget = item;
-    el.confirmText.textContent = item.name;
-    el.confirmHint.className = "confirm__hint";
-    el.confirmHint.textContent = "";
-    el.confirmYes.disabled = false;
-    el.confirm.hidden = false;
-    el.confirmYes.focus();
+    askConfirm({
+      title: "Удалить фотографию?",
+      text: item.name,
+      yes: "Да",
+      onYes: deleteConfirmed
+    });
   }
 
   function closeConfirm() {
     el.confirm.hidden = true;
     delTarget = null;
+    confirmOnYes = null;
   }
 
-  function removeItemLocally(id) {
+  function removeItemLocally(id, silent) {
     var idx = -1;
     for (var i = 0; i < state.items.length; i++) {
       if (state.items[i].id === id) { idx = i; break; }
@@ -829,8 +1407,12 @@
     if (idx < 0) { return -1; }
     state.items.splice(idx, 1);
     state.total = Math.max(0, state.total - 1);
+    delete state.selected[id];
+    if (silent) { return idx; }
     el.grid.textContent = "";
+    tileNodes = {};
     state.items.forEach(function (p, i) { appendTile(p, i); });
+    redrawSelection();
     el.more.hidden = state.items.length >= state.total;
     if (!state.q) {
       el.status.textContent = state.total
@@ -1238,6 +1820,44 @@
     });
   });
 
+  /* -------------------------------------------- альбомы и выделение: события */
+  if (el.albumNew) { el.albumNew.addEventListener("click", openAlbumPicker); }
+  if (el.albumDlgClose) { el.albumDlgClose.addEventListener("click", closeAlbumDlg); }
+  if (el.albumCreate) { el.albumCreate.addEventListener("click", createAlbum); }
+  if (el.albumTitle) {
+    el.albumTitle.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); createAlbum(); }
+    });
+  }
+  if (el.albumDlg) {
+    el.albumDlg.addEventListener("click", function (e) {
+      if (e.target === el.albumDlg) { closeAlbumDlg(); }
+    });
+  }
+  if (el.accessClose) { el.accessClose.addEventListener("click", closeAccess); }
+  if (el.accessDlg) {
+    el.accessDlg.addEventListener("click", function (e) {
+      if (e.target === el.accessDlg) { closeAccess(); }
+    });
+  }
+  if (el.selClear) { el.selClear.addEventListener("click", exitSelect); }
+  if (el.selAll) {
+    el.selAll.addEventListener("click", function () {
+      var n = selectedIds().length;
+      if (n > 0 && n >= state.items.length) {
+        state.selected = {};
+        redrawSelection();
+        syncSelBar();
+      } else {
+        selectAllItems();
+      }
+    });
+  }
+  if (el.selAdd) { el.selAdd.addEventListener("click", openAlbumPicker); }
+  if (el.selRemove) { el.selRemove.addEventListener("click", runSelRemove); }
+  if (el.selHide) { el.selHide.addEventListener("click", runSelHide); }
+  if (el.selDelete) { el.selDelete.addEventListener("click", runSelDelete); }
+
   el.lbClose.addEventListener("click", closeLightbox);
   el.lbPrev.addEventListener("click", function () { step(-1); });
   el.lbNext.addEventListener("click", function () { step(1); });
@@ -1264,7 +1884,9 @@
 
   el.lbDelete.addEventListener("click", openConfirmDelete);
   el.confirmNo.addEventListener("click", closeConfirm);
-  el.confirmYes.addEventListener("click", deleteConfirmed);
+  el.confirmYes.addEventListener("click", function () {
+    if (confirmOnYes) { confirmOnYes(); }
+  });
   el.confirm.addEventListener("click", function (e) {
     if (e.target === el.confirm) { closeConfirm(); }
   });
@@ -1277,6 +1899,23 @@
     if (!el.share.hidden) {
       if (e.key === "Escape") { closeShare(); }
       return;
+    }
+    if (el.albumDlg && !el.albumDlg.hidden) {
+      if (e.key === "Escape") { closeAlbumDlg(); }
+      return;
+    }
+    if (el.accessDlg && !el.accessDlg.hidden) {
+      if (e.key === "Escape") { closeAccess(); }
+      return;
+    }
+    if (state.selecting) {
+      if (e.key === "Escape") { exitSelect(); return; }
+      if ((e.ctrlKey || e.metaKey) &&
+          (e.key === "a" || e.key === "A" || e.key === "ф" || e.key === "Ф")) {
+        e.preventDefault();
+        selectAllItems();
+        return;
+      }
     }
     if (el.lightbox.hidden) { return; }
     // В видео стрелки заняты перемоткой: иначе смотр записи прыгал бы на соседнюю.
@@ -1304,6 +1943,7 @@
   function writeHash() {
     var parts = [];
     if (state.dir) { parts.push("dir=" + encodeURIComponent(state.dir)); }
+    if (state.album) { parts.push("album=" + state.album); }
     if (state.q) { parts.push("q=" + encodeURIComponent(state.q)); }
     if (state.kind) { parts.push("kind=" + state.kind); }
     if (state.year) { parts.push("year=" + state.year); }
@@ -1317,6 +1957,8 @@
   function applyHash() {
     var h = readHash();
     state.dir = h.dir || "";
+    state.album = h.album ? (parseInt(h.album, 10) || null) : null;
+    state.albumTitle = "";
     state.q = h.q || "";
     state.kind = (h.kind === "video" || h.kind === "photo" ||
       h.kind === "fav" || h.kind === "hidden") ? h.kind : "";
@@ -1340,17 +1982,20 @@
   // Домик в шапке — как кнопка Home в мобильном приложении: сбрасывает всё
   // к состоянию «свежая лента» (папка, период, поиск, тип, сортировка).
   function goHome() {
-    var dirty = state.dir || state.q || state.kind || state.year || state.month ||
-      state.sort !== "taken_desc";
+    var dirty = state.dir || state.album || state.q || state.kind || state.year ||
+      state.month || state.sort !== "taken_desc";
     if (!dirty) { return; }
     if (searchTimer) { clearTimeout(searchTimer); searchTimer = null; }
     state.dir = "";
+    state.album = null;
+    state.albumTitle = "";
     state.q = "";
     state.kind = "";
     state.year = "";
     state.month = "";
     state.sort = "taken_desc";
     el.search.value = "";
+    exitSelect();
     syncKindSeg();
     syncSort();
     refreshAll();
@@ -1487,7 +2132,11 @@
         el.lbDelete.hidden = false;
         if (el.kindHiddenItem) { el.kindHiddenItem.hidden = false; }
         if (el.lbHide) { el.lbHide.hidden = false; }
+        // ключик «кому виден альбом» рисуется только админу —
+        // список уже мог отрисоваться до ответа /api/me
+        renderAlbums();
       }
+      syncSelBar();
     }
     state.searchReady = !!d.search;
     state.searchMode = d.search_mode === "button" ? "button" : "auto";
@@ -1504,6 +2153,7 @@
   syncKindSeg();
   initFoldersBar();
   loadFolders();
+  loadAlbums();
   loadTimeline();
   renderCrumbs();
   loadPhotos(true);

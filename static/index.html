@@ -156,6 +156,16 @@
   <!-- папки: строка появляется только когда их раскрыли кнопкой 📁 сверху -->
   <div class="folderbar" id="folderbar">
     <nav class="folderbar__list" id="folders"></nav>
+    <!-- Альбомы: отдельная полка рядом с папками. Папки — это диск,
+         альбомы — это подборки, и мешать их в один список нельзя. -->
+    <div class="albums" id="albumsBox">
+      <div class="albums__head">
+        <span class="albums__title">Альбомы</span>
+        <button class="albums__new" id="albumNew" type="button" title="Новый альбом"
+                aria-label="Новый альбом">+</button>
+      </div>
+      <nav class="folderbar__list albums__list" id="valbums"></nav>
+    </div>
   </div>
 
   <div id="scanbar" class="scanbar" hidden>
@@ -175,6 +185,22 @@
       </div>
     </section>
   </main>
+
+  <!-- панель выделения: копирует нижнюю панель мобильного приложения -->
+  <div class="selbar" id="selbar" hidden>
+    <div class="selbar__info">
+      <button class="selbar__x" id="selClear" type="button" aria-label="Снять выделение"
+              title="Снять выделение (Esc)">✕</button>
+      <span class="selbar__count" id="selCount">Выбрано: 0</span>
+      <button class="selbar__all" id="selAll" type="button">Все</button>
+    </div>
+    <div class="selbar__actions">
+      <button class="selbar__btn" id="selAdd" type="button">В альбом</button>
+      <button class="selbar__btn" id="selRemove" type="button" hidden>Убрать из альбома</button>
+      <button class="selbar__btn" id="selHide" type="button" hidden>Скрыть</button>
+      <button class="selbar__btn selbar__btn--danger" id="selDelete" type="button" hidden>Удалить</button>
+    </div>
+  </div>
 
   <div class="lightbox" id="lightbox" hidden>
     <button class="lb__close" id="lbClose" aria-label="Закрыть">✕</button>
@@ -254,6 +280,39 @@
         <button class="btn btn--danger" id="confirmYes" type="button">Да</button>
         <button class="btn" id="confirmNo" type="button">Нет</button>
       </div>
+    </div>
+  </div>
+
+  <!-- выбор альбома: из выделения и кнопкой «+» на полке альбомов -->
+  <div class="share" id="albumDlg" hidden>
+    <div class="share__card" role="dialog" aria-modal="true" aria-label="В альбом">
+      <button class="share__close" id="albumDlgClose" aria-label="Закрыть">✕</button>
+      <div class="share__title" id="albumDlgTitle">В альбом</div>
+      <div class="albumpick" id="albumPick"></div>
+      <div class="share__label">Новый альбом</div>
+      <div class="albumpick__new">
+        <input class="share__input" id="albumTitle" type="text" maxlength="60"
+               placeholder="Название" autocomplete="off">
+        <button class="btn btn--primary" id="albumCreate" type="button">Создать</button>
+      </div>
+      <label class="check" id="albumSharedBox" hidden>
+        <input type="checkbox" id="albumShared">
+        <span>Общий — видят все пользователи</span>
+      </label>
+      <div class="share__hint" id="albumHint"></div>
+    </div>
+  </div>
+
+  <!-- доступ к альбому: только админ -->
+  <div class="share" id="accessDlg" hidden>
+    <div class="share__card" role="dialog" aria-modal="true" aria-label="Доступ к альбому">
+      <button class="share__close" id="accessClose" aria-label="Закрыть">✕</button>
+      <div class="share__title" id="accessTitle">Доступ</div>
+      <div class="albumpick" id="accessList"></div>
+      <div class="share__hint" id="accessHint"></div>
+      <p class="share__note">Отмеченные увидят этот альбом и файлы в нём.
+        Остальная фототека для них останется закрытой, если им включён режим
+        «только альбомы».</p>
     </div>
   </div>
 

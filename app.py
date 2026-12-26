@@ -2657,7 +2657,7 @@ class Handler(BaseHTTPRequestHandler):
                     " WHERE ap.album_id = ?"
                     " ORDER BY COALESCE(p.taken, p.mtime) DESC LIMIT 1",
                     (r["id"],)).fetchone()
-                out.append({
+                item = {
                     "id": r["id"],
                     "title": r["title"],
                     "count": cnt,
@@ -2666,7 +2666,15 @@ class Handler(BaseHTTPRequestHandler):
                     "can_edit": user["is_admin"] or r["owner_id"] == user["id"],
                     "cover_id": cover["id"] if cover else None,
                     "cover": self._thumb_url(cover["path"]) if cover else None,
-                })
+                }
+                # Кому уже выдан доступ — нужно только админу: он один правит
+                # чужие права, и лишний запрос на каждого пользователя ему
+                # дешевле отдать одним пакетом вместе со списком альбомов.
+                if user["is_admin"]:
+                    item["user_ids"] = [x[0] for x in conn.execute(
+                        "SELECT user_id FROM album_access WHERE album_id = ?"
+                        " ORDER BY user_id", (r["id"],))]
+                out.append(item)
         return {"albums": out, "items": out}
 
     def _valbum_title(self, data):
