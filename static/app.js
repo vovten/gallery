@@ -1055,10 +1055,9 @@
     }
     if (state.dir) { url += "&dir=" + encodeURIComponent(state.dir); }
     if (state.album) { url += "&valbum=" + encodeURIComponent(state.album); }
-    // В поиске тип не сужаем (имя и описание ищутся и среди фото, и среди видео),
-    // но «Избранное» и «Скрытые» — отдельные подборки, их оставляем.
+    // Тип из воронки уважаем и в поиске: выбрано «Видео» — фото не подмешиваем.
+    // «Избранное» и «Скрытые» — отдельные подборки, они тоже в kindQuery.
     var kq = kindQuery();
-    if (useSem && (state.kind === "photo" || state.kind === "video")) { kq = ""; }
     if (kq) { url += "&" + kq; }
     if (state.year) {
       url += "&year=" + encodeURIComponent(state.year) +
