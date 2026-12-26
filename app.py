@@ -2692,6 +2692,26 @@ class Handler(BaseHTTPRequestHandler):
             return
         shared = bool(data.get("shared")) and user["is_admin"]
         owner = None if shared else user["id"]
+        # Имя должно быть уникальным среди всего, что человеку видно:
+        # общие альбомы + свои + выданные (иначе у него в полке две «Рыбки»
+        # и не понять, где что). Админ видит всё — проверяем против всех.
+        # Сравниваем в Python: SQLite lower() не знает кириллицу.
+        key = title.strip().casefold()
+        with db() as conn:
+            if user["is_admin"]:
+                rows = conn.execute("SELECT id, title FROM albums").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, title FROM albums WHERE owner_id IS NULL"
+                    " OR owner_id = ?"
+                    " OR id IN (SELECT album_id FROM album_access WHERE user_id = ?)",
+                    (user["id"], user["id"])).fetchall()
+        for r in rows:
+            if (r["title"] or "").strip().casefold() == key:
+                self._json(400, {"error": "альбом «%s» уже есть — введите другое имя"
+                                          % r["title"],
+                                 "code": "duplicate", "album_id": r["id"]})
+                return
         with db() as conn:
             cur = conn.execute(
                 "INSERT INTO albums (title, owner_id, created_ts) VALUES (?,?,?)",
@@ -3119,6 +3139,18 @@ class Handler(BaseHTTPRequestHandler):
                 " AND id IN (" + marks + ")", params + pool).fetchall()
         by_id = {r["id"]: r for r in rows}
         ranked = [by_id[i] for i in pool if i in by_id]
+
+        # Порядок. По умолчанию в поиске главное — релевантность (порядок
+        # пула выше). Но если человек явно выбрал сортировку, уважаем её:
+        # иначе иконка порядка в поиске меняет настройку и ничего не делает.
+        # taken_desc не сортируем — это и есть «по релевантности» по умолчанию.
+        sort = (query.get("sort", [""])[0] or "").strip()
+        if sort == "taken_asc":
+            ranked.sort(key=lambda r: r["ts"] or 0)
+        elif sort == "name_asc":
+            ranked.sort(key=lambda r: (r["name"] or "").lower())
+        elif sort == "size_desc":
+            ranked.sort(key=lambda r: r["size"] or 0, reverse=True)
         total = len(ranked)
 
         # у смысловой части нет честного «всего» — отдаём флаг усечения

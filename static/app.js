@@ -684,6 +684,16 @@
       el.albumTitle.focus();
       return;
     }
+    // Двух альбомов с одинаковым именем быть не должно: в полке их не различить.
+    // Сервер тоже проверяет (на случай гонки), но ответ ждать незачем.
+    var dup = state.albums.filter(function (a) {
+      return (a.title || "").trim().toLowerCase() === title.toLowerCase();
+    })[0];
+    if (dup) {
+      albumHint("Альбом «" + dup.title + "» уже есть — введите другое имя", "err");
+      el.albumTitle.focus();
+      return;
+    }
     el.albumCreate.disabled = true;
     albumHint("Создаю…");
     postJson("/api/valbums/create", { title: title, shared: !!el.albumShared.checked })
@@ -1024,13 +1034,17 @@
     el.status.textContent = "Загрузка…";
 
     // Один поиск на всё: /api/search сам определяет, имя это или описание.
-    // Сортировку в поиске не показываем — порядок задаёт релевантность.
+    // Сортировку показываем всегда; «по умолчанию» не шлём — в поиске
+    // порядок задаёт релевантность, остальные порядки сервер применяет.
     var useSem = !!state.q;
     var url;
     if (useSem) {
       url = "/api/search?limit=" + state.limit +
         "&offset=" + state.offset +
         "&q=" + encodeURIComponent(state.q);
+      if (state.sort && state.sort !== "taken_desc") {
+        url += "&sort=" + encodeURIComponent(state.sort);
+      }
     } else {
       url = "/api/photos?limit=" + state.limit +
         "&offset=" + state.offset +
@@ -1039,7 +1053,10 @@
     }
     if (state.dir) { url += "&dir=" + encodeURIComponent(state.dir); }
     if (state.album) { url += "&valbum=" + encodeURIComponent(state.album); }
+    // В поиске тип не сужаем (имя и описание ищутся и среди фото, и среди видео),
+    // но «Избранное» и «Скрытые» — отдельные подборки, их оставляем.
     var kq = kindQuery();
+    if (useSem && (state.kind === "photo" || state.kind === "video")) { kq = ""; }
     if (kq) { url += "&" + kq; }
     if (state.year) {
       url += "&year=" + encodeURIComponent(state.year) +
@@ -1047,8 +1064,7 @@
     }
     if (state.month) { url += "&month=" + encodeURIComponent(state.month); }
 
-    el.sortWrap.hidden = useSem;
-
+    // иконку порядка больше не прячем: сортировка работает и в поиске
     api(url).then(function (data) {
       state.total = data.total;
       var added = data.photos || [];
