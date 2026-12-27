@@ -293,6 +293,14 @@
   // (сутки). Меняем число при каждой пересборке кластеров.
   var FACE_COVER_VER = 3;
 
+  // «1985-05-14» → «14.05.1985», «--05-14» → «14.05»: год необязателен.
+  function birthRu(iso) {
+    if (!iso) { return ""; }
+    var p = iso.split("-");
+    if (p.length !== 3) { return iso; }
+    return p[2] + "." + p[1] + (p[0] === "--" ? "" : "." + p[0]);
+  }
+
   function faceCard(c) {
     var card = document.createElement("div");
     card.className = "facecard";
@@ -314,18 +322,26 @@
     nm.value = (c.aliases && c.aliases.length ? c.aliases.join(", ") : (c.name || ""));
     card.appendChild(nm);
 
-    // Подсказка появляется, когда имена действительно несколько: в обычной
-    // карточке она только мешает.
-    var hintEl = document.createElement("div");
-    hintEl.className = "facecard__hint";
-    function syncHint() {
-      var parts = nm.value.split(",").map(function (s) { return s.trim(); })
-        .filter(function (s) { return s; });
-      hintEl.textContent = parts.length > 1
-        ? "поиск найдёт по любому из " + parts.length + " имён" : "";
-    }
-    syncHint();
-    card.appendChild(hintEl);
+    // Дата рождения — там же, где имя: это свойство человека, а не роли.
+    // Год можно не писать, для поиска хватает дня и месяца.
+    var birth = document.createElement("input");
+    birth.className = "input facecard__birth";
+    birth.type = "text";
+    birth.placeholder = "дд.мм.гггг";
+    birth.title = "Дата рождения: дд.мм.гггг (год можно не указывать)";
+    birth.value = birthRu(c.birth);
+    birth.addEventListener("change", function () {
+      var raw = birth.value.trim();
+      post("/api/admin/faces/birth", { id: c.id, birth: raw }).then(function (d) {
+        c.birth = d.birth || "";
+        birth.value = birthRu(c.birth);
+        toast(d.birth ? "Дата рождения сохранена" : "Дата рождения стёрта");
+      }).catch(function (e) {
+        birth.value = birthRu(c.birth);
+        toast("Ошибка: " + e.message, "err");
+      });
+    });
+    card.appendChild(birth);
 
     var row = document.createElement("div");
     row.className = "facecard__row";
@@ -343,7 +359,6 @@
     card.appendChild(row);
 
     nm.addEventListener("input", function () {
-      syncHint();
       save.disabled = (nm.value.trim() === (c.aliases && c.aliases.length
         ? c.aliases.join(", ") : (c.name || "")));
     });
@@ -359,7 +374,6 @@
         c.aliases = d.aliases || [];
         card.setAttribute("data-name", (c.aliases || []).join(" ") || c.name);
         nm.value = c.aliases && c.aliases.length ? c.aliases.join(", ") : c.name;
-        syncHint();
         card.classList.toggle("facecard--named", !!c.name);
         toast(c.aliases && c.aliases.length > 1
           ? "Сохранено имён: " + c.aliases.length
@@ -1180,28 +1194,16 @@
     // cluster_id → термин. Ключ — человек, значение — роль: так заполнять
     // проще (список имён уже есть, надо только вписать слово напротив).
     var kinRoles = {};
-    // cluster_id → дата рождения (ISO или «--05-14», если год неизвестен).
-    var kinBirth = {};
     // у одного человека может быть несколько ролей — склеиваем их через запятую
     (u.kin || []).forEach(function (k) {
       var prev = kinRoles[k.cluster_id];
       kinRoles[k.cluster_id] = prev ? prev + ", " + k.term : k.term;
-      if (k.birth) { kinBirth[k.cluster_id] = k.birth; }
     });
-
-    // «1985-05-14» → «14.05.1985», «--05-14» → «14.05»: год необязателен.
-    function birthRu(iso) {
-      if (!iso) { return ""; }
-      var p = iso.split("-");
-      if (p.length !== 3) { return iso; }
-      return p[2] + "." + p[1] + (p[0] === "--" ? "" : "." + p[0]);
-    }
 
     function kinFaces() {
       if (state.faceNames) { return Promise.resolve(state.faceNames); }
       return api("/api/admin/faces?named=yes&limit=2000").then(function (d) {
         state.faceNames = (d.clusters || []).map(function (c) {
-          if (c.birth && !kinBirth[c.id]) { kinBirth[c.id] = c.birth; }
           return { id: c.id, name: c.name || ("#" + c.id) };
         });
         return state.faceNames;
@@ -1245,25 +1247,6 @@
         });
         row.appendChild(term);
 
-        // Дата рождения — общая для человека (не для пары «пользователь+роль»):
-        // по ней ищется «день рождения мамы». Сохраняем сразу, без ожидания.
-        var birth = document.createElement("input");
-        birth.className = "kinrow__birth";
-        birth.type = "text";
-        birth.placeholder = "дд.мм.гггг";
-        birth.title = "Дата рождения: дд.мм.гггг (год можно не указывать)";
-        birth.value = birthRu(kinBirth[f.id]);
-        birth.addEventListener("change", function () {
-          var raw = birth.value.trim();
-          post("/api/admin/faces/birth", { id: f.id, birth: raw })
-            .then(function (d) {
-              if (d.birth) { kinBirth[f.id] = d.birth; }
-              else { delete kinBirth[f.id]; }
-              birth.value = birthRu(d.birth);
-              kinStatus.textContent = raw ? "дата рождения сохранена" : "дата рождения стёрта";
-            }).catch(function (e) { toast(e.message, "err"); });
-        });
-        row.appendChild(birth);
         kinRows.appendChild(row);
       });
       updateKinCount();
