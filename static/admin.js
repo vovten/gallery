@@ -51,6 +51,7 @@
     facesLoaded: [],
     facesFilter: "",
     // выбор кластеров для слияния — как выбор фото на главном экране
+    userTab: "general",  // у учётки две вкладки: «Общие» и «Родные и близкие»
     facesPicking: false,
     facesPicked: [],
     facesMergeBusy: false,
@@ -688,6 +689,7 @@
         state.trash = false;
         state.creating = false;
         state.selected = u.id;
+        state.userTab = "general";
         state.checked = {};
         state.deny = {};
         (u.roots || []).forEach(function (p) { state.checked[p] = true; });
@@ -873,6 +875,14 @@
   }
 
   function renderEdit(u) {
+    // Две вкладки: «Общие» (логин, пароль, доступы) и «Родные и близкие»
+    // (только сопоставление людей и ролей). Всё, что про кластеры и имена,
+    // живёт во второй — чтобы общие настройки не тонули в списке родни.
+    var genBox = document.createElement("div");
+    genBox.className = "utabbox";
+    var kinBox = document.createElement("div");
+    kinBox.className = "utabbox";
+
     /* --- смена пароля --- */
     var pwdPanel = document.createElement("div");
     pwdPanel.className = "panel";
@@ -1068,7 +1078,7 @@
     danger.appendChild(del);
     pwdPanel.appendChild(danger);
 
-    el.editor.appendChild(pwdPanel);
+    genBox.appendChild(pwdPanel);
 
     /* --- каталоги --- */
     var rootsPanel = document.createElement("div");
@@ -1162,7 +1172,7 @@
     actions2.appendChild(saveRoots);
     rootsPanel.appendChild(actions2);
 
-    el.editor.appendChild(rootsPanel);
+    genBox.appendChild(rootsPanel);
 
     /* --- родня: «мама» и «папа» у каждого пользователя свои --- */
     // Термин — не подпись лица, а роль относительно того, кто смотрит.
@@ -1315,7 +1325,7 @@
     kinPanel.appendChild(kinList);
 
     kinFaces().then(renderKin).catch(renderKin);
-    el.editor.appendChild(kinPanel);
+    kinBox.appendChild(kinPanel);
 
     /* --- альбомы (виртуальные подборки) --- */
     // Альбомы выдаются тут же, рядом с каталогами: «видит эти папки и эти
@@ -1334,8 +1344,42 @@
     var albList = document.createElement("div");
     albList.className = "albumsacl";
     albPanel.appendChild(albList);
-    el.editor.appendChild(albPanel);
+    genBox.appendChild(albPanel);
     loadAlbumGrants(u, albList);
+
+    /* --- переключатель вкладок --- */
+    var tabs = document.createElement("div");
+    tabs.className = "utabs";
+    var tabDefs = [
+      { id: "general", label: "Общие" },
+      { id: "kin", label: "Родные и близкие" }
+    ];
+    var tabBtns = {};
+    tabDefs.forEach(function (d) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "utabs__btn";
+      b.textContent = d.label;
+      b.addEventListener("click", function () {
+        state.userTab = d.id;
+        syncTabs();
+      });
+      tabs.appendChild(b);
+      tabBtns[d.id] = b;
+    });
+    function syncTabs() {
+      var on = state.userTab === "kin" ? "kin" : "general";
+      genBox.hidden = on !== "general";
+      kinBox.hidden = on !== "kin";
+      Object.keys(tabBtns).forEach(function (k) {
+        tabBtns[k].classList.toggle("utabs__btn--on", k === on);
+      });
+    }
+    syncTabs();
+
+    el.editor.appendChild(tabs);
+    el.editor.appendChild(genBox);
+    el.editor.appendChild(kinBox);
 
     renderTree();
   }
