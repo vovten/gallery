@@ -295,11 +295,22 @@
   var FACE_COVER_VER = 3;
 
   // «1985-05-14» → «14.05.1985», «--05-14» → «14.05»: год необязателен.
+  // «1985-05-14» → «14.05.1985», «--05-14» → «14.05».
+  // Внимание: «--05-14».split("-") даёт 4 куска, а не 3 — из-за ведущих дефисов.
+  // Поэтому префикс отрезаем руками, а не полагаемся на число частей.
   function birthRu(iso) {
     if (!iso) { return ""; }
-    var p = iso.split("-");
-    if (p.length !== 3) { return iso; }
-    return p[2] + "." + p[1] + (p[0] === "--" ? "" : "." + p[0]);
+    var s = String(iso).trim();
+    var year = "";
+    if (s.indexOf("--") === 0) {
+      s = s.slice(2);                 // год неизвестен: остаётся «ММ-ДД»
+    } else if (/^\d{4}-/.test(s)) {
+      year = "." + s.slice(0, 4);
+      s = s.slice(5);
+    }
+    var p = s.split("-");
+    if (p.length !== 2) { return iso; }
+    return p[1] + "." + p[0] + year;
   }
 
   function faceCard(c) {
