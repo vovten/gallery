@@ -90,6 +90,17 @@
     });
   }
 
+  var GB = 1024 * 1024 * 1024;
+
+  // Размер по-человечески: «13,2 ГБ», «840 МБ». Одна функция на всю админку.
+  function humanSize(bytes) {
+    var b = Number(bytes) || 0;
+    if (b >= GB) { return (b / GB).toFixed(1).replace(".", ",") + " ГБ"; }
+    if (b >= 1024 * 1024) { return Math.round(b / (1024 * 1024)) + " МБ"; }
+    if (b >= 1024) { return Math.round(b / 1024) + " КБ"; }
+    return b + " Б";
+  }
+
   function esc(s) {
     return String(s == null ? "" : s);
   }
@@ -925,6 +936,17 @@
     admWrap.appendChild(admText);
     panel.appendChild(admWrap);
 
+    var phCreate = document.createElement("input");
+    phCreate.type = "checkbox";
+    var phCreateLabel = document.createElement("label");
+    phCreateLabel.className = "check";
+    phCreateLabel.style.margin = "0 0 14px";
+    phCreateLabel.appendChild(phCreate);
+    var phCreateSpan = document.createElement("span");
+    phCreateSpan.textContent = "Разрешить загрузку фото и видео с телефона";
+    phCreateLabel.appendChild(phCreateSpan);
+    panel.appendChild(phCreateLabel);
+
     var hint = document.createElement("p");
     hint.className = "panel__hint";
     hint.textContent = "Пароль можно не придумывать: если оставить поле пустым, "
@@ -955,7 +977,8 @@
         is_admin: isAdmin.checked,
         first_name: firstName.value.trim(),
         last_name: lastName.value.trim(),
-        birth: birth.value.trim()
+        birth: birth.value.trim(),
+        phone_upload: phCreate.checked
       }).then(function (d) {
         state.users = d.users || state.users;
         state.creating = false;
@@ -1140,6 +1163,67 @@
     });
     flags.appendChild(saveFlags);
     pwdPanel.appendChild(flags);
+
+    /* --- фото и видео с телефона --- */
+    // Разрешение выдаёт админ: без галочки ручки /api/upload/* отвечают 403.
+    // Квота в гигабайтах, 0 — «как у всех» (сейчас 20 ГБ).
+    var phRow = document.createElement("div");
+    phRow.className = "formrow";
+
+    var phBox = document.createElement("input");
+    phBox.type = "checkbox";
+    phBox.checked = !!u.phone_upload;
+    var phLabel = document.createElement("label");
+    phLabel.className = "check";
+    phLabel.appendChild(phBox);
+    var phSpan = document.createElement("span");
+    phSpan.textContent = "Загружать фото и видео с телефона";
+    phLabel.appendChild(phSpan);
+    phRow.appendChild(phLabel);
+
+    var phQuota = textInput(u.phone_quota ? String(Math.round(u.phone_quota / GB)) : "0",
+      "number", "0 — 20 ГБ");
+    phQuota.style.maxWidth = "120px";
+    phRow.appendChild(field("Квота, ГБ", phQuota));
+
+    var savePh = document.createElement("button");
+    savePh.className = "btn";
+    savePh.type = "button";
+    savePh.textContent = "Сохранить загрузку";
+    savePh.addEventListener("click", function () {
+      var gb = parseInt(phQuota.value, 10);
+      if (isNaN(gb) || gb < 0) { gb = 0; }
+      post("/api/admin/users", {
+        action: "update", id: u.id,
+        phone_upload: phBox.checked,
+        phone_quota: gb * GB
+      }).then(function (d) {
+        state.users = d.users || state.users;
+        (d.users || []).forEach(function (nu) {
+          if (nu.id === u.id) {
+            u.phone_upload = nu.phone_upload;
+            u.phone_quota = nu.phone_quota;
+          }
+        });
+        savedFlash("сохранено");
+        loadPhoneState();
+      }).catch(function (e) { toast(e.message, "err"); });
+    });
+    phRow.appendChild(savePh);
+    pwdPanel.appendChild(phRow);
+
+    var phInfo = document.createElement("p");
+    phInfo.className = "panel__hint";
+    phInfo.textContent = "…";
+    pwdPanel.appendChild(phInfo);
+
+    function loadPhoneState() {
+      api("/api/admin/upload/state?user_id=" + u.id).then(function (st) {
+        phInfo.textContent = "Занято " + humanSize(st.used) + " из " + humanSize(st.quota)
+          + " · файлов " + st.files + " · папка " + (st.folder || "—");
+      }).catch(function () { phInfo.textContent = "Занято: нет данных"; });
+    }
+    loadPhoneState();
 
     /* --- запуск поиска: персонально для пользователя --- */
     var smRow = document.createElement("div");

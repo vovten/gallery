@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import auth
+import uploads
 from urllib.parse import parse_qs, quote as urlquote, urlparse
 
 try:
@@ -156,6 +157,7 @@ def init_db():
     if parent:
         os.makedirs(parent, exist_ok=True)
     with db() as conn:
+        uploads.ensure_schema(conn)
         conn.execute(
             """CREATE TABLE IF NOT EXISTS photos (
                    id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -913,6 +915,44 @@ def read_meta(path):
             return {"w": w, "h": h, "taken": taken, "dur": None, "err": None}
     except Exception as exc:
         return {"w": None, "h": None, "taken": None, "dur": None, "err": str(exc)[:200]}
+
+
+def upsert_photo(conn, path):
+    """Завести/обновить строку `photos` для одного файла.
+
+    Нужно загрузке с телефона: полный скан ради одного нового снимка гонять
+    незачем. Логика ровно как в scan() — если меняешь там, меняй и здесь.
+    """
+    st = os.stat(path)
+    root = next((r for r in ROOTS if path.startswith(r + "/")), "")
+    rel = os.path.relpath(os.path.dirname(path), root) if root else ""
+    meta = read_meta(path)
+    kind = "video" if is_video(path) else "photo"
+    conn.execute(
+        """INSERT INTO photos (path, root, rel, name, ext, size, mtime,
+                               taken, w, h, err, name_fold, kind, dur)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(path) DO UPDATE SET
+               size=excluded.size, mtime=excluded.mtime,
+               taken=CASE WHEN photos.taken_fixed = 1
+                          THEN photos.taken ELSE excluded.taken END,
+               w=excluded.w, h=excluded.h, err=excluded.err,
+               name_fold=excluded.name_fold, kind=excluded.kind,
+               dur=excluded.dur""",
+        (path, root, rel, os.path.basename(path),
+         os.path.splitext(path)[1].lower(), st.st_size, st.st_mtime,
+         meta.get("taken"), meta.get("w"), meta.get("h"), meta.get("err"),
+         fold(os.path.basename(path)), kind, meta.get("dur")),
+    )
+    conn.commit()
+    row = conn.execute("SELECT id FROM photos WHERE path = ?", (path,)).fetchone()
+    return int(row["id"]) if row else 0
+
+
+# Модуль загрузки не знает про этот файл — отдаём ему нужные функции.
+uploads.ROOTS = ROOTS
+uploads.TAKEN = lambda p: (read_meta(p) or {}).get("taken")
+uploads.UPSERT = upsert_photo
 
 
 def scan():
@@ -2127,6 +2167,23 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/scan":
             self._json(200, dict(SCAN, total=self._total(user), roots=user_roots(user),
                                  all_roots=ROOTS))
+        elif path == "/api/upload/state":
+            with db() as conn:
+                self._json(200, uploads.state(conn, user))
+        elif path == "/api/admin/upload/state":
+            # Сколько занято у конкретного человека — для карточки в админке.
+            if not user["is_admin"]:
+                return self._deny(403)
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                uid = int((q.get("user_id") or ["0"])[0])
+            except ValueError:
+                uid = 0
+            with db() as conn:
+                target = auth.get_user(conn, uid)
+                if not target:
+                    return self._json(404, {"error": "Нет такого пользователя"})
+                self._json(200, uploads.state(conn, target))
         elif path == "/api/stats":
             self._json(200, self._stats(user))
         elif path == "/api/folders":
@@ -2240,6 +2297,11 @@ class Handler(BaseHTTPRequestHandler):
             self._share_create(user)
         elif path == "/api/favorite":
             self._favorite_toggle(user)
+        elif path.startswith("/api/upload/"):
+            with db() as conn:
+                uploads.handle(self, conn, user, path)
+            # новая папка/фото — дерево и «недавние» не должны жить в старом кэше
+            FOLDER_CACHE["ts"] = 0.0
         elif path.startswith("/api/admin/users"):
             if not self._admin_guard(user):
                 return
@@ -3247,7 +3309,9 @@ class Handler(BaseHTTPRequestHandler):
                                      full_name=data.get("full_name"),
                                      first_name=data.get("first_name"),
                                      last_name=data.get("last_name"),
-                                     birth=data.get("birth"))
+                                     birth=data.get("birth"),
+                                     phone_upload=data.get("phone_upload"),
+                                     phone_quota=data.get("phone_quota"))
                     if data.get("roots") is not None:
                         roots = [r for r in (data.get("roots") or [])
                                  if valid_root_path(r)]

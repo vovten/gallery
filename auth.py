@@ -119,6 +119,12 @@ def init_auth(conn):
         conn.execute("ALTER TABLE users ADD COLUMN last_name TEXT NOT NULL DEFAULT ''")
     if "birth" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN birth TEXT NOT NULL DEFAULT ''")
+    # 1 — человеку разрешено лить фото и видео с телефона (по галочке админа).
+    if "phone_upload" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN phone_upload INTEGER NOT NULL DEFAULT 0")
+    # Квота в байтах; 0 — дефолт из uploads.py (сейчас 20 ГБ).
+    if "phone_quota" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN phone_quota INTEGER NOT NULL DEFAULT 0")
     # 1 — пароль временный: выдан админом при создании, при входе надо сменить.
     if "must_change" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0")
@@ -171,6 +177,8 @@ def _row_to_user(row, roots, deny=()):
         "first_name": ((row["first_name"] if "first_name" in keys else "") or ""),
         "last_name": ((row["last_name"] if "last_name" in keys else "") or ""),
         "birth": ((row["birth"] if "birth" in keys else "") or ""),
+        "phone_upload": bool(row["phone_upload"]) if "phone_upload" in keys else False,
+        "phone_quota": int(row["phone_quota"] or 0) if "phone_quota" in keys else 0,
         "must_change": bool(row["must_change"]) if "must_change" in keys else False,
         "roots": list(roots),
         "deny": list(deny),
@@ -241,7 +249,8 @@ def create_user(conn, username, password, is_admin=False, albums_only=False,
 
 def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
                 search_mode=None, albums_only=None, full_name=None,
-                must_change=None, first_name=None, last_name=None, birth=None):
+                must_change=None, first_name=None, last_name=None, birth=None,
+                phone_upload=None, phone_quota=None):
     if password is not None:
         if len(password) < 6:
             raise ValueError("Пароль: минимум 6 символов")
@@ -263,6 +272,15 @@ def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
     if albums_only is not None:
         conn.execute("UPDATE users SET albums_only = ? WHERE id = ?",
                      (1 if albums_only else 0, user_id))
+    if phone_upload is not None:
+        conn.execute("UPDATE users SET phone_upload = ? WHERE id = ?",
+                     (1 if phone_upload else 0, user_id))
+    if phone_quota is not None:
+        try:
+            q = max(0, int(phone_quota))
+        except (TypeError, ValueError):
+            q = 0
+        conn.execute("UPDATE users SET phone_quota = ? WHERE id = ?", (q, user_id))
     if first_name is not None or last_name is not None or birth is not None:
         row = conn.execute(
             "SELECT first_name, last_name FROM users WHERE id = ?", (user_id,)).fetchone()
