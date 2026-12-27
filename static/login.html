@@ -61,7 +61,7 @@
       <rect x="5" y="2" width="14" height="20" rx="2.5"/>
       <path d="M10 5.5h4"/><path d="M12 17.5v.01"/>
     </svg>
-    <span id="getAppText">Скачать версию для Android</span>
+    <span id="getAppText">Скачать приложение для Android</span>
   </a>
 </main>
 <script>
@@ -97,9 +97,10 @@
       var a = document.getElementById("getApp");
       if (!a || !v || !v.ok || !v.version) { return; }
       var mb = (v.size / 1048576).toFixed(1);
-      // Номер версии — в конце подписи, размер только в подсказке.
+      // «Версия 1.4.0 для Android»: номер относится к приложению, а не к системе —
+      // иначе читается как «версия Android 1.4.0». Размер только в подсказке.
       document.getElementById("getAppText").textContent =
-        "Скачать версию для Android " + v.version;
+        "Скачать версию " + v.version + " для Android";
       a.title = "Android · версия " + v.version + " · " + mb + " МБ";
       a.setAttribute("download", "gallery-mobile-" + v.version + ".apk");
       a.hidden = false;
