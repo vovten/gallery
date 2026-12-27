@@ -13,7 +13,6 @@
     searchForm: document.getElementById("searchForm"),
     searchGo: document.getElementById("searchGo"),
     prefs: document.getElementById("prefs"),
-    getApp: document.getElementById("getApp"),
     homeBtn: document.getElementById("homeBtn"),
     prefsDlg: document.getElementById("prefsDlg"),
     prefsClose: document.getElementById("prefsClose"),
@@ -2503,16 +2502,6 @@
       if (e.key === "Escape" && !el.kindMenu.hidden) { closeKind(); }
     });
   }
-
-  // Кнопка «приложение для телефона»: показываем, только если APK реально
-  // лежит на сервере. Подпись — версия и размер, чтобы видно было, что свежее.
-  api("/api/app/version").then(function (v) {
-    if (!v || !v.ok || !v.version || !el.getApp) { return; }
-    var mb = (v.size / 1048576).toFixed(1);
-    el.getApp.title = "Скачать приложение для телефона · " + v.version +
-      " · " + mb + " МБ";
-    el.getApp.hidden = false;
-  }).catch(function () {});
 
   api("/api/me").then(function (d) {
     if (d.user) {

@@ -18,6 +18,22 @@ body.authpage {
 .authcard__title { margin: 0 0 4px; font-size: 21px; font-weight: 650; }
 .authcard__sub { margin: 0 0 22px; font-size: 13px; color: var(--muted); }
 
+/* Ссылка «приложение для телефона» под кнопкой входа: тихая, но заметная */
+.loginapp {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--accent);
+  text-decoration: none;
+}
+.loginapp:hover { text-decoration: underline; }
+.loginapp svg { flex: 0 0 auto; opacity: 0.9; }
+
 .authform { display: flex; flex-direction: column; gap: 14px; }
 
 .field { display: flex; flex-direction: column; gap: 6px; }

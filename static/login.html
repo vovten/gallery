@@ -51,6 +51,18 @@
     <div class="authmsg" id="msg"></div>
     <button class="btn btn--primary" type="submit" id="submit">Войти</button>
   </form>
+
+  <!-- Приложение для телефона. Пока APK не выложен, ссылки нет вовсе —
+       битых кнопок на странице входа быть не должно. -->
+  <a id="getApp" class="loginapp" href="/app.apk" hidden>
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"
+         fill="none" stroke="currentColor" stroke-width="2"
+         stroke-linecap="round" stroke-linejoin="round">
+      <rect x="5" y="2" width="14" height="20" rx="2.5"/>
+      <path d="M10 5.5h4"/><path d="M12 17.5v.01"/>
+    </svg>
+    <span id="getAppText">Приложение для телефона</span>
+  </a>
 </main>
 <script>
 (function () {
@@ -77,6 +89,20 @@
       pwd.setSelectionRange(n, n);
     } catch (e) { /* некоторые типы input не поддерживают */ }
   });
+
+  // Ссылка на APK: спрашиваем версию и показываем, только если файл есть.
+  fetch("/api/app/version", { credentials: "same-origin" })
+    .then(function (r) { return r.json(); })
+    .then(function (v) {
+      var a = document.getElementById("getApp");
+      if (!a || !v || !v.ok || !v.version) { return; }
+      var mb = (v.size / 1048576).toFixed(1);
+      document.getElementById("getAppText").textContent =
+        "Приложение для телефона · " + v.version + " · " + mb + " МБ";
+      a.title = "Скачать приложение для телефона · " + v.version;
+      a.hidden = false;
+    })
+    .catch(function () { /* нет связи — просто не показываем */ });
 
   function fail(text) {
     msg.textContent = text || "Неверный логин или пароль";
