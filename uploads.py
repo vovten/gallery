@@ -367,13 +367,17 @@ def done(conn, user, data):
     if row["done"]:
         return 200, {"ok": True, "hash": row["hash"], "exists": True}
     if int(row["received"]) != int(row["size"]):
+        _ulog("done 400 не целиком name=%s recv=%s size=%s" % (row["name"], row["received"], row["size"]))
         return 400, {"error": "Файл пришёл не целиком",
                      "received": int(row["received"]), "size": int(row["size"])}
     tmp = _part_path(sid)
     if not os.path.exists(tmp):
+        _ulog("done 400 куски потерялись name=%s" % row["name"])
         return 400, {"error": "Куски потерялись, начните заново"}
     digest = _sha256_file(tmp)
     if digest != row["hash"]:
+        _ulog("done 400 побился name=%s size=%s hash_файла=%s hash_телефона=%s"
+              % (row["name"], row["size"], digest[:12], str(row["hash"])[:12]))
         _drop_part(sid)
         conn.execute("DELETE FROM upload_sessions WHERE id = ?", (sid,))
         conn.commit()
@@ -451,6 +455,8 @@ def handle(handler, conn, user, path):
         else:
             code, payload = 404, {"error": "Нет такой ручки"}
     except ValueError as exc:
+        # Без записи такие отказы невидимы: клиент показывает только «HTTP 400».
+        _ulog("400 %s: %s" % (path, exc))
         code, payload = 400, {"error": str(exc)}
     except sqlite3.Error as exc:
         code, payload = 500, {"error": "База: %s" % str(exc)[:200]}
