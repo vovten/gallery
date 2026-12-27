@@ -447,3 +447,28 @@ body.admin { display: block; padding: 0; }
   .adminwrap { grid-template-columns: 1fr; }
   .grid2 { grid-template-columns: 1fr; }
 }
+
+/* Родня: термин → человек, у каждого пользователя своё */
+.kinrows { display: flex; flex-direction: column; gap: 8px; }
+.kinrow { display: flex; align-items: center; gap: 8px; }
+.kinrow__term {
+  flex: 0 0 120px;
+  padding: 7px 9px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text, #e8eaf0);
+  background: var(--field, #1a1d25);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.kinrow__who {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 7px 9px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text, #e8eaf0);
+  background: var(--field, #1a1d25);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}

@@ -343,6 +343,28 @@ def init_db():
                )"""
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_face_alias_fold ON face_alias(alias_fold)")
+        # Формы имён: падежи и «домашние» варианты. Нужны, чтобы «Вовы»
+        # находило Вову точно, без нечёткого угадывания.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS name_form (
+                   form_fold TEXT NOT NULL,
+                   cluster_id INTEGER NOT NULL,
+                   alias_fold TEXT NOT NULL,
+                   PRIMARY KEY (form_fold, cluster_id)
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_name_form_fold ON name_form(form_fold)")
+        # Родня на пользователя: «мама» у Вовы — Галя, у Ксюши — Баба Ната.
+        # Термин личный, поэтому ключ — пара (пользователь, термин).
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS user_kin (
+                   user_id INTEGER NOT NULL,
+                   term TEXT NOT NULL,
+                   term_fold TEXT NOT NULL,
+                   cluster_id INTEGER NOT NULL,
+                   PRIMARY KEY (user_id, term_fold)
+               )"""
+        )
         # Разовое заполнение для имён, заданных до появления псевдонимов.
         have = conn.execute("SELECT COUNT(*) FROM face_alias").fetchone()[0]
         if not have:
@@ -352,6 +374,10 @@ def init_db():
                 conn.execute(
                     "INSERT OR IGNORE INTO face_alias VALUES (?, ?, ?)",
                     (cid, name, fold(name)))
+        if not conn.execute("SELECT COUNT(*) FROM name_form").fetchone()[0]:
+            for (cid,) in conn.execute(
+                    "SELECT DISTINCT cluster_id FROM face_alias").fetchall():
+                rebuild_name_forms(conn, cid)
         conn.commit()
     with db() as conn:
         auth.init_auth(conn)
@@ -1519,6 +1545,161 @@ def fold(value):
     return "".join(ch for ch in str(value or "").lower() if ch.isalnum())
 
 
+# --------------------------------------------------------------- формы имён
+# «Домашние» варианты одного человека. Нужны, чтобы «Вовик» и «Вован» находили
+# Вову, даже если админ не вписал эти варианты руками.
+# Включаем только однозначные случаи: «Владик» — отдельный кластер в базе,
+# поэтому в семью Владимира он не попадает, иначе поиск стал бы угадывать.
+NAME_GROUPS = (
+    {"вова", "вован", "вовик", "вовка", "вовчик", "вовочка", "володя", "володька", "владимир"},
+    {"ксюша", "ксюха", "ксюшка", "ксюня", "ксения"},
+    {"полина", "поля", "полинка", "полечка"},
+    {"ярик", "ярослав"},
+    {"наташа", "наталья", "натали", "наташка", "ната"},
+    {"аня", "анюта", "аняша", "анна", "нюша"},
+    {"дима", "дмитрий", "димка", "димон"},
+    {"саша", "сашка", "сашок", "александр", "шура"},
+    {"сергей", "серёга", "серега", "серёжа", "сережа"},
+    {"юра", "юрий", "юрка", "юрчик"},
+    {"галя", "галина", "галька", "галочка"},
+    {"владислав", "влад", "владик"},
+    {"вера", "верка", "верочка"},
+    {"лёха", "леха", "алексей", "лёшка", "лешка"},
+    {"настя", "анастасия", "настюша"},
+    {"маша", "мария", "машка", "маруся"},
+    {"катя", "екатерина", "катюша"},
+    {"таня", "татьяна", "танечка"},
+    {"оля", "ольга", "олечка"},
+    {"ира", "ирина", "ирочка"},
+    {"люда", "людмила"},
+    {"света", "светлана", "светик"},
+    {"миша", "михаил", "мишка"},
+    {"паша", "павел", "пашка"},
+    {"коля", "николай", "коленька"},
+    {"витя", "виктор", "витёк"},
+    {"женя", "евгений", "евгения"},
+    {"рома", "роман", "ромка"},
+    {"стас", "станислав"},
+    {"илья", "илюша"},
+    {"максим", "макс"},
+    {"артём", "артем", "тёма", "тема"},
+    {"кирилл", "кирюша"},
+    {"егор", "егорка"},
+    {"марина", "маринка"},
+    {"оксана", "ксана"},
+    {"лена", "елена", "лёнка", "ленка"},
+    {"соня", "софья", "софия", "софа"},
+    {"боря", "борис"},
+)
+
+# служебные слова: из описания их выбрасываем, иначе «фото Вовы»
+# превратилось бы в поиск смысла слова «фото»
+QUERY_NOISE = frozenset((
+    "фото", "фотка", "фотки", "фотку", "фотографию", "фотографии", "фотография",
+    "снимок", "снимки", "кадр", "кадры", "видео", "ролик", "файл", "файлы",
+    "в", "во", "на", "с", "со", "у", "и", "а", "но", "о", "об", "от", "до",
+    "по", "за", "из", "к", "ко", "при", "для", "про", "над", "под", "без",
+    "через", "около", "после", "перед", "между", "это", "же", "ли", "бы",
+    "покажи", "найди", "где", "все", "всё",
+))
+
+
+def _case_forms(word):
+    """Падежные формы единственного числа.
+
+    Окончание ЗАМЕНЯЕТ последнюю букву, а не дописывается: «вова» → «вовы»,
+    а не «воваы». Для многосложных имён («Сергей Борисович» после fold
+    превращается в одно слово) склоняется последняя часть.
+    """
+    if len(word) < 3:
+        return set()
+    out = set()
+    if word.endswith("ия"):
+        stem = word[:-1]
+        out |= {stem + "и", stem + "ю", stem + "ей"}
+    elif word.endswith("ья"):
+        stem = word[:-2]
+        out |= {stem + "ьи", stem + "ье", stem + "ью", stem + "ьей"}
+    elif word[-1:] in "иоуыеэю":
+        # «Натали», «Сочи» — не склоняются, гадать нечего
+        return set()
+    elif word.endswith("а"):
+        stem = word[:-1]
+        # после шипящих и задненёбных в родительном «и», а не «ы»
+        gen = "и" if stem[-1:] in "кгхжчшщ" else "ы"
+        out |= {stem + gen, stem + "е", stem + "у", stem + "ой"}
+    elif word.endswith("я"):
+        stem = word[:-1]
+        out |= {stem + "и", stem + "е", stem + "ю", stem + "ей"}
+    elif word.endswith("й"):
+        stem = word[:-1]
+        out |= {stem + "я", stem + "ю", stem + "ем", stem + "е"}
+    elif word.endswith("ь"):
+        stem = word[:-1]
+        # род у «-ь» не угадать: даём оба набора, лишние формы безвредны
+        out |= {stem + "я", stem + "ю", stem + "ем", stem + "е"}
+        out |= {stem + "и", stem + "ью"}
+    else:
+        out |= {word + "а", word + "у", word + "ом", word + "е"}
+    return out
+
+
+def _possessives(word):
+    """Притяжательные: Вова → Вовин, мама → мамин («Вовин день рождения»).
+
+    Строим только от слов на гласную: «Сергей» → «Сергеев» по общим правилам
+    не получается, а угадывать там нечего — такие варианты админ впишет сам.
+    """
+    if word[-1:] not in "аяоеуюыи" or len(word) < 4:
+        return set()
+    stem = word[:-1]
+    return {stem + "ин", stem + "ина", stem + "ину", stem + "иным", stem + "ином",
+            stem + "ины", stem + "иной", stem + "иных", stem + "иными"}
+
+
+def name_forms(text):
+    """Все написания, которые считаем тем же именем.
+
+    Своё написание + варианты из словаря + падежи и притяжательные.
+    Это ключи таблицы `name_form`: поиск больше не угадывает, а ищет точно.
+    """
+    word = fold(text)
+    if not word:
+        return set()
+    forms = {word}
+    for group in NAME_GROUPS:
+        if word in group:
+            forms |= group
+            break
+    # падежи строим только от исходных написаний: склонять уже склонённое
+    # («вовы» → «вовыа») — это мусор в таблице
+    for base in list(forms):
+        forms |= _case_forms(base)
+        forms |= _possessives(base)
+    return {f for f in forms if len(f) >= 3 and f not in FORM_STOP}
+
+
+# Падеж имени, совпадающий с обычным словом: «в поле», «у дома» — это не люди.
+FORM_STOP = frozenset(("поле", "дома", "горе", "море", "пора", "гости"))
+
+
+def rebuild_name_forms(conn, cluster_id):
+    """Пересобрать формы имени кластера из его псевдонимов.
+
+    Вызывается после любого изменения имён (задать имя, слияние), чтобы
+    таблица форм не разъезжалась с face_alias.
+    """
+    conn.execute("DELETE FROM name_form WHERE cluster_id = ?", (cluster_id,))
+    rows = conn.execute(
+        "SELECT alias, alias_fold FROM face_alias WHERE cluster_id = ?",
+        (cluster_id,)).fetchall()
+    for r in rows:
+        for form in name_forms(r["alias"] or r["alias_fold"]):
+            conn.execute(
+                "INSERT OR IGNORE INTO name_form(form_fold, cluster_id, alias_fold)"
+                " VALUES (?, ?, ?)", (form, cluster_id, r["alias_fold"]))
+
+
 def human_size(num):
     for unit in ("B", "KB", "MB", "GB"):
         if num < 1024 or unit == "GB":
@@ -2654,6 +2835,7 @@ class Handler(BaseHTTPRequestHandler):
             for alias, key in aliases:
                 conn.execute("INSERT OR IGNORE INTO face_alias VALUES (?, ?, ?)",
                              (cid, alias, key))
+            rebuild_name_forms(conn, cid)
             conn.commit()
         self._json(200, {"ok": True, "id": cid, "name": name,
                          "aliases": [a for a, _ in aliases]})
@@ -2746,11 +2928,47 @@ class Handler(BaseHTTPRequestHandler):
                                 (target,)).fetchone()[0]
             conn.execute("UPDATE face_cluster SET size = ? WHERE id = ?", (size, target))
             conn.executemany("DELETE FROM face_cluster WHERE id = ?", [(i,) for i in srcs])
+            rebuild_name_forms(conn, target)
             conn.commit()
             name = conn.execute("SELECT name FROM face_cluster WHERE id = ?",
                                 (target,)).fetchone()[0]
         self._json(200, {"ok": True, "id": target, "size": size,
                          "name": name or "", "merged": len(srcs)})
+
+    def _kin_for(self, conn, user_id):
+        """Родня пользователя: термин → имя кластера."""
+        out = []
+        for r in conn.execute(
+                "SELECT term, cluster_id FROM user_kin WHERE user_id = ?"
+                " ORDER BY term", (user_id,)):
+            row = conn.execute("SELECT name FROM face_cluster WHERE id = ?",
+                               (r["cluster_id"],)).fetchone()
+            out.append({"term": r["term"], "cluster_id": r["cluster_id"],
+                        "name": (row[0] if row and row[0] else "")})
+        return out
+
+    def _set_kin(self, conn, user_id, items):
+        """Заменить всю родню пользователя. Невалидные строки молча пропускаем."""
+        conn.execute("DELETE FROM user_kin WHERE user_id = ?", (user_id,))
+        seen = set()
+        for it in items or []:
+            if not isinstance(it, dict):
+                continue
+            term = " ".join(str(it.get("term") or "").split())
+            key = fold(term)
+            if not key or len(key) > 30 or key in seen:
+                continue
+            try:
+                cid = int(it.get("cluster_id"))
+            except (TypeError, ValueError):
+                continue
+            if conn.execute("SELECT 1 FROM face_cluster WHERE id = ?",
+                            (cid,)).fetchone() is None:
+                continue
+            seen.add(key)
+            conn.execute(
+                "INSERT OR REPLACE INTO user_kin(user_id, term, term_fold, cluster_id)"
+                " VALUES (?, ?, ?, ?)", (user_id, term, key, cid))
 
     def _admin_users(self, path, self_user):
         data = self._read_json() or {}
@@ -2771,6 +2989,8 @@ class Handler(BaseHTTPRequestHandler):
                     if data.get("search_mode"):
                         auth.update_user(conn, user["id"],
                                          search_mode=data.get("search_mode"))
+                    if data.get("kin") is not None:
+                        self._set_kin(conn, user["id"], data.get("kin"))
                 elif action == "update":
                     uid = int(data.get("id") or 0)
                     target = auth.get_user(conn, uid)
@@ -2795,6 +3015,8 @@ class Handler(BaseHTTPRequestHandler):
                         deny = [r for r in (data.get("deny") or [])
                                 if valid_root_path(r)]
                         auth.set_deny(conn, uid, deny)
+                    if data.get("kin") is not None:
+                        self._set_kin(conn, uid, data.get("kin"))
                 elif action == "delete":
                     uid = int(data.get("id") or 0)
                     if uid == self_user["id"]:
@@ -2807,6 +3029,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     raise ValueError("Неизвестное действие")
                 users = auth.list_users(conn)
+                for u in users:
+                    u["kin"] = self._kin_for(conn, u["id"])
             except (ValueError, sqlite3.Error) as exc:
                 self._json(400, {"error": str(exc)})
                 return
@@ -3188,6 +3412,15 @@ class Handler(BaseHTTPRequestHandler):
                     return None, None
             where.append("id IN (SELECT photo_id FROM album_photos WHERE album_id = ?)")
             params.append(vid)
+        # ?cluster=1,2 — только фото этих людей. Служебный параметр: его
+        # ставит разбор запроса («день рождения Вовы» → cluster=3).
+        cluster = (query.get("cluster", [""])[0] or "").strip()
+        if cluster:
+            cids = [int(c) for c in cluster.split(",") if c.strip().isdigit()]
+            if cids:
+                where.append("id IN (SELECT photo_id FROM face_member"
+                             " WHERE cluster_id IN (" + ",".join("?" * len(cids)) + "))")
+                params.extend(cids)
         # ?fav=1 — только личное избранное (и фото, и видео)
         if (query.get("fav", [""])[0] or "").strip().lower() in ("1", "true", "yes"):
             where.append("id IN (SELECT photo_id FROM favorites WHERE user_id = ?)")
@@ -3299,6 +3532,68 @@ class Handler(BaseHTTPRequestHandler):
                 return {"kind": "person", "alias": row[0]}
         return {"kind": "text"}
 
+    def _parse_query(self, conn, text, user):
+        """Разбирает строку на человека и описание.
+
+        «День рождения Вовы» → человек Вова, описание «день рождения».
+        «Мама на море» → человек по личной родне того, кто смотрит.
+
+        Порядок предпочтений: длинное совпадение важнее короткого
+        («баба ната» целиком, а не «ната»), личный термин важнее
+        общего псевдонима. Кластеров может быть несколько: одинаковое имя
+        у двух людей — не повод выбирать за человека, вернём обоих.
+        """
+        words = [w for w in text.replace(",", " ").split() if w]
+        if not words:
+            return {"clusters": [], "rest": text}
+        # формы личных терминов: мама → мамы, маме, мамин…
+        kin = {}
+        for row in conn.execute(
+                "SELECT term, cluster_id FROM user_kin WHERE user_id = ?",
+                (user["id"],)):
+            for form in name_forms(row["term"]):
+                kin[form] = (row["cluster_id"], row["term"])
+        best = None
+        total = len(words)
+        for size in (3, 2, 1):
+            for i in range(total - size + 1):
+                span = " ".join(words[i:i + size])
+                key = fold(span)
+                if len(key) < 3:
+                    continue
+                hit = kin.get(key)
+                if hit:
+                    cand = (size, 1, -i, [hit[0]], hit[1], "kin")
+                else:
+                    rows = conn.execute(
+                        "SELECT DISTINCT cluster_id FROM name_form"
+                        " WHERE form_fold = ?", (key,)).fetchall()
+                    if not rows:
+                        continue
+                    cand = (size, 0, -i, [r["cluster_id"] for r in rows],
+                            span, "name")
+                if best is None or cand[:3] > best[:3]:
+                    best = cand
+        if best is None:
+            return {"clusters": [], "rest": text}
+        size, _, neg_i, clusters, label, kind = best
+        i = -neg_i
+        if kind == "name":
+            # показываем каноническое имя кластера, а не падеж из запроса
+            names = []
+            for cid in clusters[:4]:
+                row = conn.execute("SELECT name FROM face_cluster WHERE id = ?",
+                                   (cid,)).fetchone()
+                if row and row["name"]:
+                    names.append(row["name"])
+            if names:
+                label = " / ".join(names)
+        rest_words = [w for j, w in enumerate(words)
+                      if not (i <= j < i + size)]
+        rest_words = [w for w in rest_words if fold(w) not in QUERY_NOISE]
+        return {"clusters": clusters, "person": label, "kind": kind,
+                "rest": " ".join(rest_words)}
+
     def _sem_hits(self, text, k):
         """Запрос к сервису смыслового поиска. (order, scores, meta) или ошибка."""
         body = {"q": text, "k": k, "offset": 0}
@@ -3326,26 +3621,43 @@ class Handler(BaseHTTPRequestHandler):
         """Одно поле поиска: сам решает, человек это или описание кадра.
 
         Клиент не выбирает режим — только шлёт текст. Порядок такой:
-          1. Строка похожа на имя из настроек → ищем этого человека,
-             заодно файлы с таким словом в названии.
-          2. Иначе — описание: смысловой поиск плюс файловые совпадения.
+          1. В строке есть имя (в любом падеже) или личный термин родни
+             («мама») → берём фото этого человека.
+          2. Если остались слова описания — сужаем по смыслу внутри его фото
+             («день рождения Вовы»). Не нашлось ничего — показываем все
+             фото человека и говорим, что описание не совпало.
+          3. Иначе — обычный смысловой поиск плюс файловые совпадения.
         """
         text = (query.get("q", [""])[0] or "").strip()
         if not fold(text):
             return self._photos(query, user)
         with db() as conn:
-            kind = self._classify(conn, text)
-        if kind["kind"] == "person":
-            # ищем именно найденное имя, даже если в строке было лишнее
-            q2 = {k: list(v) for k, v in query.items()}
-            q2["q"] = [kind["alias"]]
+            parsed = self._parse_query(conn, text, user)
+        clusters = parsed.get("clusters") or []
+        if not clusters:
+            return self._merged_search(query, user, fold(text))
+        q2 = {k: list(v) for k, v in query.items()}
+        q2["q"] = [""]
+        q2["cluster"] = [",".join(str(c) for c in clusters)]
+        rest = (parsed.get("rest") or "").strip()
+        if not fold(rest):
             out = self._photos(q2, user)
             out["mode"] = "person"
-            out["person"] = kind["alias"]
-            return out
-        return self._merged_search(query, user, fold(text))
+        else:
+            out = self._merged_search(q2, user, fold(rest), sem_text=rest)
+            out["mode"] = "person_semantic"
+            if not out.get("total"):
+                # описание не нашлось — не оставляем человека с пустым экраном
+                out = self._photos(q2, user)
+                out["mode"] = "person"
+                out["narrow_missed"] = rest
+        out["person"] = parsed.get("person") or ""
+        out["person_kind"] = parsed.get("kind") or ""
+        out["clusters"] = clusters
+        out["rest"] = rest
+        return out
 
-    def _merged_search(self, query, user, needle):
+    def _merged_search(self, query, user, needle, sem_text=None):
         """Описание кадра: смысл + совпадения по названию файла в одном списке.
 
         Важно: фильтр по тексту сюда НЕ передаём. Иначе база оставит только
@@ -3383,11 +3695,14 @@ class Handler(BaseHTTPRequestHandler):
                 sql, params + [pat, head, SEARCH_MAX_K])]
 
         # 2) смысловые
+        # 2) смысловые. В составном запросе текст описания приходит отдельно:
+        # в query["q"] лежит пустая строка, а в name_fold ищется по rest.
+        if sem_text is None:
+            sem_text = (query.get("q", [""])[0] or "").strip()
         alive = self._search_alive()
         sem_ids, scores, meta = [], {}, {}
-        if alive:
-            sem_ids, scores, meta = self._sem_hits(
-                (query.get("q", [""])[0] or "").strip(), SEARCH_MAX_K)
+        if alive and fold(sem_text):
+            sem_ids, scores, meta = self._sem_hits(sem_text, SEARCH_MAX_K)
 
         seen, pool = set(), []
         for pid in file_ids + (sem_ids or []):

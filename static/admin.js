@@ -1131,6 +1131,144 @@
 
     el.editor.appendChild(rootsPanel);
 
+    /* --- родня: «мама» и «папа» у каждого пользователя свои --- */
+    // Термин — не подпись лица, а роль относительно того, кто смотрит.
+    // Поэтому хранится в связке «пользователь + слово → человек».
+    var kinPanel = document.createElement("div");
+    kinPanel.className = "panel";
+
+    var kinTitle = document.createElement("h2");
+    kinTitle.className = "panel__title";
+    kinTitle.textContent = "Родня";
+    kinPanel.appendChild(kinTitle);
+
+    var kinHint = document.createElement("p");
+    kinHint.className = "panel__hint";
+    kinHint.textContent = "Личные слова этого пользователя. У Вовы «папа» — Юра, " +
+      "у Ксюши — Сергей Борисович. В поиске работают падежи и притяжательные: " +
+      "«мама», «мамы», «мамин».";
+    kinPanel.appendChild(kinHint);
+
+    var kinRows = document.createElement("div");
+    kinRows.className = "kinrows";
+    kinPanel.appendChild(kinRows);
+
+    var kinItems = (u.kin || []).map(function (k) {
+      return { term: k.term, cluster_id: k.cluster_id };
+    });
+
+    function kinFaces() {
+      if (state.faceNames) { return Promise.resolve(state.faceNames); }
+      return api("/api/admin/faces?named=yes&limit=2000").then(function (d) {
+        state.faceNames = (d.clusters || []).map(function (c) {
+          return { id: c.id, name: c.name || ("#" + c.id) };
+        });
+        return state.faceNames;
+      });
+    }
+
+    function renderKin() {
+      kinRows.textContent = "";
+      if (!kinItems.length) {
+        var empty = document.createElement("div");
+        empty.className = "panel__hint";
+        empty.textContent = "Пока никого. Например: мама → Галя.";
+        kinRows.appendChild(empty);
+      }
+      kinItems.forEach(function (item, idx) {
+        var row = document.createElement("div");
+        row.className = "kinrow";
+
+        var term = document.createElement("input");
+        term.className = "kinrow__term";
+        term.type = "text";
+        term.placeholder = "мама";
+        term.value = item.term || "";
+        term.setAttribute("list", "kinterms");
+        term.addEventListener("input", function () { item.term = term.value; });
+        row.appendChild(term);
+
+        var sel = document.createElement("select");
+        sel.className = "kinrow__who";
+        var opt0 = document.createElement("option");
+        opt0.value = "";
+        opt0.textContent = "— выберите человека —";
+        sel.appendChild(opt0);
+        (state.faceNames || []).forEach(function (f) {
+          var o = document.createElement("option");
+          o.value = String(f.id);
+          o.textContent = f.name;
+          if (item.cluster_id === f.id) { o.selected = true; }
+          sel.appendChild(o);
+        });
+        sel.addEventListener("change", function () {
+          item.cluster_id = sel.value ? parseInt(sel.value, 10) : null;
+        });
+        row.appendChild(sel);
+
+        var drop = document.createElement("button");
+        drop.type = "button";
+        drop.className = "btn btn--small";
+        drop.textContent = "✕";
+        drop.title = "Убрать";
+        drop.addEventListener("click", function () {
+          kinItems.splice(idx, 1);
+          renderKin();
+        });
+        row.appendChild(drop);
+        kinRows.appendChild(row);
+      });
+    }
+
+    var kinTools = document.createElement("div");
+    kinTools.className = "formrow";
+    kinTools.style.marginTop = "10px";
+
+    var kinAdd = document.createElement("button");
+    kinAdd.type = "button";
+    kinAdd.className = "btn btn--small";
+    kinAdd.textContent = "+ Добавить";
+    kinAdd.addEventListener("click", function () {
+      kinItems.push({ term: "", cluster_id: null });
+      renderKin();
+    });
+    kinTools.appendChild(kinAdd);
+
+    var kinSave = document.createElement("button");
+    kinSave.type = "button";
+    kinSave.className = "btn btn--primary";
+    kinSave.textContent = "Сохранить родню";
+    kinSave.addEventListener("click", function () {
+      var clean = kinItems.filter(function (k) {
+        return (k.term || "").trim() && k.cluster_id;
+      }).map(function (k) {
+        return { term: k.term.trim(), cluster_id: k.cluster_id };
+      });
+      post("/api/admin/users", { action: "update", id: u.id, kin: clean })
+        .then(function (d) {
+          state.users = d.users || state.users;
+          (d.users || []).forEach(function (nu) {
+            if (nu.id === u.id) { u.kin = nu.kin || []; }
+          });
+          toast("Родня сохранена");
+        }).catch(function (e) { toast(e.message, "err"); });
+    });
+    kinTools.appendChild(kinSave);
+    kinPanel.appendChild(kinTools);
+
+    var kinList = document.createElement("datalist");
+    kinList.id = "kinterms";
+    ["мама", "папа", "баба", "дед", "брат", "сестра", "сын", "дочь",
+     "жена", "муж", "тёща", "тесть", "внук", "внучка"].forEach(function (t) {
+      var o = document.createElement("option");
+      o.value = t;
+      kinList.appendChild(o);
+    });
+    kinPanel.appendChild(kinList);
+
+    kinFaces().then(renderKin).catch(renderKin);
+    el.editor.appendChild(kinPanel);
+
     /* --- альбомы (виртуальные подборки) --- */
     // Альбомы выдаются тут же, рядом с каталогами: «видит эти папки и эти
     // подборки» — одна мысль в одном месте. Отдельный ключик у каждого

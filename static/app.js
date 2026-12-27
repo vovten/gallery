@@ -1118,13 +1118,28 @@
       added.forEach(function (p, i) { appendTile(p, base + i); });
       renderCrumbs();
       if (useSem) {
-        // Сервер сам сказал, что понял: человек это или описание кадра.
-        var kind = data.mode === "person" ? "person" : "semantic";
-        if (!state.items.length) {
-          el.status.textContent = kind === "person"
-            ? "Такого человека пока нет" : "По описанию ничего не нашлось";
-        } else if (kind === "person") {
-          el.status.textContent = "Человек на фото · " + state.total;
+        // Сервер сам сказал, что понял: человек, человек + описание или кадр.
+        var mode = data.mode || "semantic";
+        var who = data.person || "";
+        var rest = data.rest || "";
+        var many = (data.clusters || []).length > 1
+          ? " · имён совпало: " + data.clusters.length : "";
+        if (mode === "person" || mode === "person_semantic") {
+          var label = who ? ("Человек: " + who) : "Человек";
+          label += many;
+          if (mode === "person_semantic") {
+            label += " · «" + rest + "»";
+          }
+          if (data.narrow_missed) {
+            el.status.textContent = label + " · по «" + data.narrow_missed +
+              "» не нашлось, показываю все фото";
+          } else if (!state.items.length) {
+            el.status.textContent = "Такого человека пока нет";
+          } else {
+            el.status.textContent = label + " · " + state.total;
+          }
+        } else if (!state.items.length) {
+          el.status.textContent = "По описанию ничего не нашлось";
         } else {
           var n = state.total;
           var shown = state.items.length;
