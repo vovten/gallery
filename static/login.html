@@ -61,7 +61,7 @@
       <rect x="5" y="2" width="14" height="20" rx="2.5"/>
       <path d="M10 5.5h4"/><path d="M12 17.5v.01"/>
     </svg>
-    <span id="getAppText">Приложение для телефона</span>
+    <span id="getAppText">Скачать версию для Android</span>
   </a>
 </main>
 <script>
@@ -97,9 +97,9 @@
       var a = document.getElementById("getApp");
       if (!a || !v || !v.ok || !v.version) { return; }
       var mb = (v.size / 1048576).toFixed(1);
-      document.getElementById("getAppText").textContent =
-        "Приложение для телефона · " + v.version + " · " + mb + " МБ";
-      a.title = "Скачать приложение для телефона · " + v.version;
+      // Версию и размер держим в подсказке: в самой ссылке длинный хвост лишний.
+      a.title = "Android · версия " + v.version + " · " + mb + " МБ";
+      a.setAttribute("download", "gallery-mobile-" + v.version + ".apk");
       a.hidden = false;
     })
     .catch(function () { /* нет связи — просто не показываем */ });
