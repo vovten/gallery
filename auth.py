@@ -76,6 +76,15 @@ def init_auth(conn):
                PRIMARY KEY (user_id, path)
            )"""
     )
+    # Исключения внутри выданных корней: админ отмечает родителя целиком,
+    # а отдельные подпапки может вычеркнуть (path — тоже префикс, как у roots).
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS user_deny (
+               user_id INTEGER NOT NULL,
+               path TEXT NOT NULL,
+               PRIMARY KEY (user_id, path)
+           )"""
+    )
     # Персональная настройка поиска: "auto" (по паузе) или "button" (по лупе).
     cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
     if "search_mode" not in cols:
@@ -88,7 +97,7 @@ def init_auth(conn):
 
 
 # ---------------------------------------------------------------- users ---
-def _row_to_user(row, roots):
+def _row_to_user(row, roots, deny=()):
     keys = row.keys()
     return {
         "id": row["id"],
@@ -99,7 +108,13 @@ def _row_to_user(row, roots):
         "search_mode": (row["search_mode"] if "search_mode" in keys else "auto") or "auto",
         "albums_only": bool(row["albums_only"]) if "albums_only" in keys else False,
         "roots": list(roots),
+        "deny": list(deny),
     }
+
+
+def _deny_for(conn, user_id):
+    return [r[0] for r in conn.execute(
+        "SELECT path FROM user_deny WHERE user_id = ? ORDER BY path", (user_id,))]
 
 
 def get_user(conn, user_id):
@@ -108,7 +123,7 @@ def get_user(conn, user_id):
         return None
     roots = [r[0] for r in conn.execute(
         "SELECT path FROM user_roots WHERE user_id = ? ORDER BY path", (user_id,))]
-    return _row_to_user(row, roots)
+    return _row_to_user(row, roots, _deny_for(conn, user_id))
 
 
 def get_user_by_name(conn, username):
@@ -117,7 +132,7 @@ def get_user_by_name(conn, username):
         return None
     roots = [r[0] for r in conn.execute(
         "SELECT path FROM user_roots WHERE user_id = ? ORDER BY path", (row["id"],))]
-    return _row_to_user(row, roots)
+    return _row_to_user(row, roots, _deny_for(conn, row["id"]))
 
 
 def list_users(conn):
@@ -125,7 +140,7 @@ def list_users(conn):
     for row in conn.execute("SELECT * FROM users ORDER BY username COLLATE NOCASE"):
         roots = [r[0] for r in conn.execute(
             "SELECT path FROM user_roots WHERE user_id = ? ORDER BY path", (row["id"],))]
-        out.append(_row_to_user(row, roots))
+        out.append(_row_to_user(row, roots, _deny_for(conn, row["id"])))
     return out
 
 
@@ -181,6 +196,7 @@ def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
 def delete_user(conn, user_id):
     conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM user_roots WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM user_deny WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     conn.commit()
 
@@ -202,6 +218,15 @@ def add_root(conn, user_id, path):
 def remove_root(conn, user_id, path):
     conn.execute("DELETE FROM user_roots WHERE user_id = ? AND path = ?",
                  (user_id, path))
+    conn.commit()
+
+
+def set_deny(conn, user_id, paths):
+    """Исключения внутри корней: «всё, что под public, кроме этих папок»."""
+    conn.execute("DELETE FROM user_deny WHERE user_id = ?", (user_id,))
+    for path in paths:
+        conn.execute("INSERT OR IGNORE INTO user_deny (user_id, path) VALUES (?,?)",
+                     (user_id, path))
     conn.commit()
 
 

@@ -250,6 +250,12 @@ body.admin { display: block; padding: 0; }
 
 .rootline--covered { opacity: .55; }
 .rootline--covered .rootline__name { font-weight: 400; }
+/* папка вычеркнута внутри отмеченного каталога */
+.rootline--deny .rootline__name {
+  text-decoration: line-through;
+  color: var(--danger, #e2685f);
+  opacity: .8;
+}
 
 .notice {
   padding: 10px 12px;

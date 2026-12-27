@@ -550,6 +550,24 @@ def user_roots(user):
     return out
 
 
+def user_deny(user):
+    """Пути, вычеркнутые из выданного корня (только для этого человека)."""
+    if not user:
+        return []
+    return list(user.get("deny") or [])
+
+
+def denied_path(real, user):
+    """Лежит ли путь внутри вычеркнутой папки."""
+    if not real:
+        return False
+    for d in user_deny(user):
+        rd = os.path.realpath(d)
+        if real == rd or real.startswith(rd + os.sep):
+            return True
+    return False
+
+
 def allowed_path(real, user):
     """Лежит ли resolved-путь внутри доступных пользователю корней."""
     if not real:
@@ -557,6 +575,8 @@ def allowed_path(real, user):
     if user and user.get("albums_only") and not user.get("is_admin"):
         # прямые ссылки /img/ и /share/ для такого пользователя — только из альбомов
         return album_path_visible(real, user)
+    if user and not user.get("is_admin") and denied_path(real, user):
+        return False
     for root in user_roots(user):
         rroot = os.path.realpath(root)
         if real == rroot or real.startswith(rroot + os.sep):
@@ -714,7 +734,19 @@ def visible_sql(user):
         if root in ROOTS:
             parts.append("path = ?")
             params.append(os.path.realpath(root))
-    return "(" + " OR ".join(parts) + ")", params
+    clause = "(" + " OR ".join(parts) + ")"
+    # Вычеркнутые папки: корень выдан целиком, но эти подпапки — нет.
+    dparts, dparams = [], []
+    for d in user_deny(user):
+        real = os.path.realpath(d)
+        dparts.append("path LIKE ? ESCAPE '\\'")
+        dparams.append(like_prefix(real) + "/%")
+        dparts.append("path = ?")
+        dparams.append(real)
+    if dparts:
+        clause = clause + " AND NOT (" + " OR ".join(dparts) + ")"
+        params = params + dparams
+    return clause, params
 
 
 # ----------------------------------------------------------------- scanner ---
@@ -2649,6 +2681,9 @@ class Handler(BaseHTTPRequestHandler):
                     roots = [r for r in (data.get("roots") or [])
                              if valid_root_path(r)]
                     auth.set_roots(conn, user["id"], roots)
+                    deny = [r for r in (data.get("deny") or [])
+                            if valid_root_path(r)]
+                    auth.set_deny(conn, user["id"], deny)
                     if data.get("search_mode"):
                         auth.update_user(conn, user["id"],
                                          search_mode=data.get("search_mode"))
@@ -2672,6 +2707,10 @@ class Handler(BaseHTTPRequestHandler):
                         roots = [r for r in (data.get("roots") or [])
                                  if valid_root_path(r)]
                         auth.set_roots(conn, uid, roots)
+                    if data.get("deny") is not None:
+                        deny = [r for r in (data.get("deny") or [])
+                                if valid_root_path(r)]
+                        auth.set_deny(conn, uid, deny)
                 elif action == "delete":
                     uid = int(data.get("id") or 0)
                     if uid == self_user["id"]:
@@ -2750,6 +2789,8 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 for name in subs:
                     full = os.path.join(base, name)
+                    if denied_path(os.path.realpath(full), user):
+                        continue
                     pattern = like_prefix(full) + "/%"
                     sql = "SELECT COUNT(*) FROM photos WHERE path LIKE ? ESCAPE '\\'"
                     cnt_params = [pattern]

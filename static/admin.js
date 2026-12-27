@@ -64,6 +64,7 @@
     tree: {},            // parent -> [paths]
     open: {},            // раскрытые узлы
     checked: {},         // path -> true для выбранного пользователя
+    deny: {},            // path -> true: вычеркнуто внутри отмеченного каталога
     notice: null
   };
 
@@ -673,7 +674,9 @@
         state.creating = false;
         state.selected = u.id;
         state.checked = {};
+        state.deny = {};
         (u.roots || []).forEach(function (p) { state.checked[p] = true; });
+        (u.deny || []).forEach(function (p) { state.deny[p] = true; });
         state.tree = {};
         state.open = {};
         render();
@@ -836,6 +839,7 @@
         if (created) {
           state.selected = created.id;
           state.checked = {};
+          state.deny = {};
           state.tree = {};
           state.open = {};
           loadTree("");
@@ -1078,6 +1082,7 @@
 
     btnAll.addEventListener("click", function () {
       state.checked = {};
+      state.deny = {};
       var bases = state.allRoots.length ? state.allRoots : [""];
       bases.forEach(function (p) { state.checked[p] = true; });
       renderTree();
@@ -1086,6 +1091,7 @@
 
     btnNone.addEventListener("click", function () {
       state.checked = {};
+      state.deny = {};
       renderTree();
       updateCount();
     });
@@ -1105,10 +1111,19 @@
           return q !== p && p.indexOf(q + "/") === 0;
         });
       });
-      post("/api/admin/users", { action: "update", id: u.id, roots: roots })
+      /* вычеркивания: только внутри выданного и только верхние */
+      var den = Object.keys(state.deny).filter(function (p) {
+        var inside = roots.some(function (q) { return p.indexOf(q + "/") === 0; });
+        if (!inside) { return false; }
+        return !Object.keys(state.deny).some(function (q) {
+          return q !== p && p.indexOf(q + "/") === 0;
+        });
+      });
+      post("/api/admin/users", { action: "update", id: u.id, roots: roots, deny: den })
         .then(function (d) {
           state.users = d.users || state.users;
-          toast("Доступы сохранены");
+          toast(den.length ? "Доступы сохранены (исключено: " + den.length + ")"
+                           : "Доступы сохранены");
         }).catch(function (e) { toast(e.message, "err"); });
     });
     actions2.appendChild(saveRoots);
@@ -1241,6 +1256,24 @@
     return null;
   }
 
+  /* Путь вычеркнут сам или родителем? Возвращает виновника или null. */
+  function deniedBy(path) {
+    if (state.deny[path]) { return path; }
+    var parts = path.split("/");
+    for (var i = parts.length - 1; i >= 1; i--) {
+      var p = parts.slice(0, i).join("/");
+      if (state.deny[p]) { return p; }
+    }
+    return null;
+  }
+
+  /* Снять вычеркивание с пути и всего, что под ним. */
+  function dropDenyInside(path) {
+    Object.keys(state.deny).forEach(function (p) {
+      if (p === path || p.indexOf(path + "/") === 0) { delete state.deny[p]; }
+    });
+  }
+
   function selectedRoots() {
     return Object.keys(state.checked).filter(function (k) { return state.checked[k]; });
   }
@@ -1249,9 +1282,11 @@
     var el2 = document.getElementById("roots-count");
     if (!el2) { return; }
     var n = selectedRoots().length;
+    var ex = Object.keys(state.deny).length;
+    var tail = ex ? ", исключено подпапок: " + ex : "";
     if (!n) { el2.textContent = "ничего не выбрано — доступа нет"; }
-    else if (n === 1) { el2.textContent = "выбран 1 каталог (со всеми подпапками)"; }
-    else { el2.textContent = "выбрано " + n + " каталога (со всеми подпапками)"; }
+    else if (n === 1) { el2.textContent = "выбран 1 каталог (со всеми подпапками)" + tail; }
+    else { el2.textContent = "выбрано " + n + " каталога (со всеми подпапками)" + tail; }
   }
 
   function renderTree() {
@@ -1278,17 +1313,33 @@
 
       var box = document.createElement("input");
       box.type = "checkbox";
+      // Отметка родителя распространяется вниз, но потомки остаются
+      // активными галочками: любую подпапку можно вычеркнуть поштучно.
       var cov = coveredBy(path);
-      box.checked = !!state.checked[path] || !!cov;
-      box.disabled = !!disabled || !!cov;
-      if (cov) {
+      var den = deniedBy(path);
+      box.checked = (!!state.checked[path] || !!cov) && !den;
+      box.disabled = !!disabled;
+      if (den) {
+        box.title = "вычеркнуто вместе с " + den;
+        row.className += " rootline--deny";
+      } else if (cov) {
         box.title = "входит в выбранный каталог " + cov;
-        row.className += " rootline--covered";
       }
       box.addEventListener("change", function () {
-        if (box.checked) { state.checked[path] = true; }
-        else { delete state.checked[path]; }
+        if (box.checked) {
+          // включаем: снимаем вычеркивание с себя и со всех потомков
+          delete state.deny[path];
+          dropDenyInside(path);
+          if (!coveredBy(path)) { state.checked[path] = true; }
+        } else if (state.checked[path]) {
+          // была своя отметка — снимаем её (потомки станут недоступны)
+          delete state.checked[path];
+        } else if (coveredBy(path)) {
+          // включено родителем — вычёркиваем именно эту папку
+          state.deny[path] = true;
+        }
         updateCount();
+        renderTree();
       });
       row.appendChild(box);
 
