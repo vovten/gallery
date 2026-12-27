@@ -374,10 +374,12 @@ def init_db():
                 conn.execute(
                     "INSERT OR IGNORE INTO face_alias VALUES (?, ?, ?)",
                     (cid, name, fold(name)))
-        if not conn.execute("SELECT COUNT(*) FROM name_form").fetchone()[0]:
-            for (cid,) in conn.execute(
-                    "SELECT DISTINCT cluster_id FROM face_alias").fetchall():
-                rebuild_name_forms(conn, cid)
+        # Формы пересобираем при каждом старте: их десятки на кластер, зато
+        # таблица не разъезжается с правилами после правки кода (было:
+        # «тёщой» вместо «тёщей» до повторного сохранения имени).
+        for (cid,) in conn.execute(
+                "SELECT DISTINCT cluster_id FROM face_alias").fetchall():
+            rebuild_name_forms(conn, cid)
         conn.commit()
     with db() as conn:
         auth.init_auth(conn)
@@ -1626,7 +1628,7 @@ def _case_forms(word):
     elif word.endswith("а"):
         stem = word[:-1]
         # после шипящих и задненёбных в родительном «и», а не «ы»
-        gen = "и" if stem[-1:] in "кгхчшщ" else "ы"
+        gen = "и" if stem[-1:] in "кгхжчшщ" else "ы"
         # творительный: «тёщей», а не «тёщой»
         instr = "ей" if stem[-1:] in "жчшщц" else "ой"
         out |= {stem + gen, stem + "е", stem + "у", stem + instr}
