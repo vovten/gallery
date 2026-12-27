@@ -315,9 +315,12 @@ def part(handler, conn, user):
         _ulog("part 409 offset=%s have=%s sid=%s" % (offset, row["received"], sid))
         return 409, {"error": "Смещение не совпало", "received": int(row["received"])}
     if int(row["received"]) + length > int(row["size"]):
+        _ulog("part 400 за размером name=%s len=%s received=%s size=%s"
+              % (row["name"], length, row["received"], row["size"]))
         return 400, {"error": "Кусок вылезает за размер файла"}
     os.makedirs(TMP_DIR, exist_ok=True)
     path = _part_path(sid)
+    before = int(row["received"])
     left = length
     with open(path, "ab") as fh:
         while left > 0:
@@ -327,13 +330,28 @@ def part(handler, conn, user):
             fh.write(chunk)
             left -= len(chunk)
     got = length - left
+    if got != length:
+        # Недопринятый кусок отрезаем и смещение не двигаем: в файле должны
+        # лежать только целиком принятые куски. Раньше хвост оставался, клиент
+        # продолжал с чужого смещения — и файл приезжал с другим hash
+        # («Файл побился при передаче»).
+        try:
+            os.truncate(path, before)
+        except OSError:
+            pass
+        conn.execute("UPDATE upload_sessions SET received = ? WHERE id = ?",
+                     (before, sid))
+        conn.commit()
+        _ulog("part 400 обрыв len=%s got=%s sid=%s ua=%s te=%s conn=%s"
+              % (length, got, sid,
+                 (handler.headers.get("User-Agent") or "")[:40],
+                 handler.headers.get("Transfer-Encoding") or "-",
+                 handler.headers.get("Connection") or "-"))
+        return 400, {"error": "Соединение оборвалось", "received": before}
     conn.execute("UPDATE upload_sessions SET received = received + ? WHERE id = ?",
                  (got, sid))
     conn.commit()
-    if got != length:
-        _ulog("part 400 обрыв len=%s got=%s sid=%s" % (length, got, sid))
-        return 400, {"error": "Соединение оборвалось", "received": int(row["received"]) + got}
-    return 200, {"received": int(row["received"]) + got}
+    return 200, {"received": before + got}
 
 
 def _sha256_file(path):
@@ -409,10 +427,31 @@ def done(conn, user, data):
         shutil.move(tmp, final)
     except OSError as exc:
         return 500, {"error": "Не смог положить файл: %s" % exc}
+    # Дата съёмки должна остаться датой съёмки. Файл, переложенный с телефона,
+    # иначе получает mtime «сейчас», и галерея показывает «создано только что»,
+    # а лента и полоса годов ставят снимок не на своё место.
+    # utime — ДО индексации: строка photos берёт mtime из os.stat.
+    try:
+        os.utime(final, (float(taken), float(taken)))
+    except OSError as exc:
+        _ulog("utime не вышел path=%s: %s" % (final, exc))
     photo_id = 0
     try:
         if UPSERT:
             photo_id = UPSERT(conn, final)
+        # В самом файле даты нет (скриншот, мессенджер, часть видео). Тогда
+        # берём дату с телефона и защищаем её от следующего скана: без EXIF
+        # скан записал бы NULL, и в галерее снова всплыла бы дата загрузки.
+        if photo_id:
+            exif_taken = None
+            if TAKEN:
+                try:
+                    exif_taken = TAKEN(final)
+                except Exception:
+                    exif_taken = None
+            if not exif_taken:
+                conn.execute("UPDATE photos SET taken = ?, taken_fixed = 1 WHERE id = ?",
+                             (float(taken), photo_id))
         conn.execute("INSERT OR REPLACE INTO upload_files (hash, path, size, photo_id, created)"
                      " VALUES (?,?,?,?,?)",
                      (digest, final, int(row["size"]), photo_id, time.time()))
