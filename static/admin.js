@@ -647,7 +647,8 @@
       b.className = "userrow" + (u.id === state.selected ? " userrow--active" : "");
       var name = document.createElement("span");
       name.className = "userrow__name";
-      name.textContent = u.username;
+      name.textContent = u.full_name ? (u.full_name + " · " + u.username)
+        : u.username;
       b.appendChild(name);
       if (u.is_admin) {
         var adm = document.createElement("span");
@@ -867,6 +868,24 @@
     meta.className = "panel__hint";
     meta.textContent = "Создан: " + new Date(u.created_at * 1000).toLocaleDateString("ru-RU");
     pwdPanel.appendChild(meta);
+
+    var fullName = textInput(u.full_name || "", "text", "Владимир");
+    var fnTimer = null;
+    fullName.addEventListener("input", function () {
+      if (fnTimer) { clearTimeout(fnTimer); }
+      fnTimer = setTimeout(function () {
+        post("/api/admin/users", {
+          action: "update", id: u.id, full_name: fullName.value.trim()
+        }).then(function (d) {
+          state.users = d.users || state.users;
+          toast("Имя сохранено");
+        }).catch(function (e) { toast(e.message, "err"); });
+      }, 900);
+    });
+    var rowName = document.createElement("div");
+    rowName.className = "formrow";
+    rowName.appendChild(field("Имя", fullName));
+    pwdPanel.appendChild(rowName);
 
     var newPwd = textInput("", "password", "оставьте пустым, чтобы не менять");
     var rowPwd = document.createElement("div");
@@ -1161,16 +1180,28 @@
     // cluster_id → термин. Ключ — человек, значение — роль: так заполнять
     // проще (список имён уже есть, надо только вписать слово напротив).
     var kinRoles = {};
+    // cluster_id → дата рождения (ISO или «--05-14», если год неизвестен).
+    var kinBirth = {};
     // у одного человека может быть несколько ролей — склеиваем их через запятую
     (u.kin || []).forEach(function (k) {
       var prev = kinRoles[k.cluster_id];
       kinRoles[k.cluster_id] = prev ? prev + ", " + k.term : k.term;
+      if (k.birth) { kinBirth[k.cluster_id] = k.birth; }
     });
+
+    // «1985-05-14» → «14.05.1985», «--05-14» → «14.05»: год необязателен.
+    function birthRu(iso) {
+      if (!iso) { return ""; }
+      var p = iso.split("-");
+      if (p.length !== 3) { return iso; }
+      return p[2] + "." + p[1] + (p[0] === "--" ? "" : "." + p[0]);
+    }
 
     function kinFaces() {
       if (state.faceNames) { return Promise.resolve(state.faceNames); }
       return api("/api/admin/faces?named=yes&limit=2000").then(function (d) {
         state.faceNames = (d.clusters || []).map(function (c) {
+          if (c.birth && !kinBirth[c.id]) { kinBirth[c.id] = c.birth; }
           return { id: c.id, name: c.name || ("#" + c.id) };
         });
         return state.faceNames;
@@ -1213,6 +1244,26 @@
           scheduleKin();
         });
         row.appendChild(term);
+
+        // Дата рождения — общая для человека (не для пары «пользователь+роль»):
+        // по ней ищется «день рождения мамы». Сохраняем сразу, без ожидания.
+        var birth = document.createElement("input");
+        birth.className = "kinrow__birth";
+        birth.type = "text";
+        birth.placeholder = "дд.мм.гггг";
+        birth.title = "Дата рождения: дд.мм.гггг (год можно не указывать)";
+        birth.value = birthRu(kinBirth[f.id]);
+        birth.addEventListener("change", function () {
+          var raw = birth.value.trim();
+          post("/api/admin/faces/birth", { id: f.id, birth: raw })
+            .then(function (d) {
+              if (d.birth) { kinBirth[f.id] = d.birth; }
+              else { delete kinBirth[f.id]; }
+              birth.value = birthRu(d.birth);
+              kinStatus.textContent = raw ? "дата рождения сохранена" : "дата рождения стёрта";
+            }).catch(function (e) { toast(e.message, "err"); });
+        });
+        row.appendChild(birth);
         kinRows.appendChild(row);
       });
       updateKinCount();

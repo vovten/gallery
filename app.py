@@ -322,6 +322,11 @@ def init_db():
                )"""
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_face_cluster_size ON face_cluster(size DESC)")
+        # Дата рождения человека: по ней ищется «день рождения мамы».
+        # Храним ISO-дату; год может отсутствовать — тогда «--05-14».
+        cols_fc = {r[1] for r in conn.execute("PRAGMA table_info(face_cluster)")}
+        if "birth" not in cols_fc:
+            conn.execute("ALTER TABLE face_cluster ADD COLUMN birth TEXT")
         conn.execute(
             """CREATE TABLE IF NOT EXISTS face_member (
                    face_id INTEGER PRIMARY KEY,
@@ -1558,6 +1563,51 @@ def fold2(value):
     return fold(value).replace("ё", "е")
 
 
+def parse_birth(raw):
+    """Дата рождения → ISO. Год можно не указывать: «14.05» → «--05-14».
+
+    Принимаем «14.05.1962», «14.05», «14/05/1962», «1962-05-14».
+    Возвращает None, если разобрать не удалось.
+    """
+    txt = " ".join(str(raw or "").split())
+    if not txt:
+        return ""
+    txt = txt.replace("/", ".").replace(",", ".")
+    parts = [p for p in txt.split(".") if p]
+    day = month = year = None
+    if len(parts) == 3 and all(p.isdigit() for p in parts):
+        if len(parts[0]) == 4:          # 1962.05.14
+            year, month, day = parts
+        else:                            # 14.05.1962
+            day, month, year = parts
+    elif len(parts) == 2 and all(p.isdigit() for p in parts):
+        day, month = parts
+    elif "-" in txt:                     # 1962-05-14 или 05-14
+        seg = txt.split("-")
+        if len(seg) == 3 and all(p.isdigit() for p in seg):
+            year, month, day = seg
+        elif len(seg) == 2 and all(p.isdigit() for p in seg):
+            month, day = seg
+        else:
+            return None
+    else:
+        return None
+    if day is None or month is None:
+        return None
+    try:
+        d, m = int(day), int(month)
+    except ValueError:
+        return None
+    if not (1 <= d <= 31 and 1 <= m <= 12):
+        return None
+    if year is not None:
+        y = int(year)
+        if not (1850 <= y <= 2100):
+            return None
+        return "%04d-%02d-%02d" % (y, m, d)
+    return "--%02d-%02d" % (m, d)
+
+
 # --------------------------------------------------------------- формы имён
 # «Домашние» варианты одного человека. Нужны, чтобы «Вовик» и «Вован» находили
 # Вову, даже если админ не вписал эти варианты руками.
@@ -1692,6 +1742,15 @@ def name_forms(text):
         forms |= _case_forms(base)
         forms |= _possessives(base)
     return {f for f in forms if len(f) >= 3 and f not in FORM_STOP}
+
+
+# «День рождения мамы» — не описание кадра, а дата. Эти слова выкидываем из
+# остатка запроса и включаем календарный фильтр по дате рождения человека.
+BIRTH_WORDS = frozenset((
+    "день", "рождения", "рожденья", "рождение", "рожденье",
+    "днюха", "днюхи", "днюху", "днюхой", "днюхе",
+    "др", "birthday",
+))
 
 
 # Падеж имени, совпадающий с обычным словом: «в поле», «у дома» — это не люди.
@@ -2126,6 +2185,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_trash_train(user)
+        elif path == "/api/admin/faces/birth":
+            if not self._admin_guard(user):
+                return
+            self._admin_face_birth(user)
         elif path == "/api/admin/faces/merge":
             if not self._admin_guard(user):
                 return
@@ -2782,7 +2845,8 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT COUNT(*) FROM face_cluster WHERE name IS NULL OR name = ''"
                 ).fetchone()[0]
             rows = conn.execute(
-                "SELECT id, size, photo_id, x1, y1, x2, y2, name FROM face_cluster"
+                "SELECT id, size, photo_id, x1, y1, x2, y2, name, birth"
+                " FROM face_cluster"
                 + clause +
                 " ORDER BY (name IS NULL OR name = '') ASC, size DESC"
                 " LIMIT ? OFFSET ?", params + [limit, offset]).fetchall()
@@ -2803,10 +2867,38 @@ class Handler(BaseHTTPRequestHandler):
                 {"id": r["id"], "size": r["size"], "photo_id": r["photo_id"],
                  "box": [r["x1"], r["y1"], r["x2"], r["y2"]],
                  "name": r["name"] or "",
+                 "birth": r["birth"] or "",
                  "aliases": alias_map.get(r["id"], [])}
                 for r in rows
             ],
         }
+
+    def _admin_face_birth(self, user):
+        """Дата рождения человека: по ней работает запрос «день рождения мамы».
+
+        Пустая строка стирает дату. Год необязателен — «14.05» тоже годится:
+        для поиска фото нужен только день и месяц.
+        """
+        data = self._read_json() or {}
+        try:
+            cid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "id: нужно число"})
+            return
+        raw = (data.get("birth") or "").strip()
+        iso = parse_birth(raw)
+        if iso is None:
+            self._json(400, {"error": "дата: дд.мм.гггг или дд.мм"})
+            return
+        iso = iso or None
+        with db() as conn:
+            row = conn.execute("SELECT 1 FROM face_cluster WHERE id = ?",
+                               (cid,)).fetchone()
+            if not row:
+                self._json(404, {"error": "такого человека нет"})
+                return
+            conn.execute("UPDATE face_cluster SET birth = ? WHERE id = ?", (iso, cid))
+        self._json(200, {"ok": True, "id": cid, "birth": iso or ""})
 
     def _admin_face_name(self, user):
         """Задать имя кластера и его псевдонимы через запятую.
@@ -2961,10 +3053,11 @@ class Handler(BaseHTTPRequestHandler):
         for r in conn.execute(
                 "SELECT term, cluster_id FROM user_kin WHERE user_id = ?"
                 " ORDER BY term", (user_id,)):
-            row = conn.execute("SELECT name FROM face_cluster WHERE id = ?",
+            row = conn.execute("SELECT name, birth FROM face_cluster WHERE id = ?",
                                (r["cluster_id"],)).fetchone()
             out.append({"term": r["term"], "cluster_id": r["cluster_id"],
-                        "name": (row[0] if row and row[0] else "")})
+                        "name": (row["name"] if row and row["name"] else ""),
+                        "birth": (row["birth"] if row and row["birth"] else "")})
         return out
 
     def _set_kin(self, conn, user_id, items):
@@ -3006,7 +3099,8 @@ class Handler(BaseHTTPRequestHandler):
                     user = auth.create_user(conn, data.get("username"),
                                             data.get("password"),
                                             bool(data.get("is_admin")),
-                                            bool(data.get("albums_only")))
+                                            bool(data.get("albums_only")),
+                                            data.get("full_name") or "")
                     roots = [r for r in (data.get("roots") or [])
                              if valid_root_path(r)]
                     auth.set_roots(conn, user["id"], roots)
@@ -3033,7 +3127,8 @@ class Handler(BaseHTTPRequestHandler):
                                      is_admin=data.get("is_admin"),
                                      disabled=data.get("disabled"),
                                      search_mode=data.get("search_mode"),
-                                     albums_only=albums_only)
+                                     albums_only=albums_only,
+                                     full_name=data.get("full_name"))
                     if data.get("roots") is not None:
                         roots = [r for r in (data.get("roots") or [])
                                  if valid_root_path(r)]
@@ -3448,6 +3543,16 @@ class Handler(BaseHTTPRequestHandler):
                 where.append("id IN (SELECT photo_id FROM face_member"
                              " WHERE cluster_id IN (" + ",".join("?" * len(cids)) + "))")
                 params.extend(cids)
+        # ?mmdd=05-14 — только снимки этого календарного дня (месяц-день).
+        # Так работает «день рождения мамы»: дата берётся из карточки человека.
+        mmdd = (query.get("mmdd", [""])[0] or "").strip()
+        if mmdd:
+            days = [d for d in mmdd.split(",") if len(d) == 5]
+            if days:
+                where.append(
+                    "strftime('%m-%d', COALESCE(taken, mtime), 'unixepoch', "
+                    + self._tz_mod(query) + ") IN (" + ",".join("?" * len(days)) + ")")
+                params.extend(days)
         # ?fav=1 — только личное избранное (и фото, и видео)
         if (query.get("fav", [""])[0] or "").strip().lower() in ("1", "true", "yes"):
             where.append("id IN (SELECT photo_id FROM favorites WHERE user_id = ?)")
@@ -3617,8 +3722,15 @@ class Handler(BaseHTTPRequestHandler):
         rest_words = [w for j, w in enumerate(words)
                       if not (i <= j < i + size)]
         rest_words = [w for w in rest_words if fold(w) not in QUERY_NOISE]
+        rest_full = " ".join(rest_words)
+        low = [fold2(w) for w in words]
+        birthday = ("рождения" in low or "рожденья" in low
+                    or "днюха" in low or "днюхи" in low or "днюху" in low
+                    or "днюхой" in low or "днюхе" in low or "birthday" in low)
+        rest_wo_birth = [w for w in rest_words if fold2(w) not in BIRTH_WORDS]
         return {"clusters": clusters, "person": label, "kind": kind,
-                "rest": " ".join(rest_words)}
+                "rest": " ".join(rest_wo_birth), "rest_full": rest_full,
+                "birthday": bool(birthday)}
 
     def _sem_hits(self, text, k):
         """Запрос к сервису смыслового поиска. (order, scores, meta) или ошибка."""
@@ -3666,10 +3778,47 @@ class Handler(BaseHTTPRequestHandler):
         q2["q"] = [""]
         q2["cluster"] = [",".join(str(c) for c in clusters)]
         rest = (parsed.get("rest") or "").strip()
-        if not fold(rest):
+        # «День рождения мамы»: если у человека записана дата рождения,
+        # ищем снимки этого календарного дня. Год не важен — 14 мая любого года.
+        days = []
+        if parsed.get("birthday"):
+            with db() as conn:
+                for cid in clusters:
+                    r = conn.execute("SELECT birth FROM face_cluster WHERE id = ?",
+                                     (cid,)).fetchone()
+                    if r and r["birth"]:
+                        days.append(r["birth"][-5:])
+            days = sorted(set(days))
+        if days:
+            q2["mmdd"] = [",".join(days)]
+            if not fold(rest):
+                out = self._photos(q2, user)
+                out["mode"] = "birthday"
+            else:
+                out = self._merged_search(q2, user, fold(rest), sem_text=rest)
+                out["mode"] = "birthday_semantic"
+            out["birthdays"] = days
+            if not out.get("total"):
+                # Снимков с человеком в его день рождения нет — показываем
+                # хотя бы сам этот день, чтобы экран не остался пустым.
+                q3 = {k: list(v) for k, v in q2.items()}
+                q3.pop("cluster", None)
+                loose = self._photos(q3, user)
+                if loose.get("total"):
+                    loose["mode"] = "birthday_loose"
+                    loose["birthdays"] = days
+                    loose["birth_loose"] = parsed.get("person") or ""
+                    out = loose
+                else:
+                    out["birth_missed"] = True
+        elif not fold(rest):
             out = self._photos(q2, user)
             out["mode"] = "person"
         else:
+            # Если про день рождения спросили, а даты в карточке нет — не
+            # теряем старый смысл: ищем по словам «день рождения» как раньше.
+            if parsed.get("birthday") and not fold(rest):
+                rest = (parsed.get("rest_full") or "").strip()
             out = self._merged_search(q2, user, fold(rest), sem_text=rest)
             out["mode"] = "person_semantic"
             if not out.get("total"):
@@ -3677,6 +3826,7 @@ class Handler(BaseHTTPRequestHandler):
                 out = self._photos(q2, user)
                 out["mode"] = "person"
                 out["narrow_missed"] = rest
+        out["birthday"] = bool(parsed.get("birthday"))
         out["person"] = parsed.get("person") or ""
         out["person_kind"] = parsed.get("kind") or ""
         out["clusters"] = clusters

@@ -93,6 +93,10 @@ def init_auth(conn):
     # 1 — «гость альбомов»: видит только фото из альбомов, к которым дан доступ.
     if "albums_only" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN albums_only INTEGER NOT NULL DEFAULT 0")
+    # Человеческое имя рядом с логином: «vovten» — это логин, а в списке
+    # пользователей хочется видеть «Владимир».
+    if "full_name" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN full_name TEXT NOT NULL DEFAULT ''")
     conn.commit()
 
 
@@ -107,6 +111,7 @@ def _row_to_user(row, roots, deny=()):
         "created_at": row["created_at"],
         "search_mode": (row["search_mode"] if "search_mode" in keys else "auto") or "auto",
         "albums_only": bool(row["albums_only"]) if "albums_only" in keys else False,
+        "full_name": ((row["full_name"] if "full_name" in keys else "") or ""),
         "roots": list(roots),
         "deny": list(deny),
     }
@@ -148,7 +153,8 @@ def count_users(conn):
     return conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
 
-def create_user(conn, username, password, is_admin=False, albums_only=False):
+def create_user(conn, username, password, is_admin=False, albums_only=False,
+                full_name=""):
     username = (username or "").strip()
     if not (2 <= len(username) <= 32):
         raise ValueError("Имя пользователя: от 2 до 32 символов")
@@ -156,10 +162,11 @@ def create_user(conn, username, password, is_admin=False, albums_only=False):
         raise ValueError("Пароль: минимум 6 символов")
     try:
         cur = conn.execute(
-            "INSERT INTO users (username, pass_hash, is_admin, albums_only, created_at)"
-            " VALUES (?,?,?,?,?)",
+            "INSERT INTO users (username, pass_hash, is_admin, albums_only,"
+            " full_name, created_at) VALUES (?,?,?,?,?,?)",
             (username, hash_password(password), 1 if is_admin else 0,
-             1 if albums_only else 0, time.time()),
+             1 if albums_only else 0, " ".join(str(full_name or "").split())[:64],
+             time.time()),
         )
         conn.commit()
     except sqlite3.IntegrityError:
@@ -168,7 +175,7 @@ def create_user(conn, username, password, is_admin=False, albums_only=False):
 
 
 def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
-                search_mode=None, albums_only=None):
+                search_mode=None, albums_only=None, full_name=None):
     if password is not None:
         if len(password) < 6:
             raise ValueError("Пароль: минимум 6 символов")
@@ -190,6 +197,9 @@ def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
     if albums_only is not None:
         conn.execute("UPDATE users SET albums_only = ? WHERE id = ?",
                      (1 if albums_only else 0, user_id))
+    if full_name is not None:
+        conn.execute("UPDATE users SET full_name = ? WHERE id = ?",
+                     (" ".join(str(full_name).split())[:64], user_id))
     conn.commit()
 
 

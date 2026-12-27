@@ -1124,7 +1124,24 @@
         var rest = data.rest || "";
         var many = (data.clusters || []).length > 1
           ? " · имён совпало: " + data.clusters.length : "";
-        if (mode === "person" || mode === "person_semantic") {
+        if (mode === "birthday" || mode === "birthday_semantic" ||
+            mode === "birthday_loose") {
+          var who2 = who ? (" " + who) : "";
+          var days = (data.birthdays || []).map(function (d) {
+            return d.slice(3, 5) + "." + d.slice(0, 2);
+          }).join(", ");
+          if (mode === "birthday_loose") {
+            el.status.textContent = "День рождения" + who2 + " · " + days +
+              " · фото с ним в этот день нет — показан весь день · " + state.total;
+          } else if (!state.items.length) {
+            el.status.textContent = "День рождения" + who2 + " · " + days +
+              " · снимков не нашлось";
+          } else {
+            el.status.textContent = "День рождения" + who2 + " · " + days +
+              (mode === "birthday_semantic" ? " · «" + rest + "»" : "") +
+              " · найдено " + state.total;
+          }
+        } else if (mode === "person" || mode === "person_semantic") {
           var label = who ? ("Человек: " + who) : "Человек";
           label += many;
           if (mode === "person_semantic") {

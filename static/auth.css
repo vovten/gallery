@@ -478,6 +478,18 @@ body.admin { display: block; padding: 0; }
 }
 .kinrow--on .kinrow__name { color: #cfe0ff; }
 .kinrow__term::placeholder { color: #7f8a9d; }
+/* Дата рождения человека — рядом с ролью, узкая: дд.мм.гггг */
+.kinrow__birth {
+  flex: 0 0 108px;
+  padding: 7px 9px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text, #e8eaf0);
+  background: var(--field, #1a1d25);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.kinrow__birth::placeholder { color: #7f8a9d; }
 .kinrow__term {
   flex: 0 0 160px;
   padding: 7px 9px;
