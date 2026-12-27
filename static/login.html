@@ -97,7 +97,9 @@
       var a = document.getElementById("getApp");
       if (!a || !v || !v.ok || !v.version) { return; }
       var mb = (v.size / 1048576).toFixed(1);
-      // Версию и размер держим в подсказке: в самой ссылке длинный хвост лишний.
+      // Номер версии — в конце подписи, размер только в подсказке.
+      document.getElementById("getAppText").textContent =
+        "Скачать версию для Android " + v.version;
       a.title = "Android · версия " + v.version + " · " + mb + " МБ";
       a.setAttribute("download", "gallery-mobile-" + v.version + ".apk");
       a.hidden = false;
