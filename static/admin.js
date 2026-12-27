@@ -1208,6 +1208,7 @@
           if (v) { kinRoles[f.id] = v; } else { delete kinRoles[f.id]; }
           row.classList.toggle("kinrow--on", !!v);
           updateKinCount();
+          scheduleKin();
         });
         row.appendChild(term);
         kinRows.appendChild(row);
@@ -1225,24 +1226,46 @@
     kinCount.className = "roottree__count";
     kinTools.appendChild(kinCount);
 
-    var kinSave = document.createElement("button");
-    kinSave.type = "button";
-    kinSave.className = "btn btn--primary";
-    kinSave.textContent = "Сохранить роли";
-    kinSave.addEventListener("click", function () {
+    var kinStatus = document.createElement("span");
+    kinStatus.className = "roottree__count";
+    kinStatus.style.marginLeft = "10px";
+    kinStatus.textContent = "изменения сохраняются сами";
+    kinTools.appendChild(kinStatus);
+
+    // Сохраняем сами, через 900 мс после последней правки: кнопка тут только мешает.
+    var kinTimer = null;
+    var kinSaving = false;
+
+    function pushKin() {
+      if (kinSaving) { scheduleKin(); return; }
       var clean = Object.keys(kinRoles).map(function (cid) {
         return { term: kinRoles[cid], cluster_id: parseInt(cid, 10) };
       });
+      kinSaving = true;
+      kinStatus.textContent = "сохраняю…";
       post("/api/admin/users", { action: "update", id: u.id, kin: clean })
         .then(function (d) {
           state.users = d.users || state.users;
           (d.users || []).forEach(function (nu) {
             if (nu.id === u.id) { u.kin = nu.kin || []; }
           });
-          toast("Роли сохранены");
-        }).catch(function (e) { toast(e.message, "err"); });
-    });
-    kinTools.appendChild(kinSave);
+          kinSaving = false;
+          var t = new Date();
+          kinStatus.textContent = "сохранено · " +
+            (t.getHours() < 10 ? "0" : "") + t.getHours() + ":" +
+            (t.getMinutes() < 10 ? "0" : "") + t.getMinutes();
+        }).catch(function (e) {
+          kinSaving = false;
+          kinStatus.textContent = "не сохранилось: " + e.message;
+        });
+    }
+
+    function scheduleKin() {
+      if (kinTimer) { clearTimeout(kinTimer); }
+      kinStatus.textContent = "сохраняю…";
+      kinTimer = setTimeout(pushKin, 900);
+    }
+
     kinPanel.appendChild(kinTools);
 
     var kinList = document.createElement("datalist");

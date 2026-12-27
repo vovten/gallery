@@ -2031,7 +2031,12 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             with db() as conn:
-                self._json(200, {"users": auth.list_users(conn), "all_roots": ROOTS})
+                # kin — роли родни: без них редактор учётки открывается с пустыми полями,
+                # хотя в базе они есть (нашёл баг 27.12)
+                users = auth.list_users(conn)
+                for u in users:
+                    u["kin"] = self._kin_for(conn, u["id"])
+                self._json(200, {"users": users, "all_roots": ROOTS})
         elif path == "/api/admin/tree":
             if not self._admin_guard(user):
                 return
