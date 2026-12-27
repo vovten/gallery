@@ -37,6 +37,8 @@
     kindBtn: document.getElementById("kindBtn"),
     kindMenu: document.getElementById("kindMenu"),
     lbMeta: document.getElementById("lbMeta"),
+    lbDate: document.getElementById("lbDate"),
+    lbMetaRest: document.getElementById("lbMetaRest"),
     lbFolder: document.getElementById("lbFolder"),
     lbName: document.getElementById("lbName"),
     lbClose: document.getElementById("lbClose"),
@@ -1272,6 +1274,36 @@
   // Тап по строке каталога: закрываем просмотр и показываем ленту этой папки.
   // Поиск, тип, альбом и годы сбрасываем — иначе в папке можно оказаться в пустоте
   // (например, воронка осталась на «Видео», а в папке одни снимки).
+  // Год и месяц файла в том же поясе, что и подпись под ним
+  function yearMonthOf(item) {
+    if (!item || item.ts == null) { return null; }
+    var d = new Date(item.ts * 1000);
+    if (isNaN(d.getTime())) { return null; }
+    return { year: d.getFullYear(), month: d.getMonth() + 1 };
+  }
+
+  // «Покажи этот месяц»: тап по дате в просмотре переносит ленту на него.
+  // Остальные фильтры сбрасываем — в месяце могло не оказаться ни роликов,
+  // ни папки, и человек упёрся бы в пустоту с включённой воронкой.
+  function openDateFromLightbox() {
+    var item = currentItem();
+    var ym = yearMonthOf(item);
+    if (!ym) { return; }
+    closeLightbox();
+    state.dir = "";
+    state.album = null;
+    state.albumTitle = "";
+    state.q = "";
+    state.kind = "";
+    el.search.value = "";
+    state.year = String(ym.year);
+    state.month = String(ym.month);
+    syncKindSeg();
+    exitSelect();
+    refreshAll();
+    window.scrollTo(0, 0);
+  }
+
   function openFolderFromLightbox() {
     var item = currentItem();
     var folder = folderOf(item);
@@ -1322,9 +1354,21 @@
     el.lbName.textContent = item.name;
     el.lbName.title = item.name;
     var dur = isVid ? fmtDur(item.duration) : "";
-    el.lbMeta.textContent = fmtWhen(item.ts) + " · " + fmtSize(item.size) +
-      (dur ? " · " + dur : "") +
-      " · " + (index + 1) + "/" + state.items.length;
+    // Дата — ссылка на свой месяц (как строка каталога ниже): тап переносит ленту.
+    var when = item.ts != null ? fmtWhen(item.ts) : "";
+    var ym = yearMonthOf(item);
+    el.lbDate.textContent = when + (ym ? "  ›" : "");
+    el.lbDate.hidden = !when;
+    el.lbDate.title = ym ? "Показать этот месяц: " + when : "";
+    if (el.lbMetaRest) {
+      el.lbMetaRest.textContent = (when ? " · " : "") + fmtSize(item.size) +
+        (dur ? " · " + dur : "") +
+        " · " + (index + 1) + "/" + state.items.length;
+    } else {
+      el.lbMeta.textContent = when + " · " + fmtSize(item.size) +
+        (dur ? " · " + dur : "") +
+        " · " + (index + 1) + "/" + state.items.length;
+    }
     // каталог файла — отдельной кликабельной строкой (как в мобилке)
     var folder = folderOf(item);
     el.lbFolder.hidden = !folder;
@@ -1942,6 +1986,7 @@
 
   el.lbClose.addEventListener("click", closeLightbox);
   el.lbFolder.addEventListener("click", openFolderFromLightbox);
+  if (el.lbDate) { el.lbDate.addEventListener("click", openDateFromLightbox); }
   el.lbPrev.addEventListener("click", function () { step(-1); });
   el.lbNext.addEventListener("click", function () { step(1); });
   el.lbShare.addEventListener("click", openShare);

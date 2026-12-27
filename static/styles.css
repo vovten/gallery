@@ -711,6 +711,21 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
   max-width: 100%;
 }
 
+/* дата в просмотре: кликабельная — «перенеси меня на этот месяц» */
+.lb__date {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 0 2px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.lb__date[hidden] { display: none !important; }
+.lb__date:hover { color: #fff; background: rgba(255, 255, 255, .16); }
+
 /* каталог файла в просмотре: кликабельная строка — «покажи эту папку» */
 .lb__folder {
   display: block;
