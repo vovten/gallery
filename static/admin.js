@@ -1139,15 +1139,13 @@
 
     var kinTitle = document.createElement("h2");
     kinTitle.className = "panel__title";
-    kinTitle.textContent = "Родня";
+    kinTitle.textContent = "Родные и друзья";
     kinPanel.appendChild(kinTitle);
 
     var kinHint = document.createElement("p");
     kinHint.className = "panel__hint";
-    kinHint.textContent = "Слева человек, справа — кто он вам. Пишите так, как " +
-      "говорите: папа, мама, тёща, тесть. У каждого пользователя свой список, " +
-      "поэтому у Вовы «тёща» и у Ксюши «мама» могут быть разными людьми. " +
-      "В поиске работают падежи: «шашлыки с тёщей», «фото мамы», «папина машина».";
+    kinHint.textContent = "Слева человек, справа — кто он вам. Пишите так, как говорите: папа, мама, тёща, брат, друг. Несколько ролей — через запятую: «брат, друг». У каждого пользователя свой список, поэтому у Вовы «тёща» и у Ксюши «мама» могут быть разными людьми. В поиске работают падежи: «шашлыки с тёщей», «фото мамы», «папина машина».";
+
     kinPanel.appendChild(kinHint);
 
     var kinFilter = document.createElement("input");
