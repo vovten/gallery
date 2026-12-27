@@ -3950,6 +3950,24 @@ class Handler(BaseHTTPRequestHandler):
         out["rest"] = rest
         return out
 
+    @staticmethod
+    def _birth_window(days, span=7):
+        """Дни рождения плюс неделя после: «23 января» → 23.01 … 30.01.
+
+        Год не важен (ищем во всех годах), поэтому считаем от високосного
+        2000-го: так 29 февраля не выпадает. Переход через конец месяца и
+        через новый год получается сам собой.
+        """
+        out = set()
+        for d in days:
+            try:
+                base = datetime(2000, int(d[:2]), int(d[3:5]))
+            except ValueError:
+                continue
+            for i in range(span + 1):
+                out.add((base + timedelta(days=i)).strftime("%m-%d"))
+        return sorted(out)
+
     def _birthday_search(self, query, user, parsed, clusters, days, rest, sem_birth):
         """«День рождения мамы»: человек и смысл праздника одним списком.
 
@@ -3967,15 +3985,18 @@ class Handler(BaseHTTPRequestHandler):
         base["limit"] = [str(SEARCH_MAX_K)]
         base["offset"] = ["0"]
 
+        # Окно: сам день рождения и неделя после него (просьба Вовы, 27.12) —
+        # празднуют не всегда точно в дату.
+        win = self._birth_window(days)
         exact = {"items": [], "total": 0}
-        if days:
+        if win:
             q_date = {k: list(v) for k, v in base.items()}
-            q_date["mmdd"] = [",".join(days)]
+            q_date["mmdd"] = [",".join(win)]
             exact = self._photos(q_date, user)
 
         # Месяц дня рождения: смысл праздника ищем внутри него, иначе в выдачу
         # лезут любые застолья человека за все годы (просьба Вовы, 27.12).
-        months = sorted({d[:2] for d in days if len(d) == 5})
+        months = sorted({d[:2] for d in win if len(d) == 5})
         sem_text = rest or sem_birth
         q_sem = {k: list(v) for k, v in base.items()}
         q_sem.pop("mmdd", None)
@@ -4017,6 +4038,8 @@ class Handler(BaseHTTPRequestHandler):
             "limit": limit,
             "offset": offset,
             "birthdays": days,
+            "birth_days": win,
+            "birth_window": len(win) - len(days) if win else 0,
             "birth_exact": len(exact.get("items") or []),
             "birth_sem": sem_text,
             "birth_months": months,
