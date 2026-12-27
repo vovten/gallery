@@ -357,7 +357,8 @@ SEARCH_DELAY_MIN = 300
 SEARCH_DELAY_MAX = 5000
 
 # Пункты воронки. "" (всё) в настройке зовётся "all": пустую строку в CSV не запишешь.
-FUNNEL_CODES = ("all", "photo", "video", "fav")
+# "all" в списке = включено всé и поштучно менять нельзя (остальные галочки серые).
+FUNNEL_CODES = ("all", "photo", "video", "fav", "hidden")
 
 
 def get_setting(conn, key, default=None):
@@ -376,21 +377,22 @@ def set_setting(conn, key, value):
 def funnel_kinds(conn):
     """Какие пункты воронки (Всё / Фото / Видео / Избранное) видят обычные
     пользователи. Админ видит все всегда и отмечает галочками в самой воронке.
-    Пустое или битое значение = всё включено: настройка никого не должна
-    запирать без единого фильтра.
+    Код "all" в списке = включено всё (это и значение по умолчанию): клиенты
+    трактуют его как «все пункты разрешены». Пустое или битое значение =
+    тоже всё включено: настройка никого не должна оставлять без единого фильтра.
     """
     try:
         raw = str(get_setting(conn, "funnel_kinds", "") or "").strip()
     except Exception:
         raw = ""
     if not raw:
-        return list(FUNNEL_CODES)
+        return ["all"]
     out = []
     for part in raw.split(","):
         code = part.strip()
         if code in FUNNEL_CODES and code not in out:
             out.append(code)
-    return out or list(FUNNEL_CODES)
+    return out or ["all"]
 
 
 def search_delay_ms(conn):
@@ -2052,6 +2054,11 @@ class Handler(BaseHTTPRequestHandler):
             if not codes:
                 self._json(400, {"error": "funnel_kinds: нужен хотя бы один пункт"})
                 return
+            # "all" не съедает "hidden": скрытые — отдельная опт-ин галочка,
+            # «всё» их не включает. Остальные поштучные коды при "all" всё равно
+            # не имеют смысла — клиенты их не дают выставить.
+            if "all" in codes:
+                codes = ["all"] + [c for c in codes if c == "hidden"]
             with db() as conn:
                 set_setting(conn, "funnel_kinds", ",".join(codes))
             self._json(200, {"ok": True, "funnel_kinds": codes})
@@ -3060,14 +3067,24 @@ class Handler(BaseHTTPRequestHandler):
         if (query.get("fav", [""])[0] or "").strip().lower() in ("1", "true", "yes"):
             where.append("id IN (SELECT photo_id FROM favorites WHERE user_id = ?)")
             params.append(user["id"])
-        # ?hidden=1 — только скрытые: личный «список спрятанного» у админа.
-        # Не админу смысла нет: у него ниже всё равно hidden = 0.
-        if user["is_admin"] and (query.get("hidden", [""])[0] or "").strip().lower() \
-                in ("1", "true", "yes"):
-            where.append("hidden = 1")
-        # скрытые файлы не видит никто, кроме админа: он же должен их вернуть
-        if not user["is_admin"]:
-            where.append("hidden = 0")
+        # ?hidden=1 — только скрытые. Админу — всегда, обычному пользователю —
+        # если админ включил пункт «Скрытые» в воронке (галочка в меню).
+        # В обычной ленте скрытое не показываем никому, кроме админа.
+        want_hidden = (query.get("hidden", [""])[0] or "").strip().lower() \
+            in ("1", "true", "yes")
+        if user["is_admin"]:
+            if want_hidden:
+                where.append("hidden = 1")
+        else:
+            allowed_hidden = False
+            if want_hidden:
+                with db() as conn:
+                    allowed_hidden = "hidden" in funnel_kinds(conn)
+            if allowed_hidden:
+                where.append("hidden = 1")
+            else:
+                # скрытые файлы не видит никто, кроме админа: он же должен их вернуть
+                where.append("hidden = 0")
         text = (query.get("q", [""])[0] or "").strip()
         if text and not query.get("sem"):
             # Ищем одновременно по имени файла и по имени человека на фото.

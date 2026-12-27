@@ -280,6 +280,11 @@ body { display: flex; flex-direction: column; }
   border-color: var(--accent);
   color: #0d1621;
 }
+/* галочка заблокирована старшей «Всё»: видна, но не кликается */
+.menu__chk--dis {
+  opacity: .4;
+  cursor: default;
+}
 
 /* --------------------------------------------------------------- scanbar */
 .scanbar {

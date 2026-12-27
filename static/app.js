@@ -128,7 +128,7 @@
     isAdmin: false,       // админу в просмотре доступна кнопка удаления
     // Какие пункты воронки разрешены обычным пользователям. Админ правит
     // галочками прямо в меню воронки, сервер хранит список глобально.
-    funnelKinds: ["all", "photo", "video", "fav"],
+    funnelKinds: ["all"],
     // Виртуальные альбомы: список с сервера и id открытого альбома.
     // null — обычная лента по всему диску.
     albums: [],
@@ -2215,10 +2215,35 @@
 
   // ---------------------------------------------------------- пункты воронки
   // Админ галочками отмечает, какие пункты видят обычные пользователи.
-  var FUNNEL_ALL = ["all", "photo", "video", "fav"];
+  // «Всё» — старшая галочка: стоит = всё разрешено (кроме скрытых), остальные
+  // галочки серые и неактивные. Снял — все остаются включёнными, но поштучно.
+  // «Скрытые» — отдельная опт-ин галочка: «всё» их не включает никогда.
+  var FUNNEL_ALL = ["all", "photo", "video", "fav", "hidden"];
 
   function funnelCode(item) {
     return item.getAttribute("data-kind") || "all";
+  }
+
+  function funnelAllOn() {
+    return state.funnelKinds.indexOf("all") >= 0;
+  }
+
+  /** Разрешён ли пункт обычному пользователю. */
+  function funnelEnabled(code) {
+    if (code === "all") { return true; }
+    if (code === "hidden") { return state.funnelKinds.indexOf("hidden") >= 0; }
+    return funnelAllOn() || state.funnelKinds.indexOf(code) >= 0;
+  }
+
+  /** Поштучная галочка заблокирована старшей «Всё» (но не сама «Всё» и не скрытые). */
+  function funnelLocked(code) {
+    return funnelAllOn() && code !== "all" && code !== "hidden";
+  }
+
+  function funnelSorted(list) {
+    var out = list.slice();
+    out.sort(function (a, b) { return FUNNEL_ALL.indexOf(a) - FUNNEL_ALL.indexOf(b); });
+    return out;
   }
 
   /** Квадратик-галочка слева от названия — есть только у админа. */
@@ -2242,39 +2267,55 @@
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
       var code = funnelCode(item);
-      // «Скрытые» живут по своим правилам (только админ), настройкой не управляются
-      var managed = FUNNEL_ALL.indexOf(code) >= 0;
-      var on = managed ? state.funnelKinds.indexOf(code) >= 0 : true;
+      var on = funnelEnabled(code);
       var box = item.querySelector(".menu__chk");
       if (box) {
-        box.hidden = !state.isAdmin || !managed;
+        box.hidden = !state.isAdmin;
         box.classList.toggle("menu__chk--on", on);
+        // заблокированная галочка видна, но не кликается — как в мобилке
+        box.classList.toggle("menu__chk--dis", funnelLocked(code));
       }
-      item.classList.toggle("menu__item--off", state.isAdmin && managed && !on);
-      if (!state.isAdmin && managed) { item.hidden = !on; }
+      item.classList.toggle("menu__item--off", state.isAdmin && !on);
+      if (!state.isAdmin) { item.hidden = !on; }
     }
     // Обычному пользователю выключили то, что у него сейчас выбрано —
     // возвращаем «всё», иначе он смотрит фильтр, которого у него нет в меню.
-    if (!state.isAdmin) {
-      var cur = state.kind || "all";
-      if (cur !== "all" && state.funnelKinds.indexOf(cur) < 0) {
-        state.kind = "";
-        syncKindSeg();
-        writeHash();
-        if (state.photos.length) { loadPhotos(true); loadTimeline(); }
-      }
+    if (!state.isAdmin && state.kind && !funnelEnabled(state.kind)) {
+      state.kind = "";
+      syncKindSeg();
+      writeHash();
+      if (state.photos.length) { loadPhotos(true); loadTimeline(); }
     }
   }
 
   function toggleFunnelKind(code) {
     if (!state.isAdmin) { return; }
+    if (funnelLocked(code)) { return; }
     var before = state.funnelKinds.slice();
-    var next = before.slice();
-    var at = next.indexOf(code);
-    if (at >= 0) { next.splice(at, 1); } else { next.push(code); }
-    // Воронка без единого пункта бессмысленна — последний не выключаем
-    if (!next.length) { return; }
-    next.sort(function (a, b) { return FUNNEL_ALL.indexOf(a) - FUNNEL_ALL.indexOf(b); });
+    var hasHidden = before.indexOf("hidden") >= 0;
+    var next;
+    if (code === "hidden") {
+      // опт-ин галочка: работает и при отмеченном «Всё»
+      next = before.slice();
+      var at = next.indexOf("hidden");
+      if (at >= 0) { next.splice(at, 1); } else { next.push("hidden"); }
+    } else if (code === "all") {
+      if (funnelAllOn()) {
+        // сняли «всё» — ничего не прячем, но разблокировали поштучные
+        next = ["photo", "video", "fav"];
+      } else {
+        next = ["all"];
+      }
+      if (hasHidden) { next.push("hidden"); }
+    } else {
+      next = before.filter(function (c) { return c !== code; });
+      if (next.length === before.length) { next.push(code); }
+      var subs = next.filter(function (c) { return c !== "hidden"; });
+      // последний пункт не выключаем: воронка без единого пункта бессмысленна
+      next = subs.length ? subs : ["all"];
+      if (hasHidden) { next.push("hidden"); }
+    }
+    next = funnelSorted(next);
     state.funnelKinds = next;
     applyFunnelKinds();
     postJson("/api/admin/settings", { funnel_kinds: next }).catch(function () {
