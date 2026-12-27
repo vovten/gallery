@@ -279,11 +279,29 @@ def begin(conn, user, data):
     return 200, {"id": sid, "offset": 0, "name": name, "size": size}
 
 
+def _ulog(msg):
+    """Журнал приёма кусков: без него «файл не доехал» — это гадание.
+
+    Пишем только отказы и обрывы, иначе журнал распухнет на первой же тысяче.
+    """
+    try:
+        with open("/data/upload_log.txt", "a", encoding="utf-8") as fh:
+            fh.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+        if os.path.getsize("/data/upload_log.txt") > 512 * 1024:
+            with open("/data/upload_log.txt", "r", encoding="utf-8") as fh:
+                tail = fh.read()[-256 * 1024:]
+            with open("/data/upload_log.txt", "w", encoding="utf-8") as fh:
+                fh.write(tail)
+    except OSError:
+        pass
+
+
 def part(handler, conn, user):
     """Приём куска: сырое тело, смещение — в заголовке X-Offset."""
     sid = (handler.headers.get("X-Upload-Id") or "").strip()
     row = conn.execute("SELECT * FROM upload_sessions WHERE id = ?", (sid,)).fetchone()
     if not row or int(row["user_id"]) != int(user["id"]) or row["done"]:
+        _ulog("part 404 sid=%s user=%s" % (sid, user["id"]))
         return 404, {"error": "Загрузка не найдена"}
     try:
         length = int(handler.headers.get("Content-Length") or 0)
@@ -291,8 +309,10 @@ def part(handler, conn, user):
     except ValueError:
         return 400, {"error": "Плохие заголовки"}
     if length <= 0 or length > MAX_PART:
+        _ulog("part 400 len=%s max=%s sid=%s" % (length, MAX_PART, sid))
         return 400, {"error": "Кусок пустой или слишком большой"}
     if offset != int(row["received"]):
+        _ulog("part 409 offset=%s have=%s sid=%s" % (offset, row["received"], sid))
         return 409, {"error": "Смещение не совпало", "received": int(row["received"])}
     if int(row["received"]) + length > int(row["size"]):
         return 400, {"error": "Кусок вылезает за размер файла"}
@@ -311,6 +331,7 @@ def part(handler, conn, user):
                  (got, sid))
     conn.commit()
     if got != length:
+        _ulog("part 400 обрыв len=%s got=%s sid=%s" % (length, got, sid))
         return 400, {"error": "Соединение оборвалось", "received": int(row["received"]) + got}
     return 200, {"received": int(row["received"]) + got}
 
