@@ -670,6 +670,11 @@ def allowed_path(real, user):
                 return True
         # прямые ссылки /img/ и /share/ для такого пользователя — только из альбомов
         return album_path_visible(real, user)
+    # Файл из альбома, который открыт всем или выдан этому человеку: альбом и есть
+    # разрешение, чужие корни тут ни при чём. Без этого альбом в полке виден,
+    # а внутри пусто — ровно то, на что наткнулся Вова 28.12.
+    if user and not user.get("is_admin") and album_path_visible(real, user):
+        return True
     if user and not user.get("is_admin") and denied_path(real, user):
         return False
     for root in user_roots(user):
@@ -813,6 +818,18 @@ def album_path_visible(real, user):
         return False
 
 
+def shared_album_ids(user):
+    """Альбомы, которые открыты человеку сверх его корней: всем или лично ему."""
+    if not user or user.get("is_admin"):
+        return []
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT id FROM albums WHERE visible_all = 1"
+            " OR id IN (SELECT album_id FROM album_access WHERE user_id = ?)",
+            (user["id"],)).fetchall()
+    return [r[0] for r in rows]
+
+
 def visible_sql(user):
     """SQL-фильтр по допустимым корням: (clause, params) или (None, None) если ничего."""
     if user and user.get("albums_only") and not user.get("is_admin"):
@@ -833,7 +850,13 @@ def visible_sql(user):
         return clause, params
     roots = user_roots(user)
     if not roots:
-        return None, None
+        # Корней нет, но альбомы ему всё же открыты — показываем хотя бы их.
+        shared = shared_album_ids(user)
+        if not shared:
+            return None, None
+        marks = ",".join("?" * len(shared))
+        return ("EXISTS (SELECT 1 FROM album_photos ap WHERE ap.photo_id = photos.id"
+                " AND ap.album_id IN (" + marks + "))", list(shared))
     parts, params = [], []
     for root in roots:
         parts.append("path LIKE ? ESCAPE '\\'")
@@ -853,6 +876,14 @@ def visible_sql(user):
     if dparts:
         clause = clause + " AND NOT (" + " OR ".join(dparts) + ")"
         params = params + dparams
+    # Альбомы, открытые этому человеку сверх его корней: открытые всем и выданные
+    # вручную. Иначе в полке альбом есть, а файлов в нём не видно.
+    shared = shared_album_ids(user)
+    if shared:
+        marks = ",".join("?" * len(shared))
+        clause = ("(" + clause + ") OR EXISTS (SELECT 1 FROM album_photos ap"
+                  " WHERE ap.photo_id = photos.id AND ap.album_id IN (" + marks + "))")
+        params = params + shared
     return clause, params
 
 
