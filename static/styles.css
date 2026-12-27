@@ -223,6 +223,10 @@ body { display: flex; flex-direction: column; }
 }
 .icon { width: 20px; height: 20px; display: block; }
 
+/* Ссылка «скачать приложение» — та же пиктограмма, но заметная */
+.getapp { color: var(--accent); text-decoration: none; }
+.getapp:hover { border-color: var(--accent); }
+
 /* Меню сортировки */
 .sortwrap { position: relative; flex: 0 0 auto; }
 .menu {

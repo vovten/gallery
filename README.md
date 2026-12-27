@@ -29,6 +29,11 @@ no ORM, no build step. The frontend is vanilla JS + CSS.
   OpenGraph tags so messengers render a preview. TTL configurable, revocable, view counter.
 - **Progressive rendering** — bounded semaphore + `Image.draft()` keep memory flat
   when the grid requests many large photos at once.
+- **Phone app download** — the web header carries a discreet download button when
+  an APK is published. `GET /app.apk` streams it (public, no login) and
+  `/api/app/version` reports the version, so the button shows «1.2.0 · 13.5 МБ».
+  Publish with `tools/publish-app.sh app-debug.apk 1.2.0 87` — one HTTP POST,
+  no SSH and no restart.
 
 ## Quick start
 
@@ -95,6 +100,9 @@ Open <http://localhost:8091> and log in. Press ↻ in the UI to run the first sc
 | `GET /img/thumb/?p=` | 400 px thumbnail |
 | `GET /img/preview/?p=` | 1600 px preview |
 | `GET /img/full/?p=` | Original file, supports `Range` |
+| `GET /app.apk` | Latest mobile build (public, streamed) |
+| `GET /api/app/version` | Version/size of the published build (public) |
+| `POST /api/admin/app` | Upload a new build: body = APK, headers `X-App-Version`, `X-App-Code` |
 | `POST /api/share` | Create (or reuse) a public link for a photo |
 | `GET /share/<token>` | Public page, no login required |
 

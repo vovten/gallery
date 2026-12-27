@@ -51,6 +51,11 @@ PORT = int(os.environ.get("PORT", "80"))
 # Корзина ручного удаления. Лежит вне фото-корней, чтобы сканер её не видел,
 # но на том же томе, что и /data — тогда перенос это rename, а не копия 40 МБ.
 TRASH_DIR = os.environ.get("PHOTO_TRASH", "/data/trash")
+# Мобильное приложение: файл и его паспорт лежат на том же томе, что и база.
+# Отдаём с главной страницы — «скачать приложение» без всяких сторов.
+APP_DIR = os.environ.get("APP_DIR", "/data/mobile")
+APP_APK = "gallery-mobile.apk"
+APP_META = "gallery-mobile.json"
 
 # --- семантический поиск -----------------------------------------------------
 # Отдельный сервис на хосте считает текстовый вектор (SigLIP 2). Здесь его
@@ -1999,6 +2004,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._json(200, {"ok": True})
             return
+        # Приложение для телефона — публично: скачать можно до входа.
+        if path == "/app.apk":
+            self._app_apk()
+            return
+        if path == "/api/app/version":
+            self._json(200, self._app_version())
+            return
         if path == "/favicon.ico":
             # Пустой значок: иначе браузер пишет 404 в консоль на каждой странице.
             self._send(204, b"", "image/x-icon", cache=True)
@@ -2185,6 +2197,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_trash_train(user)
+        elif path == "/api/admin/app":
+            if not self._admin_guard(user):
+                return
+            self._admin_app_upload(user)
         elif path == "/api/admin/faces/birth":
             if not self._admin_guard(user):
                 return
@@ -4451,6 +4467,101 @@ class Handler(BaseHTTPRequestHandler):
         """Добавить/удалить путь из корней сканирования нельзя на лету (нужен рестарт),
         поэтому отдаём просто подтверждение — оставлено как заготовка."""
         self._json(200, {"all_roots": ROOTS})
+
+    # ---- мобильное приложение
+    @staticmethod
+    def _app_path():
+        return os.path.join(APP_DIR, APP_APK)
+
+    def _app_version(self):
+        """Паспорт APK: версия, размер, дата. Врать не умеем — нет файла, нет и версии."""
+        full = self._app_path()
+        if not os.path.isfile(full):
+            return {"ok": False, "version": "", "size": 0, "url": "/app.apk"}
+        meta = {}
+        mpath = os.path.join(APP_DIR, APP_META)
+        if os.path.isfile(mpath):
+            try:
+                with open(mpath, "r", encoding="utf-8") as fh:
+                    meta = json.load(fh)
+            except Exception:
+                meta = {}
+        st = os.stat(full)
+        return {
+            "ok": True,
+            "version": meta.get("version", ""),
+            "versionCode": meta.get("versionCode", 0),
+            "size": st.st_size,
+            "mtime": int(st.st_mtime),
+            "url": "/app.apk",
+        }
+
+    def _admin_app_upload(self, user):
+        """Выложить новую сборку: тело запроса — сам APK, версия — в заголовках.
+
+        Так публикация с ПК — один curl без ssh, base64 и docker cp:
+        сокет на NAS, файл сразу там, где его читает /app.apk.
+        """
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            size = 0
+        if size <= 0:
+            self._json(400, {"error": "пустое тело: нужен .apk"})
+            return
+        if size > 200 * 1024 * 1024:
+            self._json(413, {"error": "файл больше 200 МБ"})
+            return
+        os.makedirs(APP_DIR, exist_ok=True)
+        tmp = self._app_path() + ".part"
+        left = size
+        with open(tmp, "wb") as fh:
+            while left > 0:
+                chunk = self.rfile.read(min(256 * 1024, left))
+                if not chunk:
+                    break
+                fh.write(chunk)
+                left -= len(chunk)
+        if left != 0:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            self._json(400, {"error": "файл оборвался на %d байт" % left})
+            return
+        os.replace(tmp, self._app_path())
+        meta = {
+            "version": (self.headers.get("X-App-Version") or "").strip()[:32],
+            "versionCode": (self.headers.get("X-App-Code") or "").strip()[:12],
+            "size": size,
+            "uploaded": int(time.time()),
+            "by": user.get("username", ""),
+        }
+        with open(os.path.join(APP_DIR, APP_META), "w", encoding="utf-8") as fh:
+            json.dump(meta, fh, ensure_ascii=False)
+        print("APK обновлён:", meta, flush=True)
+        self._json(200, dict(ok=True, **meta))
+
+    def _app_apk(self):
+        """Отдаём APK потоком: он десятки мегабайт, в память целиком не лезем."""
+        full = self._app_path()
+        if not os.path.isfile(full):
+            self._json(404, {"error": "приложение ещё не выложено"})
+            return
+        ver = self._app_version().get("version") or "latest"
+        name = "gallery-mobile-%s.apk" % ver
+        size = os.path.getsize(full)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.android.package-archive")
+        self.send_header("Content-Disposition", 'attachment; filename="%s"' % name)
+        self.send_header("Content-Length", str(size))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(full, "rb") as fh:
+            shutil.copyfileobj(fh, self.wfile, 64 * 1024)
 
     def _static_file(self, name, ctype):
         full = os.path.join(STATIC_DIR, name)
