@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Photo gallery: indexes image trees, serves thumbnails and originals."""
+import calendar
 import errno
 import hashlib
 import html as html_mod
@@ -15,7 +16,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import auth
@@ -188,6 +189,11 @@ def init_db():
         if "hidden" not in cols:
             conn.execute("ALTER TABLE photos ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
             cols.append("hidden")
+        # taken_fixed: дату правил человек (админка). Скан такую строку не перезаписывает:
+        # EXIF в файле остаётся прежним, а показанная дата — та, что поставили руками.
+        if "taken_fixed" not in cols:
+            conn.execute("ALTER TABLE photos ADD COLUMN taken_fixed INTEGER NOT NULL DEFAULT 0")
+            cols.append("taken_fixed")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_hidden ON photos(hidden)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_kind ON photos(kind)")
         # Кэш перекодированных копий: path → состояние (done/fail/skip/gone).
@@ -916,7 +922,9 @@ def scan():
                                            taken, w, h, err, name_fold, kind, dur)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                        ON CONFLICT(path) DO UPDATE SET
-                           size=excluded.size, mtime=excluded.mtime, taken=excluded.taken,
+                           size=excluded.size, mtime=excluded.mtime,
+                           taken=CASE WHEN photos.taken_fixed = 1
+                                      THEN photos.taken ELSE excluded.taken END,
                            w=excluded.w, h=excluded.h, err=excluded.err,
                            name_fold=excluded.name_fold, kind=excluded.kind,
                            dur=excluded.dur""",
@@ -1929,6 +1937,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_photo_hide(user)
+        elif path == "/api/admin/photo/date":
+            if not self._admin_guard(user):
+                return
+            self._admin_photo_date(user)
         elif path == "/api/admin/photos/delete":
             if not self._admin_guard(user):
                 return
@@ -2389,6 +2401,78 @@ class Handler(BaseHTTPRequestHandler):
             return
         code, payload = hide_one(pid, data.get("on"))
         self._json(code, payload)
+
+    def _admin_photo_date(self, user):
+        """Правка даты съёмки вручную.
+
+        Тело: {"id": N, "date": "ГГГГ-ММ-ДДTЧЧ:ММ", "tz": минуты, "reset": bool}.
+
+        Зачем: у пересланных/пересохранённых файлов EXIF теряется, и сканер берёт
+        `DateTime` (время записи файла) — снимок уезжает в чужой месяц. Дату можно
+        поправить руками; файл при этом не трогаем — правим только строку в базе,
+        поэтому `taken_fixed = 1` защищает значение от следующего скана.
+
+        `tz` — смещение часового пояса клиента в минутах (как в /api/photos).
+        Дату человек вводит в своих часах, поэтому храним так, чтобы при том же
+        смещении `strftime(...)` вернул ровно введённое число.
+        """
+        data = self._read_json() or {}
+        try:
+            pid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужен id"})
+            return
+        # смещение клиента нужно и при сбросе: дату отдаём в его часах
+        try:
+            tz = int(data.get("tz") or 0)
+        except (TypeError, ValueError):
+            tz = 0
+        if abs(tz) > 18 * 60:
+            tz = 0
+
+        def iso_client(value):
+            """ISO-время в часах клиента — клиенты рисуют дату из этой строки."""
+            if value is None:
+                return None
+            try:
+                return datetime.fromtimestamp(
+                    float(value), timezone(timedelta(minutes=tz))).isoformat()
+            except (TypeError, ValueError, OSError, OverflowError):
+                return None
+
+        with db() as conn:
+            row = conn.execute("SELECT id, path FROM photos WHERE id = ?",
+                               (pid,)).fetchone()
+            if not row:
+                self._json(404, {"error": "фото не найдено"})
+                return
+            if data.get("reset"):
+                # вернуть как в файле: перечитываем EXIF и снимаем защиту
+                meta = read_meta(row["path"])
+                conn.execute(
+                    "UPDATE photos SET taken = ?, taken_fixed = 0 WHERE id = ?",
+                    (meta.get("taken"), pid))
+                conn.commit()
+                self._json(200, {"ok": True, "id": pid, "ts": meta.get("taken"),
+                                 "date": iso_client(meta.get("taken")),
+                                 "fixed": False})
+                return
+            raw = str(data.get("date") or "").strip()
+            try:
+                naive = datetime.strptime(raw[:16], "%Y-%m-%dT%H:%M")
+            except ValueError:
+                self._json(400, {"error": "date: нужен формат ГГГГ-ММ-ДДTЧЧ:ММ"})
+                return
+            # EXIF-время у нас лежит как «наивное в UTC», а показ сдвигается
+            # на смещение клиента — значит из введённого вычитаем то же смещение.
+            ts = calendar.timegm(naive.timetuple()) - tz * 60
+            conn.execute("UPDATE photos SET taken = ?, taken_fixed = 1 WHERE id = ?",
+                         (float(ts), pid))
+            conn.commit()
+        FOLDER_CACHE["data"].clear()
+        FOLDER_CACHE["ts"] = 0.0
+        self._json(200, {"ok": True, "id": pid, "ts": ts,
+                         "date": iso_client(ts), "fixed": True})
 
     def _admin_photos_hide(self, user):
         """Пакетно: {"ids": [..], "on": true|false}. Ответ — что реально изменилось."""

@@ -38,6 +38,12 @@
     kindMenu: document.getElementById("kindMenu"),
     lbMeta: document.getElementById("lbMeta"),
     lbDate: document.getElementById("lbDate"),
+    lbDateEdit: document.getElementById("lbDateEdit"),
+    lbDateForm: document.getElementById("lbDateForm"),
+    lbDateInput: document.getElementById("lbDateInput"),
+    lbDateSave: document.getElementById("lbDateSave"),
+    lbDateReset: document.getElementById("lbDateReset"),
+    lbDateCancel: document.getElementById("lbDateCancel"),
     lbMetaRest: document.getElementById("lbMetaRest"),
     lbFolder: document.getElementById("lbFolder"),
     lbName: document.getElementById("lbName"),
@@ -1282,6 +1288,69 @@
     return { year: d.getFullYear(), month: d.getMonth() + 1 };
   }
 
+  /* Unix-время -> значение для <input type="datetime-local"> (по местным часам). */
+  function toLocalInput(ts) {
+    var d = new Date(ts * 1000);
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) +
+      "T" + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+
+  /* Правка даты съёмки вручную (только админ): EXIF у пересланных файлов
+     врёт, и снимок уезжает в чужой месяц. Правим только запись в базе. */
+  function openDateEditor() {
+    var item = currentItem();
+    if (!item || !state.isAdmin || item.ts == null) { return; }
+    el.lbDate.hidden = true;
+    el.lbDateEdit.hidden = true;
+    el.lbDateForm.hidden = false;
+    el.lbDateInput.value = toLocalInput(item.ts);
+    el.lbDateInput.focus();
+  }
+
+  function closeDateEditor() {
+    el.lbDateForm.hidden = true;
+    el.lbDate.hidden = false;
+    fillLbMeta(currentItem());
+  }
+
+  function sendDate(payload) {
+    var item = currentItem();
+    if (!item) { return; }
+    payload.id = item.id;
+    payload.tz = -new Date().getTimezoneOffset();
+    fetch("/api/admin/photo/date", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok) { throw new Error(d.error || ("HTTP " + r.status)); }
+        return d;
+      });
+    }).then(function (d) {
+      if (d.ts != null) { item.ts = d.ts; }
+      item.date = d.ts != null ? new Date(d.ts * 1000).toISOString() : null;
+      el.lbDateForm.hidden = true;
+      el.lbDate.hidden = false;
+      fillLbMeta(item);
+      redrawGrid();
+      flash(d.fixed ? "Дата сохранена" : "Дата взята из файла");
+    }).catch(function (e) {
+      el.lbDateForm.hidden = true;
+      el.lbDate.hidden = false;
+      fillLbMeta(item);
+      flash("Не сохранилось: " + e.message);
+    });
+  }
+
+  function saveDateEditor() {
+    var v = el.lbDateInput.value;
+    if (!v || v.length < 16) { flash("Нужны дата и время"); return; }
+    sendDate({ date: v });
+  }
+
   // «Покажи этот месяц»: тап по дате в просмотре переносит ленту на него.
   // Остальные фильтры сбрасываем — в месяце могло не оказаться ни роликов,
   // ни папки, и человек упёрся бы в пустоту с включённой воронкой.
@@ -1353,22 +1422,7 @@
     }
     el.lbName.textContent = item.name;
     el.lbName.title = item.name;
-    var dur = isVid ? fmtDur(item.duration) : "";
-    // Дата — ссылка на свой месяц (как строка каталога ниже): тап переносит ленту.
-    var when = item.ts != null ? fmtWhen(item.ts) : "";
-    var ym = yearMonthOf(item);
-    el.lbDate.textContent = when + (ym ? "  ›" : "");
-    el.lbDate.hidden = !when;
-    el.lbDate.title = ym ? "Показать этот месяц: " + when : "";
-    if (el.lbMetaRest) {
-      el.lbMetaRest.textContent = (when ? " · " : "") + fmtSize(item.size) +
-        (dur ? " · " + dur : "") +
-        " · " + (index + 1) + "/" + state.items.length;
-    } else {
-      el.lbMeta.textContent = when + " · " + fmtSize(item.size) +
-        (dur ? " · " + dur : "") +
-        " · " + (index + 1) + "/" + state.items.length;
-    }
+    fillLbMeta(item);
     // каталог файла — отдельной кликабельной строкой (как в мобилке)
     var folder = folderOf(item);
     el.lbFolder.hidden = !folder;
@@ -1382,6 +1436,34 @@
   function currentItem() {
     var idx = parseInt(el.lightbox.dataset.index || "0", 10);
     return state.items[idx] || null;
+  }
+
+  /* Подпись под фото: дата-ссылка (+ карандаш админу), размер, длительность, счётчик. */
+  function fillLbMeta(item) {
+    if (!item) { return; }
+    el.lbDateForm.hidden = true;
+    var index = parseInt(el.lightbox.dataset.index || "0", 10);
+    var isVid = item.kind === "video";
+    var dur = isVid ? fmtDur(item.duration) : "";
+    // Дата — ссылка на свой месяц (как строка каталога ниже): тап переносит ленту.
+    var when = item.ts != null ? fmtWhen(item.ts) : "";
+    var ym = yearMonthOf(item);
+    el.lbDate.textContent = when + (ym ? "  ›" : "");
+    el.lbDate.hidden = !when;
+    el.lbDate.title = ym ? "Показать этот месяц: " + when : "";
+    if (el.lbDateEdit) {
+      el.lbDateEdit.hidden = !state.isAdmin || !when;
+      el.lbDateEdit.title = "Изменить дату съёмки (только админ)";
+    }
+    if (el.lbMetaRest) {
+      el.lbMetaRest.textContent = (when ? " · " : "") + fmtSize(item.size) +
+        (dur ? " · " + dur : "") +
+        " · " + (index + 1) + "/" + state.items.length;
+    } else {
+      el.lbMeta.textContent = when + " · " + fmtSize(item.size) +
+        (dur ? " · " + dur : "") +
+        " · " + (index + 1) + "/" + state.items.length;
+    }
   }
 
   // Сердечко и глазик живут в просмотре, но состояние у них общее с плиткой,
@@ -1987,6 +2069,16 @@
   el.lbClose.addEventListener("click", closeLightbox);
   el.lbFolder.addEventListener("click", openFolderFromLightbox);
   if (el.lbDate) { el.lbDate.addEventListener("click", openDateFromLightbox); }
+  if (el.lbDateEdit) { el.lbDateEdit.addEventListener("click", openDateEditor); }
+  if (el.lbDateSave) { el.lbDateSave.addEventListener("click", saveDateEditor); }
+  if (el.lbDateCancel) { el.lbDateCancel.addEventListener("click", closeDateEditor); }
+  if (el.lbDateReset) { el.lbDateReset.addEventListener("click", function () { sendDate({ reset: true }); }); }
+  if (el.lbDateInput) {
+    el.lbDateInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); saveDateEditor(); }
+      if (e.key === "Escape") { e.preventDefault(); closeDateEditor(); }
+    });
+  }
   el.lbPrev.addEventListener("click", function () { step(-1); });
   el.lbNext.addEventListener("click", function () { step(1); });
   el.lbShare.addEventListener("click", openShare);
@@ -2020,6 +2112,11 @@
   });
 
   document.addEventListener("keydown", function (e) {
+    // Правка даты в просмотре: пока открыт редактор, клавиши принадлежат полю,
+    // иначе Esc закрыл бы весь просмотр, а буквы включали бы фильтры.
+    if (el.lbDateForm && !el.lbDateForm.hidden) {
+      return;
+    }
     if (!el.confirm.hidden) {
       if (e.key === "Escape") { closeConfirm(); }
       return;
