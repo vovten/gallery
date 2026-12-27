@@ -1126,37 +1126,38 @@
           ? " · имён совпало: " + data.clusters.length : "";
         if (mode === "birthday" || mode === "birthday_semantic" ||
             mode === "birthday_loose" || mode === "birthday_person") {
+          // Дата и смысл считаются сразу и складываются в один список:
+          // сначала снимки самого дня, потом праздники «по смыслу».
           var who2 = who ? (" " + who) : "";
           var days = (data.birthdays || []).map(function (d) {
             return d.slice(3, 5) + "." + d.slice(0, 2);
           }).join(", ");
+          var sem = (mode === "birthday_person") ? (data.birth_sem || "") : "";
+          var exact = data.birth_exact || 0;
+          var line = "День рождения" + who2;
+          line += days ? (" · " + days) : " · даты в карточке нет";
           if (mode === "birthday_loose") {
-            el.status.textContent = "День рождения" + who2 + " · " + days +
-              " · фото с ним в этот день нет — показан весь день · " + state.total;
-          } else if (mode === "birthday_person") {
-            // Точной даты нет или в этот день человека не нашли — ищем сами
-            // праздники по смыслу, и говорим об этом прямо.
-            var dayPart = days ? (" · " + days) : "";
-            el.status.textContent = "День рождения" + who2 + dayPart +
-              (days ? " · снимков этого дня нет" : "") +
-              " · ищу по смыслу «" + (data.birth_sem || "день рождения") + "»" +
-              " · " + (state.items.length ? ("найдено " + state.total)
-                : "ничего не нашлось");
-          } else if (!state.items.length) {
-            el.status.textContent = "День рождения" + who2 + " · " + days +
-              " · снимков не нашлось";
-          } else {
-            el.status.textContent = "День рождения" + who2 + " · " + days +
-              (mode === "birthday_semantic" ? " · «" + rest + "»" : "") +
-              " · найдено " + state.total;
+            line += " · фото с ним в этот день нет — показан весь день";
+          } else if (sem) {
+            line += exact
+              ? (" · снимки этого дня и по смыслу «" + sem + "»")
+              : (" · снимков этого дня нет · по смыслу «" + sem + "»");
           }
+          line += state.items.length ? (" · найдено " + state.total)
+                                     : " · ничего не нашлось";
+          el.status.textContent = line;
         } else if (mode === "person" || mode === "person_semantic") {
           var label = who ? ("Человек: " + who) : "Человек";
           label += many;
           if (mode === "person_semantic") {
             label += " · «" + rest + "»";
           }
-          if (data.narrow_missed) {
+          if (data.birth_missed) {
+            // ни даты, ни смысла — отдаём все фото человека, но говорим прямо
+            el.status.textContent = "День рождения" + (who ? (" " + who) : "") +
+              " · ничего не нашлось ни по дате, ни по смыслу — все фото · " +
+              state.total;
+          } else if (data.narrow_missed) {
             el.status.textContent = label + " · по «" + data.narrow_missed +
               "» не нашлось, показываю все фото";
           } else if (!state.items.length) {

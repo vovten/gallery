@@ -3916,64 +3916,14 @@ class Handler(BaseHTTPRequestHandler):
         # описания, если человек их добавил). Нужен, когда точной даты нет
         # или в этот день человека не нашли.
         sem_birth = self._birth_sem(parsed)
-        if days:
-            q2["mmdd"] = [",".join(days)]
-            if not fold(rest):
-                out = self._photos(q2, user)
-                out["mode"] = "birthday"
-            else:
-                out = self._merged_search(q2, user, fold(rest), sem_text=rest)
-                out["mode"] = "birthday_semantic"
-            out["birthdays"] = days
-            out["birth_exact"] = out.get("total") or 0
-            if not out.get("total"):
-                # В этот календарный день человека не нашли. Раньше показывали
-                # весь день — то есть чужие фото (дефект 27.12). Теперь ищем
-                # смысл: «день рождения» среди фото самого человека.
-                q4 = {k: list(v) for k, v in q2.items()}
-                q4.pop("mmdd", None)
-                sem = self._merged_search(q4, user, fold(sem_birth),
-                                          sem_text=sem_birth)
-                if sem.get("total"):
-                    sem["mode"] = "birthday_person"
-                    sem["birthdays"] = days
-                    sem["birth_sem"] = sem_birth
-                    sem["birth_exact"] = 0
-                    out = sem
-                else:
-                    # Совсем ничего — только тогда показываем день целиком,
-                    # честно сказав, что фото с человеком в нём нет.
-                    q3 = {k: list(v) for k, v in q2.items()}
-                    q3.pop("cluster", None)
-                    loose = self._photos(q3, user)
-                    if loose.get("total"):
-                        loose["mode"] = "birthday_loose"
-                        loose["birthdays"] = days
-                        loose["birth_loose"] = parsed.get("person") or ""
-                        out = loose
-                    else:
-                        out["birth_missed"] = True
+        if parsed.get("birthday") and clusters:
+            # «День рождения мамы» — сразу оба направления, не цепочка попыток.
+            out = self._birthday_search(query, user, parsed, clusters, days,
+                                        rest, sem_birth)
         elif not fold(rest):
-            if parsed.get("birthday"):
-                # Даты рождения в карточке нет — не отдаём «все фото человека»
-                # (это не ответ на вопрос), ищем сами праздники по смыслу.
-                out = self._merged_search(q2, user, fold(sem_birth),
-                                          sem_text=sem_birth)
-                out["mode"] = "birthday_person"
-                out["birth_sem"] = sem_birth
-                out["birth_exact"] = 0
-                if not out.get("total"):
-                    out = self._photos(q2, user)
-                    out["mode"] = "person"
-                    out["birth_missed"] = True
-            else:
-                out = self._photos(q2, user)
-                out["mode"] = "person"
+            out = self._photos(q2, user)
+            out["mode"] = "person"
         else:
-            # Если про день рождения спросили, а даты в карточке нет — не
-            # теряем старый смысл: ищем по словам «день рождения» как раньше.
-            if parsed.get("birthday") and not fold(rest):
-                rest = (parsed.get("rest_full") or "").strip()
             out = self._merged_search(q2, user, fold(rest), sem_text=rest)
             out["mode"] = "person_semantic"
             if not out.get("total"):
@@ -3986,6 +3936,76 @@ class Handler(BaseHTTPRequestHandler):
         out["person_kind"] = parsed.get("kind") or ""
         out["clusters"] = clusters
         out["rest"] = rest
+        return out
+
+    def _birthday_search(self, query, user, parsed, clusters, days, rest, sem_birth):
+        """«День рождения мамы»: человек и смысл праздника одним списком.
+
+        Раньше это была цепочка попыток: фото человека в его календарный день,
+        потом «весь день» уже без человека — то есть чужие снимки (дефект 27.12).
+        Теперь считаем оба направления сразу и объединяем:
+          1) снимки человека в его календарный день (если дата в карточке есть);
+          2) его же фото, похожие по смыслу на «день рождения».
+        Снимки дня идут первыми, смысловые — за ними. Пусто только если пусто
+        в обоих направлениях; тогда честно отдаём все фото человека.
+        """
+        base = {k: list(v) for k, v in query.items()}
+        base["q"] = [""]
+        base["cluster"] = [",".join(str(c) for c in clusters)]
+        base["limit"] = [str(SEARCH_MAX_K)]
+        base["offset"] = ["0"]
+
+        exact = {"items": [], "total": 0}
+        if days:
+            q_date = {k: list(v) for k, v in base.items()}
+            q_date["mmdd"] = [",".join(days)]
+            exact = self._photos(q_date, user)
+
+        q_sem = {k: list(v) for k, v in base.items()}
+        q_sem.pop("mmdd", None)
+        sem_text = rest or sem_birth
+        sem = self._merged_search(q_sem, user, fold(sem_text), sem_text=sem_text)
+
+        seen, items = set(), []
+        for part in (exact, sem):
+            for it in part.get("items") or []:
+                pid = it.get("id")
+                if pid in seen:
+                    continue
+                seen.add(pid)
+                items.append(it)
+
+        try:
+            limit = min(int(query.get("limit", ["120"])[0] or 120), 500)
+            offset = max(int(query.get("offset", ["0"])[0] or 0), 0)
+        except ValueError:
+            limit, offset = 120, 0
+
+        page = items[offset:offset + limit]
+        out = {k: v for k, v in sem.items()
+               if k not in ("items", "photos", "total")}
+        out.update({
+            "mode": "birthday_person",
+            "total": len(items),
+            "items": page,
+            "photos": page,
+            "limit": limit,
+            "offset": offset,
+            "birthdays": days,
+            "birth_exact": len(exact.get("items") or []),
+            "birth_sem": sem_text,
+            "truncated": bool(sem.get("truncated") or exact.get("truncated")),
+        })
+        if not items:
+            # Ни по дате, ни по смыслу ничего: показываем все фото человека,
+            # но не выдаём это за найденный праздник.
+            fb = {k: list(v) for k, v in query.items()}
+            fb["q"] = [""]
+            fb["cluster"] = base["cluster"]
+            out = self._photos(fb, user)
+            out["mode"] = "person"
+            out["birth_missed"] = True
+            out["birthdays"] = days
         return out
 
     def _merged_search(self, query, user, needle, sem_text=None):
