@@ -1547,6 +1547,17 @@ def fold(value):
     return "".join(ch for ch in str(value or "").lower() if ch.isalnum())
 
 
+def fold2(value):
+    """Как fold(), но «ё» считается «е».
+
+    Люди пишут и «тёща», и «теща», и «Серёжа», и «Сережа». Для имён и ролей
+    это одно и то же слово, поэтому ключи сравнения приводим к «е».
+    Для имён файлов fold() не трогаем: name_fold в базе уже посчитан старым
+    правилом, и менять его на ходу — значит потерять половину совпадений.
+    """
+    return fold(value).replace("ё", "е")
+
+
 # --------------------------------------------------------------- формы имён
 # «Домашние» варианты одного человека. Нужны, чтобы «Вовик» и «Вован» находили
 # Вову, даже если админ не вписал эти варианты руками.
@@ -1667,7 +1678,7 @@ def name_forms(text):
     Своё написание + варианты из словаря + падежи и притяжательные.
     Это ключи таблицы `name_form`: поиск больше не угадывает, а ищет точно.
     """
-    word = fold(text)
+    word = fold2(text)
     if not word:
         return set()
     forms = {word}
@@ -2957,15 +2968,16 @@ class Handler(BaseHTTPRequestHandler):
         return out
 
     def _set_kin(self, conn, user_id, items):
-        """Заменить всю родню пользователя. Невалидные строки молча пропускаем."""
+        """Заменить всю родню пользователя. Невалидные строки молча пропускаем.
+
+        Один человек может приходиться сразу кем-то нескольким («брат, друг»,
+        «тёща, тётя»), поэтому термин можно писать через запятую, точку с запятой
+        или слэш — каждая часть станет отдельной строкой user_kin.
+        """
         conn.execute("DELETE FROM user_kin WHERE user_id = ?", (user_id,))
         seen = set()
         for it in items or []:
             if not isinstance(it, dict):
-                continue
-            term = " ".join(str(it.get("term") or "").split())
-            key = fold(term)
-            if not key or len(key) > 30 or key in seen:
                 continue
             try:
                 cid = int(it.get("cluster_id"))
@@ -2974,10 +2986,16 @@ class Handler(BaseHTTPRequestHandler):
             if conn.execute("SELECT 1 FROM face_cluster WHERE id = ?",
                             (cid,)).fetchone() is None:
                 continue
-            seen.add(key)
-            conn.execute(
-                "INSERT OR REPLACE INTO user_kin(user_id, term, term_fold, cluster_id)"
-                " VALUES (?, ?, ?, ?)", (user_id, term, key, cid))
+            raw = str(it.get("term") or "")
+            for piece in re.split(r"\s*[,;/]\s*", raw):
+                term = " ".join(piece.split())
+                key = fold(term)
+                if not key or len(key) > 30 or key in seen:
+                    continue
+                seen.add(key)
+                conn.execute(
+                    "INSERT OR REPLACE INTO user_kin(user_id, term, term_fold, cluster_id)"
+                    " VALUES (?, ?, ?, ?)", (user_id, term, key, cid))
 
     def _admin_users(self, path, self_user):
         data = self._read_json() or {}
@@ -3567,7 +3585,7 @@ class Handler(BaseHTTPRequestHandler):
         for size in (3, 2, 1):
             for i in range(total - size + 1):
                 span = " ".join(words[i:i + size])
-                key = fold(span)
+                key = fold2(span)
                 if len(key) < 3:
                     continue
                 hit = kin.get(key)

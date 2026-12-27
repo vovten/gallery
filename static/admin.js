@@ -1163,7 +1163,11 @@
     // cluster_id → термин. Ключ — человек, значение — роль: так заполнять
     // проще (список имён уже есть, надо только вписать слово напротив).
     var kinRoles = {};
-    (u.kin || []).forEach(function (k) { kinRoles[k.cluster_id] = k.term; });
+    // у одного человека может быть несколько ролей — склеиваем их через запятую
+    (u.kin || []).forEach(function (k) {
+      var prev = kinRoles[k.cluster_id];
+      kinRoles[k.cluster_id] = prev ? prev + ", " + k.term : k.term;
+    });
 
     function kinFaces() {
       if (state.faceNames) { return Promise.resolve(state.faceNames); }
