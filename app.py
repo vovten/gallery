@@ -2313,6 +2313,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200 if started else 409, {"started": started, "scan": dict(SCAN)})
         elif path == "/api/password":
             self._change_password(user)
+        elif path == "/api/client-log":
+            # Сюда приложение сливает свой последний краш: у меня нет устройства,
+            # и без этого «внутренняя ошибка» остаётся гаданием.
+            self._client_log(user)
         elif path == "/api/prefs":
             self._save_prefs(user)
         elif path == "/api/share":
@@ -2477,6 +2481,34 @@ class Handler(BaseHTTPRequestHandler):
         with db() as conn:
             auth.update_user(conn, user["id"], search_mode=mode)
         self._json(200, {"ok": True, "search_mode": mode})
+
+    def _client_log(self, user):
+        """Принять текст ошибки с телефона и дописать его в файл на сервере."""
+        try:
+            data = self._read_json()
+        except Exception:
+            data = None
+        if not isinstance(data, dict):
+            return self._json(400, {"error": "нет данных"})
+        text = str(data.get("text") or "")[:20000]
+        if not text.strip():
+            return self._json(400, {"error": "пусто"})
+        line = "\n===== %s · %s (id %s) =====\n%s\n" % (
+            time.strftime("%Y-%m-%d %H:%M:%S"), user.get("username"),
+            user.get("id"), text)
+        try:
+            with open("/data/client_log.txt", "a", encoding="utf-8") as f:
+                f.write(line)
+            # файл не должен расти бесконечно: держим последние ~512 КБ
+            if os.path.getsize("/data/client_log.txt") > 512 * 1024:
+                with open("/data/client_log.txt", "r", encoding="utf-8",
+                          errors="replace") as f:
+                    tail = f.read()[-262144:]
+                with open("/data/client_log.txt", "w", encoding="utf-8") as f:
+                    f.write(tail)
+        except OSError as exc:
+            return self._json(500, {"error": "не записалось: %s" % exc})
+        self._json(200, {"ok": True})
 
     def _change_password(self, user):
         data = self._read_json() or {}

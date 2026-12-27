@@ -115,6 +115,31 @@ def _base_dir(user):
     return os.path.join(root, name, "phone")
 
 
+def ensure_root(conn, user):
+    """Выдать человеку доступ к его личной папке выгрузок.
+
+    Без этого получается обидно: фото уехали на сервер, а в галерее их нет —
+    у нового пользователя вообще нет ни одного корня. Даём ровно ту папку,
+    куда льём (родителя `phone`), и только её.
+    """
+    if not _enabled(user):
+        return None
+    if user.get("roots"):
+        # Доступ уже есть — лишних прав не выдаём: внутрь своего корня
+        # выгрузка и так попадает.
+        return None
+    base = _base_dir(user)
+    if not base:
+        return None
+    root = os.path.dirname(base.rstrip("/")) or base
+    try:
+        import auth
+        auth.add_root(conn, int(user["id"]), root)
+    except Exception:
+        return None
+    return root
+
+
 def _display(path):
     """Путь для интерфейса. Оставляем как есть.
 
@@ -166,6 +191,9 @@ def _drop_part(sid):
 
 # ---------------------------------------------------------------- ручки ---
 def state(conn, user):
+    # Открыл настройки — и доступ к своей папке уже есть: иначе человек
+    # включит выгрузку и не найдёт, куда всё это легло.
+    ensure_root(conn, user)
     base = _base_dir(user)
     return {
         "enabled": _enabled(user),
@@ -198,6 +226,8 @@ def check(conn, user, data):
 def begin(conn, user, data):
     if not _enabled(user):
         return 403, {"error": "Загрузка с телефона выключена"}
+    # Первый файл — значит пора открыть человеку его папку в галерее.
+    ensure_root(conn, user)
     name = _safe_name(data.get("name"))
     try:
         size = int(data.get("size") or 0)
