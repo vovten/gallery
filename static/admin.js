@@ -362,39 +362,53 @@
     cnt.textContent = c.size + " фото";
     row.appendChild(cnt);
 
-    var save = document.createElement("button");
-    save.type = "button";
-    save.className = "btn btn--mini";
-    save.textContent = "Сохранить";
-    save.disabled = true;
-    row.appendChild(save);
+    // Кнопки «Сохранить» нет: имя уходит само через 900 мс после правки,
+    // как и все остальные настройки. Справа — честный статус.
+    var stat = document.createElement("span");
+    stat.className = "facecard__state";
+    row.appendChild(stat);
     card.appendChild(row);
 
-    nm.addEventListener("input", function () {
-      save.disabled = (nm.value.trim() === (c.aliases && c.aliases.length
-        ? c.aliases.join(", ") : (c.name || "")));
-    });
-    nm.addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter" && !save.disabled) { ev.preventDefault(); save.click(); }
-    });
+    var orig = nm.value;
+    var timer = null;
+    var busy = false;
 
-    save.addEventListener("click", function () {
+    function pushName() {
       var val = nm.value.trim();
-      save.disabled = true;
+      if (val === orig.trim()) { stat.textContent = ""; return; }
+      if (busy) { timer = setTimeout(pushName, 900); return; }
+      busy = true;
+      stat.textContent = "сохраняю…";
       post("/api/admin/faces/name", { id: c.id, name: val }).then(function (d) {
+        busy = false;
         c.name = d.name || "";
         c.aliases = d.aliases || [];
         card.setAttribute("data-name", (c.aliases || []).join(" ") || c.name);
         nm.value = c.aliases && c.aliases.length ? c.aliases.join(", ") : c.name;
+        orig = nm.value;
         card.classList.toggle("facecard--named", !!c.name);
-        toast(c.aliases && c.aliases.length > 1
-          ? "Сохранено имён: " + c.aliases.length
-          : (c.name ? "Имя сохранено: " + c.name : "Имя снято"));
+        stat.textContent = "сохранено";
         if (el.facesUnnamed.checked && c.name) { card.hidden = true; }
       }).catch(function (e) {
-        save.disabled = false;
+        busy = false;
+        stat.textContent = "не сохранилось";
         toast("Ошибка: " + e.message, "err");
       });
+    }
+
+    nm.addEventListener("input", function () {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (nm.value.trim() === orig.trim()) { stat.textContent = ""; return; }
+      stat.textContent = "…";
+      timer = setTimeout(pushName, 900);
+    });
+    // Enter — не ждать паузы.
+    nm.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        if (timer) { clearTimeout(timer); timer = null; }
+        pushName();
+      }
     });
 
     card.addEventListener("click", function (ev) {
