@@ -258,7 +258,28 @@ body { display: flex; flex-direction: column; }
 }
 .menu__item:hover { background: rgba(255, 255, 255, .07); }
 .menu__item--on { color: var(--accent); }
+/* пункт, который админ выключил для обычных пользователей */
+.menu__item--off { color: var(--muted); }
+.menu__item--off .icon { opacity: .45; }
 .menu__item .icon { width: 18px; height: 18px; flex: 0 0 auto; }
+/* галочка админа «видят ли обычные пользователи» */
+.menu__chk {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: center;
+  color: transparent;
+}
+.menu__chk[hidden] { display: none !important; }
+.menu__chk--on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0d1621;
+}
 
 /* --------------------------------------------------------------- scanbar */
 .scanbar {
@@ -314,6 +335,8 @@ body.folders-collapsed .folderbar { display: none; }
 /* раскрыто: стрелка смотрит вниз */
 body:not(.folders-collapsed) .foldersBtn__chev { transform: rotate(0deg); }
 body:not(.folders-collapsed) .foldersBtn { border-color: var(--accent); color: var(--accent); }
+/* фильтр папки или альбома включён — кнопка синяя и в свёрнутой панели */
+body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--accent); }
 
 /* список папок — горизонтальная лента, переносится по строкам */
 .folderbar__list {

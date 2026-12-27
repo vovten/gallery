@@ -124,6 +124,9 @@
     searchReady: false,   // сервис смыслового поиска доступен
     searchMode: "auto",   // персональная настройка: auto | button
     isAdmin: false,       // админу в просмотре доступна кнопка удаления
+    // Какие пункты воронки разрешены обычным пользователям. Админ правит
+    // галочками прямо в меню воронки, сервер хранит список глобально.
+    funnelKinds: ["all", "photo", "video", "fav"],
     // Виртуальные альбомы: список с сервера и id открытого альбома.
     // null — обычная лента по всему диску.
     albums: [],
@@ -2155,6 +2158,84 @@
       var on = (items[i].getAttribute("data-kind") || "") === state.kind;
       items[i].classList.toggle("menu__item--on", on);
     }
+    syncFoldersBtn();
+  }
+
+  // Кнопка 📁 синяя не только когда панель раскрыта, но и когда включён фильтр
+  // папки или альбома: иначе не видно, что смотришь не всё.
+  function syncFoldersBtn() {
+    document.body.classList.toggle("folders-filtered",
+      !!state.dir || state.album != null);
+  }
+
+  // ---------------------------------------------------------- пункты воронки
+  // Админ галочками отмечает, какие пункты видят обычные пользователи.
+  var FUNNEL_ALL = ["all", "photo", "video", "fav"];
+
+  function funnelCode(item) {
+    return item.getAttribute("data-kind") || "all";
+  }
+
+  /** Квадратик-галочка слева от названия — есть только у админа. */
+  function buildFunnelChecks() {
+    if (!el.kindMenu) { return; }
+    var items = el.kindMenu.querySelectorAll(".menu__item");
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].querySelector(".menu__chk")) { continue; }
+      var box = document.createElement("span");
+      box.className = "menu__chk";
+      box.setAttribute("aria-hidden", "true");
+      box.textContent = "✓";
+      box.hidden = true;
+      items[i].insertBefore(box, items[i].firstChild);
+    }
+  }
+
+  function applyFunnelKinds() {
+    if (!el.kindMenu) { return; }
+    var items = el.kindMenu.querySelectorAll(".menu__item");
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var code = funnelCode(item);
+      // «Скрытые» живут по своим правилам (только админ), настройкой не управляются
+      var managed = FUNNEL_ALL.indexOf(code) >= 0;
+      var on = managed ? state.funnelKinds.indexOf(code) >= 0 : true;
+      var box = item.querySelector(".menu__chk");
+      if (box) {
+        box.hidden = !state.isAdmin || !managed;
+        box.classList.toggle("menu__chk--on", on);
+      }
+      item.classList.toggle("menu__item--off", state.isAdmin && managed && !on);
+      if (!state.isAdmin && managed) { item.hidden = !on; }
+    }
+    // Обычному пользователю выключили то, что у него сейчас выбрано —
+    // возвращаем «всё», иначе он смотрит фильтр, которого у него нет в меню.
+    if (!state.isAdmin) {
+      var cur = state.kind || "all";
+      if (cur !== "all" && state.funnelKinds.indexOf(cur) < 0) {
+        state.kind = "";
+        syncKindSeg();
+        writeHash();
+        if (state.photos.length) { loadPhotos(true); loadTimeline(); }
+      }
+    }
+  }
+
+  function toggleFunnelKind(code) {
+    if (!state.isAdmin) { return; }
+    var before = state.funnelKinds.slice();
+    var next = before.slice();
+    var at = next.indexOf(code);
+    if (at >= 0) { next.splice(at, 1); } else { next.push(code); }
+    // Воронка без единого пункта бессмысленна — последний не выключаем
+    if (!next.length) { return; }
+    next.sort(function (a, b) { return FUNNEL_ALL.indexOf(a) - FUNNEL_ALL.indexOf(b); });
+    state.funnelKinds = next;
+    applyFunnelKinds();
+    postJson("/api/admin/settings", { funnel_kinds: next }).catch(function () {
+      state.funnelKinds = before; // не сохранилось — возвращаем как было
+      applyFunnelKinds();
+    });
   }
 
   function closeKind() {
@@ -2178,6 +2259,12 @@
     });
 
     el.kindMenu.addEventListener("click", function (e) {
+      // Галочка админа: переключает доступность пункта, меню не закрывает
+      if (e.target.closest && e.target.closest(".menu__chk")) {
+        var chkItem = e.target.closest(".menu__item");
+        if (chkItem) { toggleFunnelKind(funnelCode(chkItem)); }
+        return;
+      }
       var item = e.target.closest ? e.target.closest(".menu__item") : null;
       if (!item) { return; }
       var next = item.getAttribute("data-kind") || "";
@@ -2218,6 +2305,9 @@
       }
       syncSelBar();
     }
+    if (d.funnel_kinds && d.funnel_kinds.length) { state.funnelKinds = d.funnel_kinds; }
+    buildFunnelChecks();
+    applyFunnelKinds();
     state.searchReady = !!d.search;
     state.searchMode = d.search_mode === "button" ? "button" : "auto";
     if (d.search_delay_ms != null) { setSearchDelay(d.search_delay_ms); }

@@ -356,6 +356,9 @@ DEFAULT_SEARCH_DELAY_MS = 1200
 SEARCH_DELAY_MIN = 300
 SEARCH_DELAY_MAX = 5000
 
+# Пункты воронки. "" (всё) в настройке зовётся "all": пустую строку в CSV не запишешь.
+FUNNEL_CODES = ("all", "photo", "video", "fav")
+
 
 def get_setting(conn, key, default=None):
     row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
@@ -368,6 +371,26 @@ def set_setting(conn, key, value):
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (key, str(value)))
     conn.commit()
+
+
+def funnel_kinds(conn):
+    """Какие пункты воронки (Всё / Фото / Видео / Избранное) видят обычные
+    пользователи. Админ видит все всегда и отмечает галочками в самой воронке.
+    Пустое или битое значение = всё включено: настройка никого не должна
+    запирать без единого фильтра.
+    """
+    try:
+        raw = str(get_setting(conn, "funnel_kinds", "") or "").strip()
+    except Exception:
+        raw = ""
+    if not raw:
+        return list(FUNNEL_CODES)
+    out = []
+    for part in raw.split(","):
+        code = part.strip()
+        if code in FUNNEL_CODES and code not in out:
+            out.append(code)
+    return out or list(FUNNEL_CODES)
 
 
 def search_delay_ms(conn):
@@ -1719,11 +1742,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/me":
             with db() as conn:
                 delay = search_delay_ms(conn)
+                funnel = funnel_kinds(conn)
             self._json(200, {"user": user, "roots": user_roots(user),
                              "all_roots": ROOTS, "can_scan": user["is_admin"],
                              "search": self._search_alive(),
                              "search_mode": user.get("search_mode", "auto"),
                              "search_delay_ms": delay,
+                             "funnel_kinds": funnel,
                              "hide_documents": docs_hidden()})
         elif path == "/api/scan":
             self._json(200, dict(SCAN, total=self._total(user), roots=user_roots(user),
@@ -2001,9 +2026,36 @@ class Handler(BaseHTTPRequestHandler):
                     "hide_documents": docs_hidden(),
                     "docs_threshold": doc_threshold(),
                     "docs_flagged": self._docs_flagged(conn),
+                    "funnel_kinds": funnel_kinds(conn),
                 })
             return
         data = self._read_json() or {}
+
+        # Какие пункты воронки видят обычные пользователи. Админ отмечает
+        # галочками прямо в меню воронки, остальным список приходит в /api/me.
+        raw_funnel = data.get("funnel_kinds")
+        if raw_funnel is not None:
+            if isinstance(raw_funnel, str):
+                raw_funnel = raw_funnel.split(",")
+            if not isinstance(raw_funnel, (list, tuple)):
+                self._json(400, {"error": "funnel_kinds: нужен список"})
+                return
+            codes = []
+            for part in raw_funnel:
+                code = str(part).strip()
+                if code not in FUNNEL_CODES:
+                    self._json(400, {"error": "funnel_kinds: неизвестный пункт %r"
+                                             % code})
+                    return
+                if code not in codes:
+                    codes.append(code)
+            if not codes:
+                self._json(400, {"error": "funnel_kinds: нужен хотя бы один пункт"})
+                return
+            with db() as conn:
+                set_setting(conn, "funnel_kinds", ",".join(codes))
+            self._json(200, {"ok": True, "funnel_kinds": codes})
+            return
 
         # Порог скрытия мусора — отдельно от флагов и задержки.
         raw_thr = data.get("doc_threshold")
