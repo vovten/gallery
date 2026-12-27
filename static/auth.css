@@ -470,11 +470,14 @@ body.admin { display: block; padding: 0; }
   flex: 1 1 auto;
   min-width: 0;
   font-size: 13px;
-  color: var(--text, #e8eaf0);
+  font-weight: 600;
+  color: #eef2f9;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.kinrow--on .kinrow__name { color: #cfe0ff; }
+.kinrow__term::placeholder { color: #7f8a9d; }
 .kinrow__term {
   flex: 0 0 160px;
   padding: 7px 9px;
