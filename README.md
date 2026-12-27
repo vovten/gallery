@@ -18,6 +18,12 @@ no ORM, no build step. The frontend is vanilla JS + CSS.
 - **HEIC/HEIF** support via `pillow-heif`.
 - **Authentication** — scrypt password hashing, session cookies (HttpOnly, SameSite=Lax),
   per-user access limited to path prefixes, brute-force rate limiting.
+- **Smart search** — one box for names and descriptions. Name forms (cases,
+  diminutives, possessives) are precomputed into `name_form`, so «Вовик», «Вовы»
+  and «Вовин» all resolve to the same person. Per-user kin roles (`user_kin`) make
+  «мама», «тёща», «тесть» mean different people for different accounts. Compound
+  queries split into person + description: «день рождения Вовы» searches the
+  description among that person's photos only.
 - **Admin panel** — create users, grant/revoke folder access with a tree picker.
 - **Share links** — a public `/share/<token>` page that opens without login, with
   OpenGraph tags so messengers render a preview. TTL configurable, revocable, view counter.
