@@ -1195,3 +1195,101 @@ body.selecting .tile { cursor: pointer; }
 .albumsacl__row input { accent-color: var(--accent); flex: none; }
 .albumsacl__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .albumsacl__meta { color: var(--muted); font-size: 12px; flex: none; }
+
+/* --------------------------------- панель папок и альбомов (как в мобилке) */
+/* Одна карточка Panel с двумя разделами: сверху подборки, ниже диск.
+   Заголовки мелкие серые, кнопки — маленькие чипы, списки в две колонки,
+   свёрнуто — три строки (118 px), развёрнуто — шесть (236 px). */
+.folderbar {
+  display: flex;
+  justify-content: center;
+  padding: 8px 18px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.sidepanel {
+  width: 100%;
+  max-width: 1180px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  box-sizing: border-box;
+}
+
+.sidepanel__sec { display: flex; flex-direction: column; gap: 6px; }
+
+.sidepanel__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sidepanel__title {
+  flex: 1 1 auto;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.sidepanel__btn {
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.sidepanel__btn:hover { border-color: var(--accent); }
+.sidepanel__btn--new { color: var(--accent); }
+.sidepanel__chev { color: var(--muted); min-width: 26px; }
+.sidepanel__chev--open { color: var(--accent); }
+
+/* список — сетка в две колонки, как chunked(2) в мобилке */
+.sidepanel__list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  max-height: 118px;
+  overflow-y: auto;
+  flex-wrap: nowrap;
+  align-content: start;
+}
+.sidepanel__list--open { max-height: 236px; }
+
+/* папка: чип на всю ширину колонки */
+.sidepanel__list .folder,
+.sidepanel__list .albumrow {
+  display: flex;
+  align-items: center;
+  max-width: none;
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  padding: 0;
+}
+.sidepanel__list .folder { padding: 6px 9px; gap: 6px; font-size: 12.5px; }
+.sidepanel__list .folder:hover,
+.sidepanel__list .albumrow:hover { border-color: var(--accent); }
+.sidepanel__list .albumrow__open {
+  flex: 1 1 auto;
+  width: 100%;
+  gap: 6px;
+  padding: 6px 9px;
+  font-size: 12.5px;
+}
+.sidepanel__list .albumrow__name { max-width: none; }
+
+@media (max-width: 720px) {
+  .folderbar { padding: 7px 12px; }
+  .sidepanel__list { grid-template-columns: 1fr; }
+}

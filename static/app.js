@@ -68,8 +68,12 @@
     adminBox: document.getElementById("adminBox"),
     logout: document.getElementById("logout"),
     foldersToggle: document.getElementById("foldersToggle"),
+    foldersTitle: document.getElementById("foldersTitle"),
+    foldersChev: document.getElementById("foldersChev"),
     // полка альбомов
     albumsBox: document.getElementById("albumsBox"),
+    albumsTitle: document.getElementById("albumsTitle"),
+    albumsChev: document.getElementById("albumsChev"),
     valbums: document.getElementById("valbums"),
     albumNew: document.getElementById("albumNew"),
     albumDlg: document.getElementById("albumDlg"),
@@ -158,6 +162,21 @@
     setFoldersCollapsed(!document.body.classList.contains("folders-collapsed"), true);
   }
 
+  /**
+   * ⌄/⌃ у раздела: свёрнуто — три строки (118 px), развёрнуто — шесть (236 px).
+   * Список не прячется, а именно ограничивается по высоте — как в мобилке.
+   */
+  function bindPanelChev(btn, list, titleOpen, titleClose) {
+    if (!btn || !list) { return; }
+    btn.addEventListener("click", function () {
+      var open = list.classList.toggle("sidepanel__list--open");
+      btn.classList.toggle("sidepanel__chev--open", open);
+      btn.textContent = open ? "⌃" : "⌄";
+      btn.title = open ? titleClose : titleOpen;
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+  }
+
   function initFoldersBar() {
     var saved = null;
     try { saved = localStorage.getItem(FOLDERS_KEY); } catch (e) {}
@@ -167,6 +186,10 @@
     if (el.foldersToggle) {
       el.foldersToggle.addEventListener("click", toggleFolders);
     }
+
+    // разделы внутри панели сворачиваются каждый сам по себе — как в мобилке
+    bindPanelChev(el.albumsChev, el.valbums, "Развернуть альбомы", "Свернуть альбомы");
+    bindPanelChev(el.foldersChev, el.folders, "Развернуть папки", "Свернуть папки");
 
     document.addEventListener("keydown", function (e) {
       if (e.key === "b" && (e.ctrlKey || e.metaKey) && !e.altKey) {
@@ -242,6 +265,10 @@
   /* ------------------------------------------------------------- folders */
   function renderFolders(data) {
     el.folders.textContent = "";
+    var total = (data.folders || []).length;
+    if (el.foldersTitle) {
+      el.foldersTitle.textContent = "Папки" + (total ? " · " + total : "");
+    }
     if (state.dir) {
       el.folders.appendChild(makeFolder({
         name: "← Наверх",
@@ -350,6 +377,10 @@
   function renderAlbums() {
     if (!el.valbums) { return; }
     el.valbums.textContent = "";
+    if (el.albumsTitle) {
+      el.albumsTitle.textContent = "Альбомы" +
+        (state.albums.length ? " · " + state.albums.length : "");
+    }
     state.albums.forEach(function (a) {
       var row = document.createElement("div");
       row.className = "albumrow" + (state.album === a.id ? " albumrow--active" : "");
@@ -393,7 +424,7 @@
     if (!state.albums.length) {
       var empty = document.createElement("span");
       empty.className = "albumrow__count";
-      empty.textContent = "пока нет";
+      empty.textContent = "Подборок пока нет — выделите фото и нажмите «В альбом»";
       el.valbums.appendChild(empty);
     }
   }

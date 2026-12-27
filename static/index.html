@@ -153,18 +153,29 @@
     </div>
   </header>
 
-  <!-- папки: строка появляется только когда их раскрыли кнопкой 📁 сверху -->
+  <!-- папки и альбомы: одна панель, как в мобилке — сверху подборки, ниже диск -->
   <div class="folderbar" id="folderbar">
-    <nav class="folderbar__list" id="folders"></nav>
-    <!-- Альбомы: отдельная полка рядом с папками. Папки — это диск,
-         альбомы — это подборки, и мешать их в один список нельзя. -->
-    <div class="albums" id="albumsBox">
-      <div class="albums__head">
-        <span class="albums__title">Альбомы</span>
-        <button class="albums__new" id="albumNew" type="button" title="Новый альбом"
-                aria-label="Новый альбом">+</button>
-      </div>
-      <nav class="folderbar__list albums__list" id="valbums"></nav>
+    <div class="sidepanel">
+      <!-- Альбомы — подборки, папки — диск: разделы стоят друг под другом,
+           у каждого своё сворачивание на три/шесть строк. -->
+      <section class="sidepanel__sec" id="albumsBox">
+        <div class="sidepanel__head">
+          <span class="sidepanel__title" id="albumsTitle">Альбомы</span>
+          <button class="sidepanel__btn sidepanel__btn--new" id="albumNew" type="button"
+                  title="Новый альбом" aria-label="Новый альбом">+ Новый</button>
+          <button class="sidepanel__btn sidepanel__chev" id="albumsChev" type="button"
+                  title="Развернуть альбомы" aria-expanded="false">⌄</button>
+        </div>
+        <nav class="sidepanel__list" id="valbums"></nav>
+      </section>
+      <section class="sidepanel__sec">
+        <div class="sidepanel__head">
+          <span class="sidepanel__title" id="foldersTitle">Папки</span>
+          <button class="sidepanel__btn sidepanel__chev" id="foldersChev" type="button"
+                  title="Развернуть папки" aria-expanded="false">⌄</button>
+        </div>
+        <nav class="sidepanel__list" id="folders"></nav>
+      </section>
     </div>
   </div>
 
