@@ -340,6 +340,7 @@ body.admin { display: block; padding: 0; }
   border-radius: 10px;
   background: var(--panel, #14161c);
   min-width: 0;
+  position: relative;
 }
 .facecard--named { border-color: var(--accent); }
 .facecard__img {
@@ -356,6 +357,48 @@ body.admin { display: block; padding: 0; }
 .facecard__row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .facecard__cnt { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .btn--mini { padding: 4px 9px; font-size: 12px; }
+
+/* -------------------------------------------------- слияние кластеров --- */
+/* Режим выбора людей: кружок на обложке, поле имени не ловит клики. */
+.faces--picking .facecard { cursor: pointer; }
+.faces--picking .facecard__name,
+.faces--picking .facecard__row button { pointer-events: none; opacity: 0.55; }
+.facecard__pick {
+  display: none;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: rgba(0, 0, 0, 0.4);
+  color: #fff;
+  font-size: 13px;
+  line-height: 16px;
+  text-align: center;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.faces--picking .facecard__pick { display: block; }
+.facecard--picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+.facecard--picked .facecard__pick { background: var(--accent); border-color: var(--accent); }
+.facecard--picked .facecard__pick::after { content: "✓"; }
+.faces__pick {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  background: var(--bg, #0b0d11);
+  z-index: 5;
+}
+.faces__pick[hidden] { display: none !important; }
+.faces__pickcnt { font-size: 13px; color: var(--text); }
+.faces__picksp { flex: 1 1 auto; }
 
 /* Разметка мусора: сетка мельче, карточки — только картинка + две кнопки. */
 .faces__grid--trash { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); }

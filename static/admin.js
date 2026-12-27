@@ -22,6 +22,11 @@
     facesHint: document.getElementById("facesHint"),
     facesGrid: document.getElementById("facesGrid"),
     facesMore: document.getElementById("facesMore"),
+    facesPick: document.getElementById("facesPick"),
+    facesPickCnt: document.getElementById("facesPickCnt"),
+    facesPickAll: document.getElementById("facesPickAll"),
+    facesMerge: document.getElementById("facesMerge"),
+    facesPickCancel: document.getElementById("facesPickCancel"),
     trashBtn: document.getElementById("trashBtn"),
     trashPane: document.getElementById("trashpane"),
     trashStat: document.getElementById("trashStat"),
@@ -45,6 +50,10 @@
     facesOffset: 0,
     facesLoaded: [],
     facesFilter: "",
+    // выбор кластеров для слияния — как выбор фото на главном экране
+    facesPicking: false,
+    facesPicked: [],
+    facesMergeBusy: false,
     trash: false,        // открыта панель «Мусор и документы»
     trashOffset: 0,
     trashLoaded: [],
@@ -210,6 +219,7 @@
       state.facesOffset += (d.clusters || []).length;
       el.facesMore.hidden = state.facesOffset >= d.total;
       applyFacesFilter();
+      facesPickSync();
     }).catch(function (e) {
       el.facesHint.textContent = "Ошибка: " + e.message;
     });
@@ -220,6 +230,60 @@
     Array.prototype.forEach.call(el.facesGrid.children, function (card) {
       var nm = (card.getAttribute("data-name") || "").toLowerCase();
       card.hidden = !!q && nm.indexOf(q) < 0;
+    });
+  }
+
+  /* ---------------------------------------- слияние кластеров (выбор) ---
+   * Жест тот же, что на главном экране: долгое нажатие включает режим,
+   * дальше клик по карточке ставит/снимает галочку. */
+  function facesPickSync() {
+    var n = state.facesPicked.length;
+    el.facesPick.hidden = !state.facesPicking;
+    el.facesPickCnt.textContent = "выбрано: " + n;
+    el.facesMerge.disabled = n < 2 || state.facesMergeBusy;
+    el.facesPickAll.textContent = n > 0 && n === el.facesGrid.children.length
+      ? "Снять все" : "Все";
+    el.facesPane.classList.toggle("faces--picking", state.facesPicking);
+    Array.prototype.forEach.call(el.facesGrid.children, function (card) {
+      var id = parseInt(card.getAttribute("data-id"), 10);
+      card.classList.toggle("facecard--picked",
+        state.facesPicking && state.facesPicked.indexOf(id) >= 0);
+    });
+  }
+
+  function facesPickStart(id) {
+    state.facesPicking = true;
+    if (state.facesPicked.indexOf(id) < 0) { state.facesPicked.push(id); }
+    facesPickSync();
+  }
+
+  function facesPickToggle(id) {
+    var i = state.facesPicked.indexOf(id);
+    if (i >= 0) { state.facesPicked.splice(i, 1); }
+    else { state.facesPicked.push(id); }
+    facesPickSync();
+  }
+
+  function facesPickEnd() {
+    state.facesPicking = false;
+    state.facesPicked = [];
+    facesPickSync();
+  }
+
+  function mergeFaces() {
+    if (state.facesPicked.length < 2 || state.facesMergeBusy) { return; }
+    state.facesMergeBusy = true;
+    facesPickSync();
+    post("/api/admin/faces/merge", { ids: state.facesPicked.slice() }).then(function (d) {
+      state.facesMergeBusy = false;
+      state.facesPicking = false;
+      state.facesPicked = [];
+      toast("Объединено: " + d.merged + ", фото теперь: " + d.size);
+      loadFaces(true);
+    }).catch(function (e) {
+      state.facesMergeBusy = false;
+      facesPickSync();
+      toast("Ошибка: " + e.message, "err");
     });
   }
 
@@ -307,12 +371,40 @@
     });
 
     card.addEventListener("click", function (ev) {
+      if (state.facesPicking) {
+        ev.preventDefault();
+        facesPickToggle(c.id);
+        return;
+      }
       if (ev.target === img) {
         window.open("/img/full/" + c.photo_id, "_blank", "noopener");
       }
     });
     img.style.cursor = "pointer";
     img.title = "Открыть это фото";
+
+    // кружок выбора и долгое нажатие — только для слияния кластеров
+    var pick = document.createElement("span");
+    pick.className = "facecard__pick";
+    card.appendChild(pick);
+    var pressTimer = null;
+    card.addEventListener("pointerdown", function (ev) {
+      if (state.facesPicking) { return; }
+      var t = ev.target;
+      if (t && t.closest && t.closest("input,button")) { return; }
+      pressTimer = setTimeout(function () {
+        pressTimer = null;
+        facesPickStart(c.id);
+      }, 450);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach(function (name) {
+      card.addEventListener(name, function () {
+        if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+      });
+    });
+    card.addEventListener("contextmenu", function (ev) {
+      if (state.facesPicking) { ev.preventDefault(); }
+    });
 
     if (c.name) { card.classList.add("facecard--named"); }
     return card;
@@ -506,6 +598,24 @@
   });
 
   el.facesMore.addEventListener("click", function () { loadFaces(false); });
+
+  el.facesPickAll.addEventListener("click", function () {
+    var ids = [];
+    Array.prototype.forEach.call(el.facesGrid.children, function (card) {
+      if (card.hidden) { return; }
+      var id = parseInt(card.getAttribute("data-id"), 10);
+      if (id) { ids.push(id); }
+    });
+    state.facesPicked = state.facesPicked.length === ids.length ? [] : ids;
+    facesPickSync();
+  });
+  el.facesMerge.addEventListener("click", mergeFaces);
+  el.facesPickCancel.addEventListener("click", facesPickEnd);
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Escape" || !state.facesPicking) { return; }
+    ev.stopPropagation();
+    facesPickEnd();
+  });
 
   el.facesMin.addEventListener("change", function () { loadFaces(true); });
   el.facesUnnamed.addEventListener("change", function () { loadFaces(true); });

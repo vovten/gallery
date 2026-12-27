@@ -2484,38 +2484,98 @@ class Handler(BaseHTTPRequestHandler):
                          "aliases": [a for a, _ in aliases]})
 
     def _admin_face_merge(self, user):
-        """Слить кластеры: все лица src переходят в dst, имя берётся у dst."""
+        """Слить несколько кластеров лиц в один.
+
+        Принимает `ids: [1, 2, 3]` и необязательный `target` — кто останется.
+        Без target главным становится именованный (самый крупный из именованных),
+        иначе самый крупный вообще. Имена остальных переезжают псевдонимами,
+        лица переносятся без дублей, лишние кластеры удаляются.
+        Старый формат {from, into} тоже принимается.
+        """
         data = self._read_json() or {}
+        raw = data.get("ids")
+        if raw is None and data.get("from") is not None and data.get("into") is not None:
+            raw = [data.get("from"), data.get("into")]
+        if not isinstance(raw, list):
+            self._json(400, {"error": "ids: нужен список кластеров"})
+            return
         try:
-            src = int(data.get("from"))
-            dst = int(data.get("into"))
+            ids = sorted({int(v) for v in raw})
         except (TypeError, ValueError):
-            self._json(400, {"error": "from и into: нужны числа"})
+            self._json(400, {"error": "ids: нужны числа"})
             return
-        if src == dst:
-            self._json(400, {"error": "нельзя слить кластер с самим собой"})
+        if len(ids) < 2:
+            self._json(400, {"error": "нужно минимум два кластера"})
             return
+        if len(ids) > 50:
+            self._json(400, {"error": "не больше 50 кластеров за раз"})
+            return
+        try:
+            target = data.get("target")
+            target = int(target) if target is not None else None
+        except (TypeError, ValueError):
+            self._json(400, {"error": "target: нужно число"})
+            return
+        if target is not None and target not in ids:
+            self._json(400, {"error": "target должен быть среди ids"})
+            return
+
+        marks = ",".join("?" * len(ids))
         with db() as conn:
-            ids = {r[0] for r in conn.execute(
-                "SELECT id FROM face_cluster WHERE id IN (?, ?)", (src, dst))}
-            if len(ids) != 2:
+            rows = conn.execute(
+                "SELECT id, size, name FROM face_cluster WHERE id IN (" + marks + ")",
+                ids).fetchall()
+            if len(rows) != len(ids):
                 self._json(404, {"error": "кластер не найден"})
                 return
-            conn.execute("UPDATE face_member SET cluster_id = ? WHERE cluster_id = ?",
-                         (dst, src))
+            by_id = {r["id"]: r for r in rows}
+            if target is None:
+                named = [r for r in rows if (r["name"] or "").strip()]
+                pool = named or rows
+                target = max(pool, key=lambda r: r["size"] or 0)["id"]
+
+            # Целевой без имени, а у кого-то имя есть — берём имя, иначе
+            # при слиянии «безымянный + Ксюша» человек потерял бы имя.
+            t_name = (by_id[target]["name"] or "").strip()
+            if not t_name:
+                named = [r for r in rows if (r["name"] or "").strip()]
+                if named:
+                    best = max(named, key=lambda r: r["size"] or 0)
+                    conn.execute("UPDATE face_cluster SET name = ? WHERE id = ?",
+                                 (best["name"], target))
+
+            srcs = [i for i in ids if i != target]
+            smarks = ",".join("?" * len(srcs))
+
+            # Лица: фото, уже привязанные к целевому, не дублируем — иначе
+            # счётчик размера и выдачи по имени начнут врать.
+            have = {r[0] for r in conn.execute(
+                "SELECT photo_id FROM face_member WHERE cluster_id = ?", (target,))}
+            if have:
+                conn.executemany(
+                    "DELETE FROM face_member WHERE cluster_id IN (" + smarks +
+                    ") AND photo_id = ?",
+                    [tuple(srcs) + (pid,) for pid in have])
+            conn.execute(
+                "UPDATE face_member SET cluster_id = ? WHERE cluster_id IN (" + smarks + ")",
+                [target] + srcs)
+
+            # Псевдонимы переезжают вместе с лицами, иначе поиск по имени
+            # молча перестанет их находить.
+            for src in srcs:
+                conn.execute("UPDATE OR IGNORE face_alias SET cluster_id = ?"
+                             " WHERE cluster_id = ?", (target, src))
+                conn.execute("DELETE FROM face_alias WHERE cluster_id = ?", (src,))
+
             size = conn.execute("SELECT COUNT(*) FROM face_member WHERE cluster_id = ?",
-                                (dst,)).fetchone()[0]
-            conn.execute("UPDATE face_cluster SET size = ? WHERE id = ?", (size, dst))
-            conn.execute("DELETE FROM face_cluster WHERE id = ?", (src,))
-            # Псевдонимы переносим вместе с лицами, иначе они повиснут на
-            # удалённом кластере и поиск по ним молча перестанет работать.
-            conn.execute("UPDATE OR IGNORE face_alias SET cluster_id = ? "
-                         "WHERE cluster_id = ?", (dst, src))
-            conn.execute("DELETE FROM face_alias WHERE cluster_id = ?", (src,))
+                                (target,)).fetchone()[0]
+            conn.execute("UPDATE face_cluster SET size = ? WHERE id = ?", (size, target))
+            conn.executemany("DELETE FROM face_cluster WHERE id = ?", [(i,) for i in srcs])
             conn.commit()
             name = conn.execute("SELECT name FROM face_cluster WHERE id = ?",
-                                (dst,)).fetchone()[0]
-        self._json(200, {"ok": True, "id": dst, "size": size, "name": name or ""})
+                                (target,)).fetchone()[0]
+        self._json(200, {"ok": True, "id": target, "size": size,
+                         "name": name or "", "merged": len(srcs)})
 
     def _admin_users(self, path, self_user):
         data = self._read_json() or {}
