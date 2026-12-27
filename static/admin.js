@@ -1354,10 +1354,11 @@
     kinCount.className = "roottree__count";
     kinTools.appendChild(kinCount);
 
+    // Статус пустой до первой правки: подсказка «изменения сохраняются сами»
+    // внизу карточки только мешала читать.
     var kinStatus = document.createElement("span");
     kinStatus.className = "roottree__count";
     kinStatus.style.marginLeft = "10px";
-    kinStatus.textContent = "изменения сохраняются сами";
     kinTools.appendChild(kinStatus);
 
     // Сохраняем сами, через 900 мс после последней правки: кнопка тут только мешает.
