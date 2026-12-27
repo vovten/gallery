@@ -2503,7 +2503,61 @@
     });
   }
 
+  /* Первый вход с временным паролем: сервер не отдаёт ничего, пока свой не задан,
+     поэтому показываем непроходимый экран поверх галереи. */
+  function showPwdGate() {
+    var gate = document.getElementById("pwdGate");
+    if (!gate) { return; }
+    gate.hidden = false;
+    document.body.classList.add("no-scroll");
+    var form = document.getElementById("pwdForm");
+    var err = document.getElementById("pwdErr");
+    var btn = document.getElementById("pwdSend");
+
+    function fail(text) {
+      err.textContent = text;
+      err.hidden = false;
+      btn.disabled = false;
+    }
+
+    document.getElementById("pwdQuit").addEventListener("click", function () {
+      fetch("/api/logout", { method: "POST", credentials: "same-origin" })
+        .catch(function () { /* всё равно уходим на вход */ })
+        .then(function () { location.href = "/login"; });
+    });
+
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      err.hidden = true;
+      var oldPwd = document.getElementById("pwdOld").value;
+      var one = document.getElementById("pwdNew").value;
+      var two = document.getElementById("pwdNew2").value;
+      if (one.length < 6) { fail("Новый пароль: минимум 6 символов"); return; }
+      if (one !== two) { fail("Пароли не совпадают"); return; }
+      if (one === oldPwd) { fail("Новый пароль должен отличаться от временного"); return; }
+      btn.disabled = true;
+      fetch("/api/password", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({ old: oldPwd, new: one })
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          if (!r.ok || !d.ok) {
+            fail(d.error || ("Не получилось: HTTP " + r.status));
+            return;
+          }
+          // Новая сессия уже в куке — просто перечитываем страницу.
+          location.reload();
+        });
+      }).catch(function () { fail("Нет связи с сервером"); });
+    });
+
+    setTimeout(function () { document.getElementById("pwdOld").focus(); }, 50);
+  }
+
   api("/api/me").then(function (d) {
+    if (d.must_change) { showPwdGate(); }
     if (d.user) {
       el.whoami.textContent = d.user.username;
       if (d.user.is_admin) {

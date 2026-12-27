@@ -359,6 +359,32 @@
     </div>
   </div>
 
+  <!-- Первый вход с временным паролем: пока свой не задан, галерея закрыта. -->
+  <div class="pwgate" id="pwdGate" hidden>
+    <form class="pwgate__card" id="pwdForm" autocomplete="off">
+      <h2 class="pwgate__title">Смените пароль</h2>
+      <p class="pwgate__hint">Вам выдан временный пароль. Придумайте свой — без этого
+        в галерею не пустят.</p>
+      <label class="pwgate__label">Текущий пароль
+        <input class="pwgate__input" id="pwdOld" type="password"
+               autocomplete="current-password" required>
+      </label>
+      <label class="pwgate__label">Новый пароль
+        <input class="pwgate__input" id="pwdNew" type="password"
+               autocomplete="new-password" minlength="6" required>
+      </label>
+      <label class="pwgate__label">Новый пароль ещё раз
+        <input class="pwgate__input" id="pwdNew2" type="password"
+               autocomplete="new-password" minlength="6" required>
+      </label>
+      <div class="pwgate__err" id="pwdErr" hidden></div>
+      <div class="pwgate__row">
+        <button class="btn btn--primary" id="pwdSend" type="submit">Сменить пароль</button>
+        <button class="btn btn--ghost" id="pwdQuit" type="button">Выйти</button>
+      </div>
+    </form>
+  </div>
+
   <script src="/app.js"></script>
 </body>
 </html>

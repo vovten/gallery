@@ -31,6 +31,19 @@ def hash_password(password):
                                       salt.hex(), dk.hex())
 
 
+# Временный пароль диктуют голосом и переписывают с экрана, поэтому без
+# похожих символов: без 0/O, 1/l/I.
+PWD_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def gen_password(length=10):
+    """Случайный пароль с буквами и цифрами: «k7Rt-mQ2»-подобный, без дефисов."""
+    while True:
+        pwd = "".join(secrets.choice(PWD_ALPHABET) for _ in range(length))
+        if any(c.isdigit() for c in pwd) and any(c.isalpha() for c in pwd):
+            return pwd
+
+
 def verify_password(password, stored):
     try:
         algo, n, r, p, salt_hex, hash_hex = (stored or "").split("$")
@@ -97,6 +110,9 @@ def init_auth(conn):
     # пользователей хочется видеть «Владимир».
     if "full_name" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN full_name TEXT NOT NULL DEFAULT ''")
+    # 1 — пароль временный: выдан админом при создании, при входе надо сменить.
+    if "must_change" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0")
     conn.commit()
 
 
@@ -112,6 +128,7 @@ def _row_to_user(row, roots, deny=()):
         "search_mode": (row["search_mode"] if "search_mode" in keys else "auto") or "auto",
         "albums_only": bool(row["albums_only"]) if "albums_only" in keys else False,
         "full_name": ((row["full_name"] if "full_name" in keys else "") or ""),
+        "must_change": bool(row["must_change"]) if "must_change" in keys else False,
         "roots": list(roots),
         "deny": list(deny),
     }
@@ -154,7 +171,7 @@ def count_users(conn):
 
 
 def create_user(conn, username, password, is_admin=False, albums_only=False,
-                full_name=""):
+                full_name="", must_change=False):
     username = (username or "").strip()
     if not (2 <= len(username) <= 32):
         raise ValueError("Имя пользователя: от 2 до 32 символов")
@@ -163,10 +180,10 @@ def create_user(conn, username, password, is_admin=False, albums_only=False,
     try:
         cur = conn.execute(
             "INSERT INTO users (username, pass_hash, is_admin, albums_only,"
-            " full_name, created_at) VALUES (?,?,?,?,?,?)",
+            " full_name, must_change, created_at) VALUES (?,?,?,?,?,?,?)",
             (username, hash_password(password), 1 if is_admin else 0,
              1 if albums_only else 0, " ".join(str(full_name or "").split())[:64],
-             time.time()),
+             1 if must_change else 0, time.time()),
         )
         conn.commit()
     except sqlite3.IntegrityError:
@@ -175,7 +192,8 @@ def create_user(conn, username, password, is_admin=False, albums_only=False,
 
 
 def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
-                search_mode=None, albums_only=None, full_name=None):
+                search_mode=None, albums_only=None, full_name=None,
+                must_change=None):
     if password is not None:
         if len(password) < 6:
             raise ValueError("Пароль: минимум 6 символов")
@@ -200,6 +218,9 @@ def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
     if full_name is not None:
         conn.execute("UPDATE users SET full_name = ? WHERE id = ?",
                      (" ".join(str(full_name).split())[:64], user_id))
+    if must_change is not None:
+        conn.execute("UPDATE users SET must_change = ? WHERE id = ?",
+                     (1 if must_change else 0, user_id))
     conn.commit()
 
 

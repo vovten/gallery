@@ -91,6 +91,27 @@
     return String(s == null ? "" : s);
   }
 
+  /* В буфер обмена: clipboard API требует https/localhost, поэтому запасной путь
+     через скрытую textarea — галерея живёт на http, и это обычный случай. */
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(function () { fallbackCopy(text); });
+      return;
+    }
+    fallbackCopy(text);
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch (e) { /* молча: не вышло — не беда */ }
+    document.body.removeChild(ta);
+  }
+
   function toast(text, kind) {
     state.notice = { text: text, kind: kind || "ok" };
     render();
@@ -696,6 +717,13 @@
         adm.textContent = "админ";
         b.appendChild(adm);
       }
+      if (u.must_change) {
+        var tmp = document.createElement("span");
+        tmp.className = "badge";
+        tmp.textContent = "временный пароль";
+        tmp.title = "Ещё не сменил пароль, выданный при создании";
+        b.appendChild(tmp);
+      }
       if (u.disabled) {
         var off = document.createElement("span");
         off.className = "badge badge--off";
@@ -801,7 +829,21 @@
     if (state.notice) {
       var n = document.createElement("div");
       n.className = "notice notice--" + (state.notice.kind === "err" ? "err" : "ok");
-      n.textContent = state.notice.text;
+      var ntx = document.createElement("span");
+      ntx.textContent = state.notice.text;
+      n.appendChild(ntx);
+      // Временный пароль показывается один раз — даём сохранить его в буфер.
+      if (state.notice.copy) {
+        var copy = document.createElement("button");
+        copy.type = "button";
+        copy.className = "btn btn--mini notice__copy";
+        copy.textContent = "Скопировать";
+        copy.addEventListener("click", function () {
+          copyText(state.notice ? state.notice.copy : "");
+          copy.textContent = "Скопировано";
+        });
+        n.appendChild(copy);
+      }
       el.editor.appendChild(n);
     }
 
@@ -826,7 +868,7 @@
     panel.innerHTML = "<h2 class=\"panel__title\">Новый пользователь</h2>";
 
     var username = textInput("", "text", "например, ksusha");
-    var password = textInput("", "password", "минимум 6 символов");
+    var password = textInput("", "password", "пусто — сгенерирую сам");
     var isAdmin = document.createElement("input");
     isAdmin.type = "checkbox";
 
@@ -847,7 +889,9 @@
 
     var hint = document.createElement("p");
     hint.className = "panel__hint";
-    hint.textContent = "Каталоги можно будет выдать сразу после создания.";
+    hint.textContent = "Пароль можно не придумывать: если оставить поле пустым, "
+      + "сервер сгенерирует временный и покажет его один раз. При первом входе "
+      + "человек обязан сменить его на свой.";
     panel.appendChild(hint);
 
     var actions = document.createElement("div");
@@ -886,7 +930,20 @@
           state.open = {};
           loadTree("");
         }
-        toast("Пользователь создан");
+        if (d.created_password) {
+          state.notice = {
+            kind: "ok",
+            copy: d.created_password,
+            text: "Пользователь " + d.users.filter(function (x) {
+              return x.id === state.selected;
+            }).map(function (x) { return x.username; }).join("")
+              + " создан. Временный пароль: " + d.created_password
+              + ". Передайте его человеку — при первом входе он сменит его сам."
+          };
+          render();
+        } else {
+          toast("Пользователь создан");
+        }
       }).catch(function (e) {
         save.disabled = false;
         toast(e.message, "err");

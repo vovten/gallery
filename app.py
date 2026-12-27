@@ -2035,6 +2035,8 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         user = self._current_user()
+        if self._must_change_block(path, user):
+            return
         if user is None:
             if path.startswith("/api/"):
                 self._deny(401)
@@ -2054,6 +2056,7 @@ class Handler(BaseHTTPRequestHandler):
                 funnel = funnel_kinds(conn)
             self._json(200, {"user": user, "roots": user_roots(user),
                              "all_roots": ROOTS, "can_scan": user["is_admin"],
+                             "must_change": bool(user.get("must_change")),
                              "search": self._search_alive(),
                              "search_mode": user.get("search_mode", "auto"),
                              "search_delay_ms": delay,
@@ -2155,6 +2158,8 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         user = self._current_user()
+        if self._must_change_block(path, user):
+            return
         if user is None:
             self._deny(401)
             return
@@ -2251,6 +2256,20 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    # Первый вход с временным паролем: из API доступно только «своё» — посмотреть
+    # себя и сменить пароль. Всё остальное — 403, чтобы человек не гулял по чужой
+    # галерее на пароле, который выдан при создании.
+    MUST_CHANGE_ALLOWED = ("/api/me", "/api/password", "/api/logout")
+
+    def _must_change_block(self, path, user):
+        if not user or not user.get("must_change"):
+            return False
+        if path in self.MUST_CHANGE_ALLOWED or not path.startswith("/api/"):
+            return False
+        self._json(403, {"error": "Сначала смените пароль",
+                         "must_change": True})
+        return True
+
     def _login(self):
         data = self._read_json() or {}
         username = (data.get("username") or "").strip()
@@ -2290,6 +2309,7 @@ class Handler(BaseHTTPRequestHandler):
                 ip=ip)
             payload = {"user": user, "roots": user_roots(user), "all_roots": ROOTS,
                        "can_scan": user["is_admin"],
+                       "must_change": bool(user.get("must_change")),
                        # нативному клиенту кука неудобна — отдаём сам токен
                        "token": token, "expires_in": ttl}
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -2327,12 +2347,15 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self._json(400, {"error": str(exc)})
                 return
+            # Пароль сменился — временный больше не нужен.
+            auth.update_user(conn, user["id"], must_change=False)
             # сессии сброшены — выдаём новую, чтобы текущий браузер не вылетел
             token, ttl = auth.create_session(
                 conn, user["id"], remember=True,
                 ua=self.headers.get("User-Agent", ""),
                 ip=self._client_ip())
-        body = json.dumps({"ok": True}, ensure_ascii=False).encode("utf-8")
+        body = json.dumps({"ok": True, "token": token, "expires_in": ttl},
+                          ensure_ascii=False).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -3109,14 +3132,25 @@ class Handler(BaseHTTPRequestHandler):
     def _admin_users(self, path, self_user):
         data = self._read_json() or {}
         action = data.get("action") or ""
+        # Живут только в ветке create, но читаются после try — объявляем заранее,
+        # иначе «delete» падал с NameError и рвал соединение.
+        generated = ""
+        created_username = ""
         with db() as conn:
             try:
                 if action == "create":
+                    # Пароль на руки не выдаём: генерируем сами и показываем
+                    # админу один раз. Типографский пароль — тоже временный.
+                    pwd = (data.get("password") or "").strip()
+                    if not pwd:
+                        pwd = auth.gen_password()
+                        generated = pwd
                     user = auth.create_user(conn, data.get("username"),
-                                            data.get("password"),
+                                            pwd,
                                             bool(data.get("is_admin")),
                                             bool(data.get("albums_only")),
-                                            data.get("full_name") or "")
+                                            data.get("full_name") or "",
+                                            must_change=True)
                     roots = [r for r in (data.get("roots") or [])
                              if valid_root_path(r)]
                     auth.set_roots(conn, user["id"], roots)
@@ -3128,6 +3162,7 @@ class Handler(BaseHTTPRequestHandler):
                                          search_mode=data.get("search_mode"))
                     if data.get("kin") is not None:
                         self._set_kin(conn, user["id"], data.get("kin"))
+                    created_username = user["username"]
                 elif action == "update":
                     uid = int(data.get("id") or 0)
                     target = auth.get_user(conn, uid)
@@ -3172,7 +3207,13 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, sqlite3.Error) as exc:
                 self._json(400, {"error": str(exc)})
                 return
-        self._json(200, {"users": users, "all_roots": ROOTS})
+        out = {"users": users, "all_roots": ROOTS}
+        if generated:
+            # Один раз и только в ответе на создание: пароль нужен, чтобы
+            # передать его человеку. В списке пользователей его нет.
+            out["created_password"] = generated
+            out["created_username"] = created_username
+        self._json(200, out)
 
     # ---- implementations
     def _total(self, user=None):

@@ -537,3 +537,6 @@ body.admin { display: block; padding: 0; }
   border-radius: 8px;
 }
 
+
+/* Кнопка «Скопировать» внутри плашки с временным паролем */
+.notice__copy { margin-left: 10px; vertical-align: middle; }
