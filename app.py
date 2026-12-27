@@ -367,16 +367,38 @@ def init_db():
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_name_form_fold ON name_form(form_fold)")
         # Родня на пользователя: «мама» у Вовы — Галя, у Ксюши — Баба Ната.
-        # Термин личный, поэтому ключ — пара (пользователь, термин).
+        # Ключ — тройка (пользователь, термин, человек): одно и то же слово
+        # бывает у двух людей сразу — два брата, две бабушки. С прежним ключом
+        # (пользователь, термин) второй молча затирал первого, и в редакторе
+        # это выглядело как «ввожу роль, а она исчезает».
         conn.execute(
             """CREATE TABLE IF NOT EXISTS user_kin (
                    user_id INTEGER NOT NULL,
                    term TEXT NOT NULL,
                    term_fold TEXT NOT NULL,
                    cluster_id INTEGER NOT NULL,
-                   PRIMARY KEY (user_id, term_fold)
+                   PRIMARY KEY (user_id, term_fold, cluster_id)
                )"""
         )
+        # Старая база: ключ без cluster_id. Перекладываем и меняем схему.
+        pk_cols = [r[1] for r in conn.execute("PRAGMA table_info(user_kin)")
+                   if r[5]]
+        if "cluster_id" not in pk_cols:
+            conn.execute("ALTER TABLE user_kin RENAME TO user_kin_old")
+            conn.execute(
+                """CREATE TABLE user_kin (
+                       user_id INTEGER NOT NULL,
+                       term TEXT NOT NULL,
+                       term_fold TEXT NOT NULL,
+                       cluster_id INTEGER NOT NULL,
+                       PRIMARY KEY (user_id, term_fold, cluster_id)
+                   )"""
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO user_kin(user_id, term, term_fold, cluster_id)"
+                " SELECT user_id, term, term_fold, cluster_id FROM user_kin_old"
+            )
+            conn.execute("DROP TABLE user_kin_old")
         # Разовое заполнение для имён, заданных до появления псевдонимов.
         have = conn.execute("SELECT COUNT(*) FROM face_alias").fetchone()[0]
         if not have:
@@ -3232,6 +3254,9 @@ class Handler(BaseHTTPRequestHandler):
         """
         conn.execute("DELETE FROM user_kin WHERE user_id = ?", (user_id,))
         seen = set()
+        # Что не приняли и почему — вернём в ответе, иначе в редакторе слово
+        # просто исчезает и выглядит как «не сохранилось».
+        dropped = []
         for it in items or []:
             if not isinstance(it, dict):
                 continue
@@ -3241,17 +3266,26 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             if conn.execute("SELECT 1 FROM face_cluster WHERE id = ?",
                             (cid,)).fetchone() is None:
+                dropped.append(str(it.get("term") or "") + " (человек не найден)")
                 continue
             raw = str(it.get("term") or "")
             for piece in re.split(r"\s*[,;/]\s*", raw):
                 term = " ".join(piece.split())
                 key = fold(term)
-                if not key or len(key) > 30 or key in seen:
+                # Одно слово разным людям — законно: два брата, две бабушки.
+                # Отбрасываем только точный повтор пары «слово + человек».
+                if not key:
                     continue
-                seen.add(key)
+                if len(key) > 30:
+                    dropped.append(term + " (слишком длинно)")
+                    continue
+                if (key, cid) in seen:
+                    continue
+                seen.add((key, cid))
                 conn.execute(
                     "INSERT OR REPLACE INTO user_kin(user_id, term, term_fold, cluster_id)"
                     " VALUES (?, ?, ?, ?)", (user_id, term, key, cid))
+        return dropped
 
     def _admin_users(self, path, self_user):
         data = self._read_json() or {}
@@ -3260,6 +3294,7 @@ class Handler(BaseHTTPRequestHandler):
         # иначе «delete» падал с NameError и рвал соединение.
         generated = ""
         created_username = ""
+        dropped = []
         with db() as conn:
             try:
                 if action == "create":
@@ -3321,7 +3356,7 @@ class Handler(BaseHTTPRequestHandler):
                                 if valid_root_path(r)]
                         auth.set_deny(conn, uid, deny)
                     if data.get("kin") is not None:
-                        self._set_kin(conn, uid, data.get("kin"))
+                        dropped = self._set_kin(conn, uid, data.get("kin"))
                 elif action == "delete":
                     uid = int(data.get("id") or 0)
                     if uid == self_user["id"]:
@@ -3340,6 +3375,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(exc)})
                 return
         out = {"users": users, "all_roots": ROOTS}
+        if dropped:
+            # Роли, которые не легли: пусть админка скажет об этом прямо.
+            out["kin_dropped"] = dropped
         if generated:
             # Один раз и только в ответе на создание: пароль нужен, чтобы
             # передать его человеку. В списке пользователей его нет.
@@ -3880,11 +3918,18 @@ class Handler(BaseHTTPRequestHandler):
             return {"clusters": [], "rest": text}
         # формы личных терминов: мама → мамы, маме, мамин…
         kin = {}
+        kin_term = {}
         for row in conn.execute(
                 "SELECT term, cluster_id FROM user_kin WHERE user_id = ?",
                 (user["id"],)):
             for form in name_forms(row["term"]):
-                kin[form] = (row["cluster_id"], row["term"])
+                # список, а не одно значение: «брат» может быть закреплён
+                # за двумя людьми, и в поиске нужны оба
+                ids = kin.setdefault(form, [])
+                if row["cluster_id"] not in ids:
+                    ids.append(row["cluster_id"])
+                # канонический термин для ответа («фото брата», а не «братом»)
+                kin_term.setdefault(form, row["term"])
         best = None
         total = len(words)
         for size in (3, 2, 1):
@@ -3895,7 +3940,7 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 hit = kin.get(key)
                 if hit:
-                    cand = (size, 1, -i, [hit[0]], hit[1], "kin")
+                    cand = (size, 1, -i, hit, kin_term.get(key, span), "kin")
                 else:
                     rows = conn.execute(
                         "SELECT DISTINCT cluster_id FROM name_form"

@@ -1564,7 +1564,14 @@
             u.kin = mine.kin || [];
             kinFromServer(u.kin);
           }
-          savedFlash("сохранено");
+          // Часть слов сервер не принял (человека нет, слово слишком длинное).
+          // Молча стирать ввод нельзя — говорим, что именно не легло.
+          var lost = d.kin_dropped || [];
+          if (lost.length) {
+            kinStatus.textContent = "не сохранилось: " + lost.join("; ");
+          } else {
+            savedFlash("сохранено");
+          }
         }).catch(function (e) {
           kinSaving = false;
           kinStatus.textContent = "не сохранилось: " + e.message;
