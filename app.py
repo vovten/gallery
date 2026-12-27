@@ -1626,8 +1626,10 @@ def _case_forms(word):
     elif word.endswith("а"):
         stem = word[:-1]
         # после шипящих и задненёбных в родительном «и», а не «ы»
-        gen = "и" if stem[-1:] in "кгхжчшщ" else "ы"
-        out |= {stem + gen, stem + "е", stem + "у", stem + "ой"}
+        gen = "и" if stem[-1:] in "кгхчшщ" else "ы"
+        # творительный: «тёщей», а не «тёщой»
+        instr = "ей" if stem[-1:] in "жчшщц" else "ой"
+        out |= {stem + gen, stem + "е", stem + "у", stem + instr}
     elif word.endswith("я"):
         stem = word[:-1]
         out |= {stem + "и", stem + "е", stem + "ю", stem + "ей"}

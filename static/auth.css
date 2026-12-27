@@ -448,22 +448,35 @@ body.admin { display: block; padding: 0; }
   .grid2 { grid-template-columns: 1fr; }
 }
 
-/* Родня: термин → человек, у каждого пользователя своё */
-.kinrows { display: flex; flex-direction: column; gap: 8px; }
-.kinrow { display: flex; align-items: center; gap: 8px; }
-.kinrow__term {
-  flex: 0 0 120px;
-  padding: 7px 9px;
-  font: inherit;
-  font-size: 13px;
-  color: var(--text, #e8eaf0);
-  background: var(--field, #1a1d25);
-  border: 1px solid var(--line);
+/* Родня: человек → кто он вам, у каждого пользователя своё */
+.kin__filter { width: 100%; margin-bottom: 10px; }
+.kinrows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.kinrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 6px;
   border-radius: 8px;
 }
-.kinrow__who {
+.kinrow--on { background: rgba(90, 170, 255, .10); }
+.kinrow__name {
   flex: 1 1 auto;
   min-width: 0;
+  font-size: 13px;
+  color: var(--text, #e8eaf0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kinrow__term {
+  flex: 0 0 160px;
   padding: 7px 9px;
   font: inherit;
   font-size: 13px;
@@ -472,3 +485,4 @@ body.admin { display: block; padding: 0; }
   border: 1px solid var(--line);
   border-radius: 8px;
 }
+

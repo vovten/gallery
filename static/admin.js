@@ -1144,18 +1144,26 @@
 
     var kinHint = document.createElement("p");
     kinHint.className = "panel__hint";
-    kinHint.textContent = "Личные слова этого пользователя. У Вовы «папа» — Юра, " +
-      "у Ксюши — Сергей Борисович. В поиске работают падежи и притяжательные: " +
-      "«мама», «мамы», «мамин».";
+    kinHint.textContent = "Слева человек, справа — кто он вам. Пишите так, как " +
+      "говорите: папа, мама, тёща, тесть. У каждого пользователя свой список, " +
+      "поэтому у Вовы «тёща» и у Ксюши «мама» могут быть разными людьми. " +
+      "В поиске работают падежи: «шашлыки с тёщей», «фото мамы», «папина машина».";
     kinPanel.appendChild(kinHint);
+
+    var kinFilter = document.createElement("input");
+    kinFilter.className = "input kin__filter";
+    kinFilter.type = "text";
+    kinFilter.placeholder = "Найти человека по имени";
+    kinPanel.appendChild(kinFilter);
 
     var kinRows = document.createElement("div");
     kinRows.className = "kinrows";
     kinPanel.appendChild(kinRows);
 
-    var kinItems = (u.kin || []).map(function (k) {
-      return { term: k.term, cluster_id: k.cluster_id };
-    });
+    // cluster_id → термин. Ключ — человек, значение — роль: так заполнять
+    // проще (список имён уже есть, надо только вписать слово напротив).
+    var kinRoles = {};
+    (u.kin || []).forEach(function (k) { kinRoles[k.cluster_id] = k.term; });
 
     function kinFaces() {
       if (state.faceNames) { return Promise.resolve(state.faceNames); }
@@ -1167,82 +1175,63 @@
       });
     }
 
+    function updateKinCount() {
+      var n = Object.keys(kinRoles).length;
+      kinCount.textContent = n ? "заполнено: " + n : "пока никого";
+    }
+
     function renderKin() {
+      var needle = kinFilter.value.trim().toLowerCase();
       kinRows.textContent = "";
-      if (!kinItems.length) {
-        var empty = document.createElement("div");
-        empty.className = "panel__hint";
-        empty.textContent = "Пока никого. Например: мама → Галя.";
-        kinRows.appendChild(empty);
-      }
-      kinItems.forEach(function (item, idx) {
+      (state.faceNames || []).forEach(function (f) {
+        var role = kinRoles[f.id] || "";
+        // при поиске показываем и тех, у кого роль уже есть — чтобы не терять
+        if (needle && !role && f.name.toLowerCase().indexOf(needle) < 0) {
+          return;
+        }
         var row = document.createElement("div");
-        row.className = "kinrow";
+        row.className = "kinrow" + (role ? " kinrow--on" : "");
+
+        var who = document.createElement("span");
+        who.className = "kinrow__name";
+        who.textContent = f.name;
+        row.appendChild(who);
 
         var term = document.createElement("input");
         term.className = "kinrow__term";
         term.type = "text";
-        term.placeholder = "мама";
-        term.value = item.term || "";
+        term.placeholder = "папа, мама, тёща…";
+        term.value = role;
         term.setAttribute("list", "kinterms");
-        term.addEventListener("input", function () { item.term = term.value; });
+        term.addEventListener("input", function () {
+          var v = term.value.trim();
+          if (v) { kinRoles[f.id] = v; } else { delete kinRoles[f.id]; }
+          row.classList.toggle("kinrow--on", !!v);
+          updateKinCount();
+        });
         row.appendChild(term);
-
-        var sel = document.createElement("select");
-        sel.className = "kinrow__who";
-        var opt0 = document.createElement("option");
-        opt0.value = "";
-        opt0.textContent = "— выберите человека —";
-        sel.appendChild(opt0);
-        (state.faceNames || []).forEach(function (f) {
-          var o = document.createElement("option");
-          o.value = String(f.id);
-          o.textContent = f.name;
-          if (item.cluster_id === f.id) { o.selected = true; }
-          sel.appendChild(o);
-        });
-        sel.addEventListener("change", function () {
-          item.cluster_id = sel.value ? parseInt(sel.value, 10) : null;
-        });
-        row.appendChild(sel);
-
-        var drop = document.createElement("button");
-        drop.type = "button";
-        drop.className = "btn btn--small";
-        drop.textContent = "✕";
-        drop.title = "Убрать";
-        drop.addEventListener("click", function () {
-          kinItems.splice(idx, 1);
-          renderKin();
-        });
-        row.appendChild(drop);
         kinRows.appendChild(row);
       });
+      updateKinCount();
     }
+
+    kinFilter.addEventListener("input", renderKin);
 
     var kinTools = document.createElement("div");
     kinTools.className = "formrow";
     kinTools.style.marginTop = "10px";
 
-    var kinAdd = document.createElement("button");
-    kinAdd.type = "button";
-    kinAdd.className = "btn btn--small";
-    kinAdd.textContent = "+ Добавить";
-    kinAdd.addEventListener("click", function () {
-      kinItems.push({ term: "", cluster_id: null });
-      renderKin();
-    });
-    kinTools.appendChild(kinAdd);
+    var kinCount = document.createElement("span");
+    kinCount.className = "roottree__count";
+    kinTools.appendChild(kinCount);
 
     var kinSave = document.createElement("button");
     kinSave.type = "button";
     kinSave.className = "btn btn--primary";
-    kinSave.textContent = "Сохранить родню";
+    kinSave.textContent = "Сохранить роли";
     kinSave.addEventListener("click", function () {
-      var clean = kinItems.filter(function (k) {
-        return (k.term || "").trim() && k.cluster_id;
-      }).map(function (k) {
-        return { term: k.term.trim(), cluster_id: k.cluster_id };
+      var clean = Object.keys(kinRoles).map(function (cid) {
+        return { term: kinRoles[cid], cluster_id: parseInt(cid, 10) };
       });
       post("/api/admin/users", { action: "update", id: u.id, kin: clean })
         .then(function (d) {
@@ -1250,7 +1239,7 @@
           (d.users || []).forEach(function (nu) {
             if (nu.id === u.id) { u.kin = nu.kin || []; }
           });
-          toast("Родня сохранена");
+          toast("Роли сохранены");
         }).catch(function (e) { toast(e.message, "err"); });
     });
     kinTools.appendChild(kinSave);
