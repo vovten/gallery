@@ -315,6 +315,22 @@
     </div>
   </div>
 
+  <!-- настройки своего альбома: владелец решает, виден он другим или нет -->
+  <div class="share" id="albumSetDlg" hidden>
+    <div class="share__card" role="dialog" aria-modal="true" aria-label="Настройки альбома">
+      <button class="share__close" id="albumSetClose" aria-label="Закрыть">✕</button>
+      <div class="share__title" id="albumSetTitle">Настройки альбома</div>
+      <label class="check">
+        <input type="checkbox" id="albumSetAll">
+        <span>Доступен всем пользователям</span>
+      </label>
+      <p class="share__note">По умолчанию альбом виден только вам. Отметьте галочку —
+        и остальные увидят его в своей полке альбомов и смогут смотреть файлы.
+        Менять состав по-прежнему сможете только вы.</p>
+      <div class="share__hint" id="albumSetHint"></div>
+    </div>
+  </div>
+
   <!-- доступ к альбому: только админ -->
   <div class="share" id="accessDlg" hidden>
     <div class="share__card" role="dialog" aria-modal="true" aria-label="Доступ к альбому">

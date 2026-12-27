@@ -93,6 +93,11 @@
     albumShared: document.getElementById("albumShared"),
     albumSharedBox: document.getElementById("albumSharedBox"),
     albumHint: document.getElementById("albumHint"),
+    albumSetDlg: document.getElementById("albumSetDlg"),
+    albumSetClose: document.getElementById("albumSetClose"),
+    albumSetTitle: document.getElementById("albumSetTitle"),
+    albumSetAll: document.getElementById("albumSetAll"),
+    albumSetHint: document.getElementById("albumSetHint"),
     // доступ к альбому (админ)
     accessDlg: document.getElementById("accessDlg"),
     accessClose: document.getElementById("accessClose"),
@@ -139,6 +144,7 @@
     // null — обычная лента по всему диску.
     albums: [],
     album: null,
+    albumSet: null,
     albumTitle: "",
     // Выделение пачкой, как в Google Фото: id → сам объект плитки,
     // чтобы действия не искали элементы по всему массиву каждый раз.
@@ -416,7 +422,22 @@
       open.addEventListener("click", function () { openAlbum(a.id, a.title); });
       row.appendChild(open);
 
-      // Доступ к альбому выдаётся в админке, рядом с каталогами пользователя:
+      // Свой альбом можно открыть всем: настройки владельца, а не админские.
+      if (a.can_share) {
+        var cfg = document.createElement("button");
+        cfg.type = "button";
+        cfg.className = "albumrow__act" + (a.visible_all ? " albumrow__act--on" : "");
+        cfg.title = a.visible_all
+          ? "Альбом открыт всем — нажмите, чтобы изменить"
+          : "Настройки альбома";
+        cfg.textContent = a.visible_all ? "👥" : "⚙";
+        cfg.addEventListener("click", function (e) {
+          e.stopPropagation();
+          openAlbumSet(a);
+        });
+        row.appendChild(cfg);
+      }
+      // Доступ конкретным людям выдаётся в админке, рядом с каталогами:
       // одно место для «что человек видит», без второго ключика в галерее.
       if (a.can_edit) {
         var del = document.createElement("button");
@@ -620,6 +641,44 @@
       loadTimeline();
     }).catch(function (e) {
       flash("Не удалось убрать: " + e.message);
+    });
+  }
+
+  function albumSetHint(text, kind) {
+    if (!el.albumSetHint) { return; }
+    el.albumSetHint.textContent = text || "";
+    el.albumSetHint.className = "share__hint" + (kind ? " share__hint--" + kind : "");
+  }
+
+  function openAlbumSet(a) {
+    state.albumSet = a;
+    el.albumSetTitle.textContent = a.title;
+    el.albumSetAll.checked = !!a.visible_all;
+    el.albumSetAll.disabled = false;
+    albumSetHint("");
+    el.albumSetDlg.hidden = false;
+  }
+
+  function closeAlbumSet() {
+    if (el.albumSetDlg) { el.albumSetDlg.hidden = true; }
+    state.albumSet = null;
+  }
+
+  function saveAlbumShare(on) {
+    var a = state.albumSet;
+    if (!a) { return; }
+    el.albumSetAll.disabled = true;
+    albumSetHint("Сохраняю…");
+    postJson("/api/valbums/share", { id: a.id, on: on }).then(function () {
+      a.visible_all = on;
+      el.albumSetAll.disabled = false;
+      albumSetHint("");
+      loadAlbums();
+      flash(on ? "Альбом открыт всем" : "Альбом снова только ваш");
+    }).catch(function (e) {
+      el.albumSetAll.disabled = false;
+      el.albumSetAll.checked = !on;
+      albumSetHint("Не удалось: " + e.message, "err");
     });
   }
 
@@ -2074,6 +2133,18 @@
   if (el.albumDlg) {
     el.albumDlg.addEventListener("click", function (e) {
       if (e.target === el.albumDlg) { closeAlbumDlg(); }
+    });
+  }
+  if (el.albumSetClose) { el.albumSetClose.addEventListener("click", closeAlbumSet); }
+  if (el.albumSetAll) {
+    // Галочка — само действие, без кнопки «Сохранить»: отметил и всё.
+    el.albumSetAll.addEventListener("change", function () {
+      saveAlbumShare(el.albumSetAll.checked);
+    });
+  }
+  if (el.albumSetDlg) {
+    el.albumSetDlg.addEventListener("click", function (e) {
+      if (e.target === el.albumSetDlg) { closeAlbumSet(); }
     });
   }
   if (el.accessClose) { el.accessClose.addEventListener("click", closeAccess); }

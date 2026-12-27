@@ -1099,6 +1099,10 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 }
 .albumrow__act:hover { background: rgba(255, 255, 255, .09); color: var(--text); }
 .albumrow__act--danger:hover { color: #ff8b8b; }
+/* альбом открыт всем: кнопка настроек подсвечена, чтобы это было видно
+   не только в диалоге */
+.albumrow__act--on { color: var(--accent-text, #8fb4ff); }
+.albumrow__act--on:hover { color: var(--accent-text, #8fb4ff); }
 
 /* кружок выделения на плитке — как в Google Фото и в мобилке */
 .tile__sel {

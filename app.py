@@ -308,6 +308,11 @@ def init_db():
                )"""
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_album_photos_photo ON album_photos(photo_id)")
+        # visible_all: владелец сам открыл альбом всем. По умолчанию закрыт —
+        # альбомы личные, пока человек не решил иначе.
+        acols = [r[1] for r in conn.execute("PRAGMA table_info(albums)")]
+        if "visible_all" not in acols:
+            conn.execute("ALTER TABLE albums ADD COLUMN visible_all INTEGER NOT NULL DEFAULT 0")
         # Кому выдан доступ к альбому (админ раздаёт вручную).
         conn.execute(
             """CREATE TABLE IF NOT EXISTS album_access (
@@ -678,10 +683,14 @@ def valbum_can_view(user, vid, conn):
     """Можно ли этому человеку смотреть альбом."""
     if user["is_admin"]:
         return True
-    row = conn.execute("SELECT owner_id FROM albums WHERE id = ?", (vid,)).fetchone()
+    row = conn.execute("SELECT owner_id, visible_all FROM albums WHERE id = ?",
+                       (vid,)).fetchone()
     if row is None:
         return False
     if row["owner_id"] is None or row["owner_id"] == user["id"]:
+        return True
+    # Владелец открыл альбом всем — смотреть может любой вошедший.
+    if row["visible_all"]:
         return True
     return conn.execute(
         "SELECT 1 FROM album_access WHERE album_id = ? AND user_id = ?",
@@ -796,7 +805,8 @@ def album_path_visible(real, user):
                 " JOIN album_photos ap ON ap.photo_id = p.id"
                 " JOIN albums al ON al.id = ap.album_id"
                 " LEFT JOIN album_access aa ON aa.album_id = al.id AND aa.user_id = ?"
-                " WHERE p.path = ? AND (al.owner_id = ? OR aa.user_id IS NOT NULL)"
+                " WHERE p.path = ? AND (al.owner_id = ? OR al.visible_all = 1"
+                " OR aa.user_id IS NOT NULL)"
                 " LIMIT 1", (user["id"], real, user["id"])).fetchone()
         return row is not None
     except sqlite3.Error:
@@ -812,7 +822,8 @@ def visible_sql(user):
                   " JOIN albums al ON al.id = ap.album_id"
                   " LEFT JOIN album_access aa ON aa.album_id = al.id AND aa.user_id = ?"
                   " WHERE ap.photo_id = photos.id"
-                  " AND (al.owner_id = ? OR aa.user_id IS NOT NULL))")
+                  " AND (al.owner_id = ? OR al.visible_all = 1"
+                  " OR aa.user_id IS NOT NULL))")
         params = [user["id"], user["id"]]
         # Своя папка выгрузок с телефона — исключение из «только альбомы».
         base = own_upload_base(user)
@@ -2416,6 +2427,8 @@ class Handler(BaseHTTPRequestHandler):
             self._valbums_remove(user)
         elif path == "/api/valbums/delete":
             self._valbums_delete(user)
+        elif path == "/api/valbums/share":
+            self._valbums_share(user)
         elif path == "/api/valbums/access":
             if not self._admin_guard(user):
                 return
@@ -3537,6 +3550,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 rows = conn.execute(
                     "SELECT * FROM albums WHERE owner_id IS NULL OR owner_id = ?"
+                    " OR visible_all = 1"
                     " OR id IN (SELECT album_id FROM album_access WHERE user_id = ?)"
                     " ORDER BY title COLLATE NOCASE",
                     (user["id"], user["id"])).fetchall()
@@ -3558,6 +3572,11 @@ class Handler(BaseHTTPRequestHandler):
                     "owner_id": r["owner_id"],
                     "shared": r["owner_id"] is None,
                     "can_edit": user["is_admin"] or r["owner_id"] == user["id"],
+                    # Открыт всем. Личный альбом владелец может открыть сам,
+                    # общий (owner_id IS NULL) и так виден всем.
+                    "visible_all": bool(r["visible_all"]),
+                    "can_share": r["owner_id"] is not None and (
+                        user["is_admin"] or r["owner_id"] == user["id"]),
                     "cover_id": cover["id"] if cover else None,
                     "cover": self._thumb_url(cover["path"]) if cover else None,
                 }
@@ -3598,6 +3617,7 @@ class Handler(BaseHTTPRequestHandler):
                 rows = conn.execute(
                     "SELECT id, title FROM albums WHERE owner_id IS NULL"
                     " OR owner_id = ?"
+                    " OR visible_all = 1"
                     " OR id IN (SELECT album_id FROM album_access WHERE user_id = ?)",
                     (user["id"], user["id"])).fetchall()
         for r in rows:
@@ -3701,6 +3721,34 @@ class Handler(BaseHTTPRequestHandler):
             conn.execute("DELETE FROM albums WHERE id = ?", (vid,))
             conn.commit()
         self._json(200, {"ok": True, "id": vid})
+
+    def _valbums_share(self, user):
+        """Открыть свой альбом всем или снова закрыть. {'id': N, 'on': bool}."""
+        data = self._read_json() or {}
+        try:
+            vid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужен id альбома"})
+            return
+        on = data.get("on")
+        on = True if on is None else bool(on)
+        with db() as conn:
+            row = conn.execute("SELECT owner_id FROM albums WHERE id = ?",
+                               (vid,)).fetchone()
+            if row is None:
+                self._json(404, {"error": "альбом не найден"})
+                return
+            if row["owner_id"] is None:
+                # Общий альбом и так виден всем — флаг ему не нужен.
+                self._json(400, {"error": "общий альбом виден всем и без флага"})
+                return
+            if not (user["is_admin"] or row["owner_id"] == user["id"]):
+                self._json(403, {"error": "это не ваш альбом"})
+                return
+            conn.execute("UPDATE albums SET visible_all = ? WHERE id = ?",
+                         (1 if on else 0, vid))
+            conn.commit()
+        self._json(200, {"ok": True, "id": vid, "visible_all": on})
 
     def _valbums_access(self, user):
         """Выдать или отозвать доступ к альбому. {'id': N, 'user_id': N, 'on': bool}."""
