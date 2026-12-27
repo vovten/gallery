@@ -1134,14 +1134,23 @@
           }).join(", ");
           var sem = (mode === "birthday_person") ? (data.birth_sem || "") : "";
           var exact = data.birth_exact || 0;
+          // Смысл праздника ищется только в месяце дня рождения.
+          var MON = ["январь", "февраль", "март", "апрель", "май", "июнь",
+                     "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
+          var mon = (data.birth_months || []).length
+            ? (MON[parseInt(data.birth_months[0], 10) - 1] || "") : "";
           var line = "День рождения" + who2;
           line += days ? (" · " + days) : " · даты в карточке нет";
+          if (mon) { line += " · только " + mon; }
           if (mode === "birthday_loose") {
             line += " · фото с ним в этот день нет — показан весь день";
           } else if (sem) {
             line += exact
               ? (" · снимки этого дня и по смыслу «" + sem + "»")
               : (" · снимков этого дня нет · по смыслу «" + sem + "»");
+            if (data.birth_wide && mon) {
+              line += " · в этом месяце пусто, смотрел все месяцы";
+            }
           }
           line += state.items.length ? (" · найдено " + state.total)
                                      : " · ничего не нашлось";

@@ -3663,6 +3663,18 @@ class Handler(BaseHTTPRequestHandler):
                     "strftime('%m-%d', COALESCE(taken, mtime), 'unixepoch', "
                     + self._tz_mod(query) + ") IN (" + ",".join("?" * len(days)) + ")")
                 params.extend(days)
+        # ?mmonly=01 — весь этот месяц во всех годах. Нужен «дню рождения
+        # мамы»: смысл праздника ищем только в её месяце, а не по всей библиотеке.
+        mmonly = (query.get("mmonly", [""])[0] or "").strip()
+        if mmonly:
+            mons = [int(m) for m in mmonly.split(",")
+                    if m.strip().isdigit() and 1 <= int(m) <= 12]
+            if mons:
+                where.append(
+                    "CAST(strftime('%m', COALESCE(taken, mtime), 'unixepoch', "
+                    + self._tz_mod(query) + ") AS INTEGER) IN ("
+                    + ",".join("?" * len(mons)) + ")")
+                params.extend(mons)
         # ?fav=1 — только личное избранное (и фото, и видео)
         if (query.get("fav", [""])[0] or "").strip().lower() in ("1", "true", "yes"):
             where.append("id IN (SELECT photo_id FROM favorites WHERE user_id = ?)")
@@ -3961,10 +3973,23 @@ class Handler(BaseHTTPRequestHandler):
             q_date["mmdd"] = [",".join(days)]
             exact = self._photos(q_date, user)
 
+        # Месяц дня рождения: смысл праздника ищем внутри него, иначе в выдачу
+        # лезут любые застолья человека за все годы (просьба Вовы, 27.12).
+        months = sorted({d[:2] for d in days if len(d) == 5})
+        sem_text = rest or sem_birth
         q_sem = {k: list(v) for k, v in base.items()}
         q_sem.pop("mmdd", None)
-        sem_text = rest or sem_birth
+        if months:
+            q_sem["mmonly"] = [",".join(months)]
         sem = self._merged_search(q_sem, user, fold(sem_text), sem_text=sem_text)
+        wide = 0
+        if months and not sem.get("total"):
+            # В его месяце ничего — расширяем на все месяцы, но клиенту говорим
+            q_wide = {k: list(v) for k, v in base.items()}
+            q_wide.pop("mmdd", None)
+            sem = self._merged_search(q_wide, user, fold(sem_text),
+                                      sem_text=sem_text)
+            wide = 1 if sem.get("total") else 0
 
         seen, items = set(), []
         for part in (exact, sem):
@@ -3994,6 +4019,8 @@ class Handler(BaseHTTPRequestHandler):
             "birthdays": days,
             "birth_exact": len(exact.get("items") or []),
             "birth_sem": sem_text,
+            "birth_months": months,
+            "birth_wide": wide,
             "truncated": bool(sem.get("truncated") or exact.get("truncated")),
         })
         if not items:
