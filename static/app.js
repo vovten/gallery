@@ -1124,6 +1124,18 @@
         var rest = data.rest || "";
         var many = (data.clusters || []).length > 1
           ? " · имён совпало: " + data.clusters.length : "";
+        if (mode === "birthday_unbound" || mode === "kin_unbound") {
+          // Термин родни ни за кем не закреплён — говорим прямо, иначе выдача
+          // выглядит как «день рождения», а на деле это чужие праздники.
+          var term = data.kin_term || "";
+          el.status.textContent = "Не знаю, кто такой «" + term +
+            "»: этот термин ни за кем не закреплён. Открой «Люди», выбери " +
+            "человека и добавь родственный термин — тогда день рождения " +
+            "найдётся по дате из карточки.";
+          el.more.hidden = true;
+          if (reset) { el.grid.scrollIntoView({ block: "nearest" }); }
+          return;
+        }
         if (mode === "birthday" || mode === "birthday_semantic" ||
             mode === "birthday_loose" || mode === "birthday_person") {
           // Дата задаёт рамку, смысл решает, что показать первым:

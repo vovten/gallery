@@ -3828,7 +3828,16 @@ class Handler(BaseHTTPRequestHandler):
                 if best is None or cand[:3] > best[:3]:
                     best = cand
         if best is None:
-            return {"clusters": [], "rest": text}
+            # Родственный термин, который ни за кем не закреплён: «папа» в
+            # запросе есть, а в user_kin его нет. Без этого смысловой поиск
+            # выдавал за день рождения чужие праздники за все годы (27.12).
+            unbound = ""
+            for w in words:
+                k = fold2(w)
+                if k in KIN_INDEX:
+                    unbound = w
+                    break
+            return {"clusters": [], "rest": text, "kin_unbound": unbound}
         size, _, neg_i, clusters, label, kind = best
         i = -neg_i
         if kind == "name":
@@ -3908,6 +3917,19 @@ class Handler(BaseHTTPRequestHandler):
             parsed = self._parse_query(conn, text, user)
         clusters = parsed.get("clusters") or []
         if not clusters:
+            if parsed.get("kin_unbound"):
+                # Термин родни ни за кем не закреплён — говорим прямо, а не
+                # показываем чужие праздники со всей базы.
+                return {
+                    "enabled": True, "semantic": self._search_alive(),
+                    "mode": ("birthday_unbound" if parsed.get("birthday")
+                             else "kin_unbound"),
+                    "total": 0, "items": [], "photos": [],
+                    "kin_term": parsed["kin_unbound"],
+                    "birthday": bool(parsed.get("birthday")),
+                    "person": "", "person_kind": "kin", "clusters": [],
+                    "rest": text, "limit": 120, "offset": 0,
+                }
             return self._merged_search(query, user, fold(text))
         q2 = {k: list(v) for k, v in query.items()}
         q2["q"] = [""]
