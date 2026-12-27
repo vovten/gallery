@@ -3930,9 +3930,12 @@ class Handler(BaseHTTPRequestHandler):
         with db() as conn:
             parsed = self._parse_query(conn, text, user)
         clusters = parsed.get("clusters") or []
-        if not clusters and parsed.get("birthday") and parsed.get("rest"):
+        if not clusters and parsed.get("birthday") and parsed.get("rest") \
+                and any(w[:1].isupper() for w in parsed["rest"].split()):
             # «день рождения Пети», а Пети в «Людях» нет: не выдаём чужие
             # праздники, а прямо говорим, что человека не нашлось (27.12).
+            # Человеком считаем только слово с большой буквы: «день рождения
+            # друзей» или «… на даче» — это описание, и оно идёт в смысл.
             return {
                 "enabled": True, "semantic": self._search_alive(),
                 "mode": "birthday_noface",
@@ -4240,12 +4243,154 @@ class Handler(BaseHTTPRequestHandler):
             "items": items, "photos": items, **meta,
         }
 
+    def _ids_sql(self, query, user):
+        """Все id под фильтры, без лимита страницы. Для дерева годов."""
+        q = dict(query)
+        q["q"] = [""]
+        where, params = self._filters(q, user)
+        if where is None:
+            return []
+        where, params = self._year_month_filters(where, params, query)
+        sql = ("SELECT id FROM photos WHERE " + " AND ".join(where) +
+               " ORDER BY COALESCE(taken, mtime) DESC")
+        with db() as conn:
+            return [r[0] for r in conn.execute(sql, params)]
+
+    def _birth_ids(self, query, user, clusters, days, sem_text):
+        """Те же снимки, что отдаёт _birthday_search, но только id.
+
+        Ступени обязаны совпадать с поиском, иначе «найдено 18», а в годах 0.
+        """
+        win = self._birth_window(days)
+        months = sorted({d[:2] for d in win if len(d) == 5})
+        cos = {}
+        if fold(sem_text) and self._search_alive():
+            meta = self._sem_hits(sem_text, SEARCH_MAX_K)[2] or {}
+            cos = meta.get("cos") or {}
+
+        def sql_ids(extra, drop_cluster=False):
+            q = {k: list(v) for k, v in query.items()}
+            q["q"] = [""]
+            if drop_cluster:
+                q.pop("cluster", None)
+            else:
+                q["cluster"] = [",".join(str(c) for c in clusters)]
+            q.update(extra)
+            return self._ids_sql(q, user)
+
+        def likes(ids):
+            return [i for i in ids if i in cos]
+
+        if win:
+            ids = sql_ids({"mmdd": [",".join(win)]})
+            if ids:
+                return ids
+        if months:
+            ids = sql_ids({"mmonly": [",".join(months)]})
+            if likes(ids):
+                return likes(ids)
+            if ids:
+                return ids
+        if win:
+            kept = likes(sql_ids({"mmdd": [",".join(win)]}, drop_cluster=True))
+            if kept:
+                return kept
+        ids = sql_ids({})
+        return likes(ids) or ids
+
+    def _search_pool_ids(self, query, user, text):
+        """Те же id, что вернёт /api/search по этому тексту: имя файла + смысл.
+
+        Нужно дереву годов: текстовый фильтр `_filters` оставляет только
+        совпадения по имени файла, поэтому «найдено 1021», а в годах 87 —
+        расхождение, которое Вова заметил 27.12.
+        """
+        base_q = dict(query)
+        base_q["q"] = [""]
+        where, params = self._filters(base_q, user)
+        if where is None:
+            return None
+        where, params = self._year_month_filters(where, params, query)
+        needle = fold(text)
+        file_ids = []
+        if needle:
+            pat = "%" + like_prefix(needle) + "%"
+            head = like_prefix(needle) + "%"
+            sql = ("SELECT id FROM photos WHERE " + " AND ".join(where) +
+                   " AND name_fold LIKE ? ESCAPE '\\' ORDER BY CASE WHEN"
+                   " name_fold LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END,"
+                   " COALESCE(taken, mtime) DESC LIMIT ?")
+            with db() as conn:
+                file_ids = [r[0] for r in conn.execute(
+                    sql, params + [pat, head, SEARCH_MAX_K])]
+        sem_ids = []
+        if needle and self._search_alive():
+            sem_ids = self._sem_hits(text, SEARCH_MAX_K)[0] or []
+        seen, pool = set(), []
+        for pid in file_ids + list(sem_ids):
+            if pid not in seen:
+                seen.add(pid)
+                pool.append(pid)
+        return pool
+
     def _timeline(self, query, user):
         """Дерево год → 12 месяцев со счётчиками (с учётом прaв/папки/поиска)."""
-        where, params = self._filters(query, user)
+        text = (query.get("q", [""])[0] or "").strip()
+        tq = dict(query)
+        if text:
+            # Текстовый фильтр оставил бы только имена файлов — вместо него
+            # подмешиваем весь пул поиска (файл + смысл), иначе счётчики
+            # годов врут относительно «найдено N».
+            tq["q"] = [""]
+        where, params = self._filters(tq, user)
         if where is None:
             return {"years": [], "total": 0}
         where, params = self._year_month_filters(where, params, query, with_month=False)
+        if text and fold(text):
+            with db() as conn:
+                parsed = self._parse_query(conn, text, user)
+                clusters = parsed.get("clusters") or []
+                days = []
+                if clusters and parsed.get("birthday"):
+                    for cid in clusters:
+                        r = conn.execute(
+                            "SELECT birth FROM face_cluster WHERE id = ?",
+                            (cid,)).fetchone()
+                        if r and r["birth"]:
+                            days.append(r["birth"][-5:])
+                    days = sorted(set(days))
+            rest = (parsed.get("rest") or "").strip()
+            if clusters and parsed.get("birthday"):
+                # те же ступени, что в выдаче: окно → месяц → дни без лица
+                pool = self._birth_ids(query, user, clusters, days,
+                                       self._birth_sem(parsed))
+            elif clusters and rest:
+                # «Вова на даче»: смысл внутри фото человека
+                pool = self._search_pool_ids(query, user, rest)
+            elif clusters:
+                cq = {k: list(v) for k, v in query.items()}
+                cq["cluster"] = [",".join(str(c) for c in clusters)]
+                pool = self._ids_sql(cq, user)
+            elif (parsed.get("birthday") and rest
+                  and any(w[:1].isupper() for w in rest.split())):
+                # «день рождения Пети», а Пети нет: поиск отвечает «не нашёл»,
+                # значит и в годах ничего быть не должно
+                return {"years": [], "total": 0}
+            else:
+                pool = self._search_pool_ids(query, user, text)
+            if clusters and rest:
+                # пул смысловых id не знает про лицо — сужаем здесь же
+                where.append(
+                    "id IN (SELECT photo_id FROM face_member WHERE cluster_id IN ("
+                    + ",".join("?" * len(clusters)) + "))")
+                params.extend(clusters)
+            if not pool:
+                return {"years": [], "total": 0}
+            chunks = [pool[i:i + 400] for i in range(0, len(pool), 400)]
+            where.append("(" + " OR ".join(
+                "id IN (" + ",".join("?" * len(c)) + ")" for c in chunks) + ")")
+            for c in chunks:
+                params.extend(c)
         clause = (" WHERE " + " AND ".join(where)) if where else ""
         ts = "COALESCE(taken, mtime)"
         tz = self._tz_mod(query)
