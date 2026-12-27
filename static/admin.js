@@ -53,6 +53,9 @@
     // выбор кластеров для слияния — как выбор фото на главном экране
     userTab: "general",  // у учётки две вкладки: «Общие» и «Родные и близкие»
     facesPicking: false,
+    // Черновик ролей родни по id пользователя: пока идёт сохранение (900 мс)
+    // карточка может перерисоваться, и набранное слово не должно пропадать.
+    kinDraft: {},
     facesPicked: [],
     facesMergeBusy: false,
     trash: false,        // открыта панель «Мусор и документы»
@@ -110,6 +113,25 @@
     ta.select();
     try { document.execCommand("copy"); } catch (e) { /* молча: не вышло — не беда */ }
     document.body.removeChild(ta);
+  }
+
+  /* «Сохранено» — подпись без плашки, почти незаметная. Всплывает внизу и
+     сама гаснет: человек видит, что правка ушла на сервер, и ничего не мешает. */
+  var savedFlashTimer = null;
+  function savedFlash(text) {
+    var n = document.getElementById("savedflash");
+    if (!n) {
+      n = document.createElement("div");
+      n.id = "savedflash";
+      n.className = "savedflash";
+      document.body.appendChild(n);
+    }
+    n.textContent = text || "сохранено";
+    n.classList.add("savedflash--on");
+    if (savedFlashTimer) { clearTimeout(savedFlashTimer); }
+    savedFlashTimer = setTimeout(function () {
+      n.classList.remove("savedflash--on");
+    }, 1600);
   }
 
   function toast(text, kind) {
@@ -984,7 +1006,7 @@
           action: "update", id: u.id, full_name: fullName.value.trim()
         }).then(function (d) {
           state.users = d.users || state.users;
-          toast("Имя сохранено");
+          savedFlash("сохранено");
         }).catch(function (e) { toast(e.message, "err"); });
       }, 900);
     });
@@ -1070,7 +1092,7 @@
         albums_only: albBox.checked
       }).then(function (d) {
         state.users = d.users || state.users;
-        toast("Сохранено");
+        savedFlash("сохранено");
       }).catch(function (e) { toast(e.message, "err"); });
     });
     flags.appendChild(saveFlags);
@@ -1118,7 +1140,7 @@
         search_mode: modeBtn.checked ? "button" : "auto"
       }).then(function (d) {
         state.users = d.users || state.users;
-        toast("Сохранено");
+        savedFlash("сохранено");
       }).catch(function (e) { toast(e.message, "err"); });
     });
     smRow.appendChild(saveMode);
@@ -1247,8 +1269,8 @@
       post("/api/admin/users", { action: "update", id: u.id, roots: roots, deny: den })
         .then(function (d) {
           state.users = d.users || state.users;
-          toast(den.length ? "Доступы сохранены (исключено: " + den.length + ")"
-                           : "Доступы сохранены");
+          savedFlash(den.length ? "сохранено · исключено папок: " + den.length
+                           : "сохранено");
         }).catch(function (e) { toast(e.message, "err"); });
     });
     actions2.appendChild(saveRoots);
@@ -1285,12 +1307,19 @@
 
     // cluster_id → термин. Ключ — человек, значение — роль: так заполнять
     // проще (список имён уже есть, надо только вписать слово напротив).
-    var kinRoles = {};
+    // Черновик переживает перерисовку: берём его, если он уже есть, и только
+    // при первом открытии наполняем из сервера. Иначе повторная заливка
+    // приклеивала бы к уже сохранённому слову то же слово ещё раз.
+    var kinRoles = state.kinDraft[u.id];
+    if (!kinRoles) {
+      kinRoles = {};
+      (u.kin || []).forEach(function (k) {
+        var prev = kinRoles[k.cluster_id];
+        kinRoles[k.cluster_id] = prev ? (prev + ", " + k.term) : k.term;
+      });
+      state.kinDraft[u.id] = kinRoles;
+    }
     // у одного человека может быть несколько ролей — склеиваем их через запятую
-    (u.kin || []).forEach(function (k) {
-      var prev = kinRoles[k.cluster_id];
-      kinRoles[k.cluster_id] = prev ? prev + ", " + k.term : k.term;
-    });
 
     function kinFaces() {
       if (state.faceNames) { return Promise.resolve(state.faceNames); }
@@ -1318,6 +1347,7 @@
         }
         var row = document.createElement("div");
         row.className = "kinrow" + (role ? " kinrow--on" : "");
+        row.setAttribute("data-cid", String(f.id));
 
         var who = document.createElement("span");
         who.className = "kinrow__name";
@@ -1337,6 +1367,8 @@
           updateKinCount();
           scheduleKin();
         });
+        // ушли из поля — сохраняем, не дожидаясь паузы
+        term.addEventListener("change", function () { pushKin(); });
         row.appendChild(term);
 
         kinRows.appendChild(row);
@@ -1365,6 +1397,25 @@
     var kinTimer = null;
     var kinSaving = false;
 
+    /* Сервер — источник правды: после сохранения переписываем поля из ответа.
+       Иначе при перерисовке карточки в поле возвращалось старое слово,
+       и выглядело это как «не сохранилось». */
+    function kinFromServer(list) {
+      Object.keys(kinRoles).forEach(function (k2) { delete kinRoles[k2]; });
+      (list || []).forEach(function (k) {
+        var id = k.cluster_id;
+        kinRoles[id] = kinRoles[id] ? (kinRoles[id] + ", " + k.term) : k.term;
+      });
+      Array.prototype.forEach.call(document.querySelectorAll(".kinrow"), function (row) {
+        var v = kinRoles[row.getAttribute("data-cid")] || "";
+        var inp = row.querySelector(".kinrow__term");
+        // в поле, где сейчас печатают, не лезем
+        if (inp && inp !== document.activeElement && inp.value !== v) { inp.value = v; }
+        row.classList.toggle("kinrow--on", !!v);
+      });
+      updateKinCount();
+    }
+
     function pushKin() {
       if (kinSaving) { scheduleKin(); return; }
       var clean = Object.keys(kinRoles).map(function (cid) {
@@ -1379,10 +1430,14 @@
             if (nu.id === u.id) { u.kin = nu.kin || []; }
           });
           kinSaving = false;
-          var t = new Date();
-          kinStatus.textContent = "сохранено · " +
-            (t.getHours() < 10 ? "0" : "") + t.getHours() + ":" +
-            (t.getMinutes() < 10 ? "0" : "") + t.getMinutes();
+          kinStatus.textContent = "";
+          var mine = null;
+          (d.users || []).forEach(function (nu) { if (nu.id === u.id) { mine = nu; } });
+          if (mine) {
+            u.kin = mine.kin || [];
+            kinFromServer(u.kin);
+          }
+          savedFlash("сохранено");
         }).catch(function (e) {
           kinSaving = false;
           kinStatus.textContent = "не сохранилось: " + e.message;
@@ -1525,7 +1580,7 @@
         var i = 0;
         var step = function () {
           if (i >= todo.length) {
-            toast("Доступы к альбомам сохранены");
+            savedFlash("сохранено");
             loadAlbumGrants(u, box);
             return;
           }
