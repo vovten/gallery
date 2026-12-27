@@ -1124,63 +1124,22 @@
         var rest = data.rest || "";
         var many = (data.clusters || []).length > 1
           ? " · имён совпало: " + data.clusters.length : "";
-        if (mode === "birthday_unbound" || mode === "kin_unbound") {
-          // Термин родни ни за кем не закреплён — говорим прямо, иначе выдача
-          // выглядит как «день рождения», а на деле это чужие праздники.
-          var term = data.kin_term || "";
-          el.status.textContent = "Не знаю, кто такой «" + term +
-            "»: этот термин ни за кем не закреплён. Открой «Люди», выбери " +
-            "человека и добавь родственный термин — тогда день рождения " +
-            "найдётся по дате из карточки.";
+        if (mode === "birthday_noface" || mode === "birthday_unbound" ||
+            mode === "kin_unbound") {
+          // Такого человека в «Людях» нет — говорим прямо, без советов.
+          var term = data.not_found || data.kin_term || "";
+          el.status.textContent = "Не нашёл такого человека" +
+            (term ? (": «" + term + "»") : "");
           el.more.hidden = true;
           if (reset) { el.grid.scrollIntoView({ block: "nearest" }); }
           return;
         }
         if (mode === "birthday" || mode === "birthday_semantic" ||
             mode === "birthday_loose" || mode === "birthday_person") {
-          // Дата задаёт рамку, смысл решает, что показать первым:
-          // window — фото человека в окне «дата + неделя»;
-          // month  — в окне его нет, взяли его фото за месяц рождения;
-          // day    — нет и в месяце, взяли снимки этих дней, похожие на праздник;
-          // wide   — даты в карточке нет, его фото, похожие на праздник.
-          var who2 = who ? (" " + who) : "";
-          var days = (data.birthdays || []).map(function (d) {
-            return d.slice(3, 5) + "." + d.slice(0, 2);
-          }).join(", ");
-          var MON = ["январь", "февраль", "март", "апрель", "май", "июнь",
-                     "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
-          var mon = (data.birth_months || []).length
-            ? (MON[parseInt(data.birth_months[0], 10) - 1] || "") : "";
-          var scope = data.birth_scope || "";
-          var sem = data.birth_sem || "день рождения";
-          var similar = data.birth_similar || 0;
-          var line = "День рождения" + who2;
-          line += days ? (" · " + days) : " · даты в карточке нет";
-          if (days && data.birth_window) { line += " + неделя после"; }
-          if (mon) { line += " · " + mon; }
-          if (mode === "birthday_loose") {
-            line += " · фото с ним в этот день нет — показан весь день";
-          } else if (scope === "window") {
-            line += " · фото в эти дни";
-            if (similar > 0 && similar < state.total) {
-              line += " · похожие на «" + sem + "» сверху";
-            }
-          } else if (scope === "month") {
-            line += days ? " · в эти дни его нет" : "";
-            line += data.birth_filtered
-              ? (" · только похожие на «" + sem + "»")
-              : " · фото за этот месяц";
-          } else if (scope === "day") {
-            line += " · его нет в эти дни · снимки этих дней, похожие на «" +
-              sem + "»";
-          } else if (scope === "wide") {
-            line += data.birth_filtered
-              ? (" · похожие на «" + sem + "»")
-              : " · всё подряд, похожие на «" + sem + "» сверху";
-          }
-          line += state.items.length ? (" · найдено " + state.total)
-                                     : " · ничего не нашлось";
-          el.status.textContent = line;
+          // Никаких пояснений про алгоритм — только сколько нашлось.
+          el.status.textContent = state.items.length
+            ? ("Найдено: " + state.total)
+            : "Ничего не найдено";
         } else if (mode === "person" || mode === "person_semantic") {
           var label = who ? ("Человек: " + who) : "Человек";
           label += many;
@@ -1188,10 +1147,8 @@
             label += " · «" + rest + "»";
           }
           if (data.birth_missed) {
-            // ни даты, ни смысла — отдаём все фото человека, но говорим прямо
-            el.status.textContent = "День рождения" + (who ? (" " + who) : "") +
-              " · ничего не нашлось ни по дате, ни по смыслу — все фото · " +
-              state.total;
+            // ни даты, ни смысла — отдаём все фото человека; текст как везде
+            el.status.textContent = label + " · " + state.total;
           } else if (data.narrow_missed) {
             el.status.textContent = label + " · по «" + data.narrow_missed +
               "» не нашлось, показываю все фото";

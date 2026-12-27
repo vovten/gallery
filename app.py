@@ -1768,6 +1768,15 @@ KIN_GROUPS = (
 )
 # индекс: любое написание → вся группа
 KIN_INDEX = {}
+
+
+def is_birthday_query(words):
+    """«День рождения», «днюха», «birthday» — слова, задающие повод."""
+    low = [fold2(w) for w in words]
+    return ("рождения" in low or "рожденья" in low or "рождение" in low
+            or "рожденье" in low or "днюха" in low or "днюхи" in low
+            or "днюху" in low or "днюхой" in low or "днюхе" in low
+            or "birthday" in low)
 for _g in KIN_GROUPS:
     _words = set()
     for _w in _g:
@@ -3837,7 +3846,15 @@ class Handler(BaseHTTPRequestHandler):
                 if k in KIN_INDEX:
                     unbound = w
                     break
-            return {"clusters": [], "rest": text, "kin_unbound": unbound}
+            # остаток без служебных слов и без слов повода: по нему клиент
+            # поймёт, какое имя не нашлось
+            rest_words = [w for w in words if fold(w) not in QUERY_NOISE]
+            rest_wo_birth = [w for w in rest_words
+                             if fold2(w) not in BIRTH_WORDS]
+            return {"clusters": [], "rest": " ".join(rest_wo_birth),
+                    "rest_full": " ".join(rest_words),
+                    "birthday": is_birthday_query(words),
+                    "kin_unbound": unbound}
         size, _, neg_i, clusters, label, kind = best
         i = -neg_i
         if kind == "name":
@@ -3854,10 +3871,7 @@ class Handler(BaseHTTPRequestHandler):
                       if not (i <= j < i + size)]
         rest_words = [w for w in rest_words if fold(w) not in QUERY_NOISE]
         rest_full = " ".join(rest_words)
-        low = [fold2(w) for w in words]
-        birthday = ("рождения" in low or "рожденья" in low
-                    or "днюха" in low or "днюхи" in low or "днюху" in low
-                    or "днюхой" in low or "днюхе" in low or "birthday" in low)
+        birthday = is_birthday_query(words)
         rest_wo_birth = [w for w in rest_words if fold2(w) not in BIRTH_WORDS]
         return {"clusters": clusters, "person": label, "kind": kind,
                 "rest": " ".join(rest_wo_birth), "rest_full": rest_full,
@@ -3916,6 +3930,18 @@ class Handler(BaseHTTPRequestHandler):
         with db() as conn:
             parsed = self._parse_query(conn, text, user)
         clusters = parsed.get("clusters") or []
+        if not clusters and parsed.get("birthday") and parsed.get("rest"):
+            # «день рождения Пети», а Пети в «Людях» нет: не выдаём чужие
+            # праздники, а прямо говорим, что человека не нашлось (27.12).
+            return {
+                "enabled": True, "semantic": self._search_alive(),
+                "mode": "birthday_noface",
+                "total": 0, "items": [], "photos": [],
+                "not_found": parsed["rest"],
+                "birthday": True, "person": "", "person_kind": "",
+                "clusters": [], "rest": parsed["rest"],
+                "limit": 120, "offset": 0,
+            }
         if not clusters:
             if parsed.get("kin_unbound"):
                 # Термин родни ни за кем не закреплён — говорим прямо, а не
