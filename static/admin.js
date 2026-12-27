@@ -891,6 +891,9 @@
 
     var username = textInput("", "text", "например, ksusha");
     var password = textInput("", "password", "пусто — сгенерирую сам");
+    var firstName = textInput("", "text", "Владимир");
+    var lastName = textInput("", "text", "Алешков");
+    var birth = textInput("", "text", "1981-11-28 или --11-28");
     var isAdmin = document.createElement("input");
     isAdmin.type = "checkbox";
 
@@ -899,6 +902,19 @@
     row.appendChild(field("Логин", username));
     row.appendChild(field("Пароль", withEye(password)));
     panel.appendChild(row);
+
+    // Логин — это то, чем входят. Имя и фамилия — то, как человека зовут:
+    // в списке учёток так понятнее, чем «vovten».
+    var rowWho = document.createElement("div");
+    rowWho.className = "grid2";
+    rowWho.appendChild(field("Имя", firstName));
+    rowWho.appendChild(field("Фамилия", lastName));
+    panel.appendChild(rowWho);
+
+    var rowBirth = document.createElement("div");
+    rowBirth.className = "formrow";
+    rowBirth.appendChild(field("Дата рождения", birth));
+    panel.appendChild(rowBirth);
 
     var admWrap = document.createElement("label");
     admWrap.className = "check";
@@ -936,7 +952,10 @@
         action: "create",
         username: username.value.trim(),
         password: password.value,
-        is_admin: isAdmin.checked
+        is_admin: isAdmin.checked,
+        first_name: firstName.value.trim(),
+        last_name: lastName.value.trim(),
+        birth: birth.value.trim()
       }).then(function (d) {
         state.users = d.users || state.users;
         state.creating = false;
@@ -997,23 +1016,47 @@
     meta.textContent = "Создан: " + new Date(u.created_at * 1000).toLocaleDateString("ru-RU");
     pwdPanel.appendChild(meta);
 
-    var fullName = textInput(u.full_name || "", "text", "Владимир");
-    var fnTimer = null;
-    fullName.addEventListener("input", function () {
-      if (fnTimer) { clearTimeout(fnTimer); }
-      fnTimer = setTimeout(function () {
-        post("/api/admin/users", {
-          action: "update", id: u.id, full_name: fullName.value.trim()
-        }).then(function (d) {
-          state.users = d.users || state.users;
-          savedFlash("сохранено");
-        }).catch(function (e) { toast(e.message, "err"); });
-      }, 900);
+    // Имя, фамилия и дата рождения правятся сами, как и всё остальное:
+    // три поля — одна отправка через 900 мс после последней правки.
+    var firstName = textInput(u.first_name || "", "text", "Владимир");
+    var lastName = textInput(u.last_name || "", "text", "Алешков");
+    var birth = textInput(u.birth || "", "text", "1981-11-28 или --11-28");
+    var whoTimer = null;
+    function saveWho() {
+      post("/api/admin/users", {
+        action: "update", id: u.id,
+        first_name: firstName.value.trim(),
+        last_name: lastName.value.trim(),
+        birth: birth.value.trim()
+      }).then(function (d) {
+        state.users = d.users || state.users;
+        (d.users || []).forEach(function (nu) {
+          if (nu.id === u.id) {
+            u.first_name = nu.first_name;
+            u.last_name = nu.last_name;
+            u.birth = nu.birth;
+            u.full_name = nu.full_name;
+          }
+        });
+        savedFlash("сохранено");
+      }).catch(function (e) { toast(e.message, "err"); });
+    }
+    [firstName, lastName, birth].forEach(function (inp) {
+      inp.addEventListener("input", function () {
+        if (whoTimer) { clearTimeout(whoTimer); }
+        whoTimer = setTimeout(saveWho, 900);
+      });
+      inp.addEventListener("change", function () {
+        if (whoTimer) { clearTimeout(whoTimer); }
+        saveWho();
+      });
     });
-    var rowName = document.createElement("div");
-    rowName.className = "formrow";
-    rowName.appendChild(field("Имя", fullName));
-    pwdPanel.appendChild(rowName);
+    var rowWho = document.createElement("div");
+    rowWho.className = "grid3";
+    rowWho.appendChild(field("Имя", firstName));
+    rowWho.appendChild(field("Фамилия", lastName));
+    rowWho.appendChild(field("Дата рождения", birth));
+    pwdPanel.appendChild(rowWho);
 
     var newPwd = textInput("", "password", "оставьте пустым, чтобы не менять");
     var rowPwd = document.createElement("div");

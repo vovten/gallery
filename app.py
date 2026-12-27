@@ -3212,7 +3212,10 @@ class Handler(BaseHTTPRequestHandler):
                                             bool(data.get("is_admin")),
                                             bool(data.get("albums_only")),
                                             data.get("full_name") or "",
-                                            must_change=True)
+                                            must_change=True,
+                                            first_name=data.get("first_name") or "",
+                                            last_name=data.get("last_name") or "",
+                                            birth=data.get("birth") or "")
                     roots = [r for r in (data.get("roots") or [])
                              if valid_root_path(r)]
                     auth.set_roots(conn, user["id"], roots)
@@ -3241,7 +3244,10 @@ class Handler(BaseHTTPRequestHandler):
                                      disabled=data.get("disabled"),
                                      search_mode=data.get("search_mode"),
                                      albums_only=albums_only,
-                                     full_name=data.get("full_name"))
+                                     full_name=data.get("full_name"),
+                                     first_name=data.get("first_name"),
+                                     last_name=data.get("last_name"),
+                                     birth=data.get("birth"))
                     if data.get("roots") is not None:
                         roots = [r for r in (data.get("roots") or [])
                                  if valid_root_path(r)]

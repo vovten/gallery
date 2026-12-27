@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import re
 import sqlite3
 import time
 
@@ -110,6 +111,14 @@ def init_auth(conn):
     # пользователей хочется видеть «Владимир».
     if "full_name" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN full_name TEXT NOT NULL DEFAULT ''")
+    # Логин — это то, чем входят; имя и фамилия — то, как человека зовут.
+    # Дата рождения: «1981-11-28» или «--11-28», если год неизвестен.
+    if "first_name" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN first_name TEXT NOT NULL DEFAULT ''")
+    if "last_name" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN last_name TEXT NOT NULL DEFAULT ''")
+    if "birth" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN birth TEXT NOT NULL DEFAULT ''")
     # 1 — пароль временный: выдан админом при создании, при входе надо сменить.
     if "must_change" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0")
@@ -117,6 +126,37 @@ def init_auth(conn):
 
 
 # ---------------------------------------------------------------- users ---
+def norm_birth(value):
+    """Дата рождения в одном из двух видов: «1981-11-28» или «--11-28».
+
+    Пустая строка и мусор — это «не знаю», а не ошибка: поле необязательное.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    # «1981-11-28» и «--11-28» (год неизвестен) — оба вида допустимы.
+    m = re.match(r"^(\d{4})?--?(\d{2})-(\d{2})$", raw)
+    if not m:
+        m2 = re.match(r"^(\d{2})\.(\d{2})\.(\d{4})$", raw)
+        if not m2:
+            return ""
+        raw = "%s-%s-%s" % (m2.group(3), m2.group(2), m2.group(1))
+        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", raw)
+    year, mon, day = m.group(1) or "", int(m.group(2)), int(m.group(3))
+    if not (1 <= mon <= 12 and 1 <= day <= 31):
+        return ""
+    if year and not (1900 <= int(year) <= 2100):
+        return ""
+    if year:
+        return "%s-%02d-%02d" % (year, mon, day)
+    return "--%02d-%02d" % (mon, day)
+
+
+def person_name(first, last):
+    """Как человека показывать в списках: «Владимир Алешков»."""
+    return " ".join(x for x in (str(first or "").strip(), str(last or "").strip()) if x)[:64]
+
+
 def _row_to_user(row, roots, deny=()):
     keys = row.keys()
     return {
@@ -128,6 +168,9 @@ def _row_to_user(row, roots, deny=()):
         "search_mode": (row["search_mode"] if "search_mode" in keys else "auto") or "auto",
         "albums_only": bool(row["albums_only"]) if "albums_only" in keys else False,
         "full_name": ((row["full_name"] if "full_name" in keys else "") or ""),
+        "first_name": ((row["first_name"] if "first_name" in keys else "") or ""),
+        "last_name": ((row["last_name"] if "last_name" in keys else "") or ""),
+        "birth": ((row["birth"] if "birth" in keys else "") or ""),
         "must_change": bool(row["must_change"]) if "must_change" in keys else False,
         "roots": list(roots),
         "deny": list(deny),
@@ -171,7 +214,8 @@ def count_users(conn):
 
 
 def create_user(conn, username, password, is_admin=False, albums_only=False,
-                full_name="", must_change=False):
+                full_name="", must_change=False, first_name="", last_name="",
+                birth=""):
     username = (username or "").strip()
     if not (2 <= len(username) <= 32):
         raise ValueError("Имя пользователя: от 2 до 32 символов")
@@ -180,10 +224,14 @@ def create_user(conn, username, password, is_admin=False, albums_only=False,
     try:
         cur = conn.execute(
             "INSERT INTO users (username, pass_hash, is_admin, albums_only,"
-            " full_name, must_change, created_at) VALUES (?,?,?,?,?,?,?)",
+            " full_name, must_change, created_at, first_name, last_name, birth)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
             (username, hash_password(password), 1 if is_admin else 0,
-             1 if albums_only else 0, " ".join(str(full_name or "").split())[:64],
-             1 if must_change else 0, time.time()),
+             1 if albums_only else 0,
+             person_name(first_name, last_name) or " ".join(str(full_name or "").split())[:64],
+             1 if must_change else 0, time.time(),
+             str(first_name or "").strip()[:32], str(last_name or "").strip()[:32],
+             norm_birth(birth)),
         )
         conn.commit()
     except sqlite3.IntegrityError:
@@ -193,7 +241,7 @@ def create_user(conn, username, password, is_admin=False, albums_only=False,
 
 def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
                 search_mode=None, albums_only=None, full_name=None,
-                must_change=None):
+                must_change=None, first_name=None, last_name=None, birth=None):
     if password is not None:
         if len(password) < 6:
             raise ValueError("Пароль: минимум 6 символов")
@@ -215,7 +263,19 @@ def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
     if albums_only is not None:
         conn.execute("UPDATE users SET albums_only = ? WHERE id = ?",
                      (1 if albums_only else 0, user_id))
-    if full_name is not None:
+    if first_name is not None or last_name is not None or birth is not None:
+        row = conn.execute(
+            "SELECT first_name, last_name FROM users WHERE id = ?", (user_id,)).fetchone()
+        first = row["first_name"] if first_name is None else str(first_name or "").strip()[:32]
+        last = row["last_name"] if last_name is None else str(last_name or "").strip()[:32]
+        conn.execute(
+            "UPDATE users SET first_name = ?, last_name = ?, full_name = ? WHERE id = ?",
+            (first, last, person_name(first, last), user_id))
+        if birth is not None:
+            conn.execute("UPDATE users SET birth = ? WHERE id = ?",
+                         (norm_birth(birth), user_id))
+    elif full_name is not None:
+        # старый путь: одно поле без разбивки — оставляем для совместимости
         conn.execute("UPDATE users SET full_name = ? WHERE id = ?",
                      (" ".join(str(full_name).split())[:64], user_id))
     if must_change is not None:
