@@ -36,7 +36,7 @@ TMP_DIR = os.environ.get("UPLOAD_TMP", "/data/upload")
 DEFAULT_QUOTA = 20 * 1024 ** 3          # 20 ГБ на человека, пока не сказано иное
 MAX_FILE = 8 * 1024 ** 3                # больше 8 ГБ с телефона не бывает
 MAX_PART = 64 * 1024 ** 2               # один кусок — не больше 64 МБ
-SESSION_TTL = 24 * 3600                 # недоделанная сессия умирает за сутки
+SESSION_TTL = 6 * 3600                  # брошенная сессия живёт 6 часов
 
 
 def ensure_schema(conn):
@@ -251,6 +251,14 @@ def begin(conn, user, data):
         return 413, {"error": "Не хватает места: осталось %d МБ" % (max(free, 0) // (1024 * 1024)),
                      "used": _used(conn, user["id"]), "quota": _quota(user)}
     _purge(conn)
+    # Прошлые попытки этого же файла (обрыв, перезапуск) — на выброс, иначе
+    # недолитые куски копятся гигабайтами и место на NAS кончается молча.
+    for old in conn.execute(
+            "SELECT id FROM upload_sessions WHERE user_id = ? AND hash = ? AND done = 0",
+            (user["id"], digest)).fetchall():
+        _drop_part(old["id"])
+        conn.execute("DELETE FROM upload_sessions WHERE id = ?", (old["id"],))
+    conn.commit()
     os.makedirs(TMP_DIR, exist_ok=True)
     sid = uuid.uuid4().hex
     base = _base_dir(user)
