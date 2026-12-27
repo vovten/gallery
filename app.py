@@ -636,11 +636,33 @@ def denied_path(real, user):
     return False
 
 
+def own_upload_base(user):
+    """Личная папка выгрузок с телефона — то, что человек точно должен видеть.
+
+    Считается там же, где кладёт файлы загрузчик (`uploads._base_dir`), иначе
+    получится «счётчик есть, а внутри пусто».
+    """
+    if not user:
+        return ""
+    try:
+        import uploads
+        return uploads._base_dir(user) or ""
+    except Exception:
+        return ""
+
+
 def allowed_path(real, user):
     """Лежит ли resolved-путь внутри доступных пользователю корней."""
     if not real:
         return False
     if user and user.get("albums_only") and not user.get("is_admin"):
+        # Свои выгрузки с телефона доступны всегда: галочку он включил сам,
+        # файлы лежат в его папке, и «только альбомы» их не отменяет.
+        base = own_upload_base(user)
+        if base:
+            rb = os.path.realpath(base)
+            if real == rb or real.startswith(rb + os.sep):
+                return True
         # прямые ссылки /img/ и /share/ для такого пользователя — только из альбомов
         return album_path_visible(real, user)
     if user and not user.get("is_admin") and denied_path(real, user):
@@ -786,12 +808,18 @@ def visible_sql(user):
     if user and user.get("albums_only") and not user.get("is_admin"):
         # «Гость альбомов»: корней у него нет, вся лента закрыта. Видно только то,
         # что лежит в его собственных или выданных ему альбомах.
-        return ("EXISTS (SELECT 1 FROM album_photos ap"
-                " JOIN albums al ON al.id = ap.album_id"
-                " LEFT JOIN album_access aa ON aa.album_id = al.id AND aa.user_id = ?"
-                " WHERE ap.photo_id = photos.id"
-                " AND (al.owner_id = ? OR aa.user_id IS NOT NULL))",
-                [user["id"], user["id"]])
+        clause = ("EXISTS (SELECT 1 FROM album_photos ap"
+                  " JOIN albums al ON al.id = ap.album_id"
+                  " LEFT JOIN album_access aa ON aa.album_id = al.id AND aa.user_id = ?"
+                  " WHERE ap.photo_id = photos.id"
+                  " AND (al.owner_id = ? OR aa.user_id IS NOT NULL))")
+        params = [user["id"], user["id"]]
+        # Своя папка выгрузок с телефона — исключение из «только альбомы».
+        base = own_upload_base(user)
+        if base:
+            clause = "(" + clause + " OR path LIKE ? ESCAPE '\\')"
+            params.append(like_prefix(os.path.realpath(base)) + "/%")
+        return clause, params
     roots = user_roots(user)
     if not roots:
         return None, None
