@@ -3969,15 +3969,19 @@ class Handler(BaseHTTPRequestHandler):
         return sorted(out)
 
     def _birthday_search(self, query, user, parsed, clusters, days, rest, sem_birth):
-        """«День рождения мамы»: человек и смысл праздника одним списком.
+        """«День рождения мамы»: сначала рамка по дате, потом «похоже на праздник».
 
-        Раньше это была цепочка попыток: фото человека в его календарный день,
-        потом «весь день» уже без человека — то есть чужие снимки (дефект 27.12).
-        Теперь считаем оба направления сразу и объединяем:
-          1) снимки человека в его календарный день (если дата в карточке есть);
-          2) его же фото, похожие по смыслу на «день рождения».
-        Снимки дня идут первыми, смысловые — за ними. Пусто только если пусто
-        в обоих направлениях; тогда честно отдаём все фото человека.
+        Так попросил Вова 27.12: ограничить поиск окном «дата … +неделя» у
+        человека, а уже среди найденного поднимать наверх то, что похоже на
+        праздник. Смысл здесь НЕ расширяет выдачу — он только сортирует, что
+        показать первым. Рамку задаёт дата.
+
+        Ступени (берётся первая непустая):
+          1) window — фото человека в окне «день рождения … +7 дней», все годы;
+          2) day    — если его лица в окне нет: снимки окна вообще (лицо могло
+                      не распознаться, а вечеринка на них есть);
+          3) month  — если окно пустое: его фото за весь месяц рождения;
+          4) нет ничего — все фото человека, mode=person, birth_missed.
         """
         base = {k: list(v) for k, v in query.items()}
         base["q"] = [""]
@@ -3985,41 +3989,74 @@ class Handler(BaseHTTPRequestHandler):
         base["limit"] = [str(SEARCH_MAX_K)]
         base["offset"] = ["0"]
 
-        # Окно: сам день рождения и неделя после него (просьба Вовы, 27.12) —
-        # празднуют не всегда точно в дату.
         win = self._birth_window(days)
-        exact = {"items": [], "total": 0}
-        if win:
-            q_date = {k: list(v) for k, v in base.items()}
-            q_date["mmdd"] = [",".join(win)]
-            exact = self._photos(q_date, user)
-
-        # Месяц дня рождения: смысл праздника ищем внутри него, иначе в выдачу
-        # лезут любые застолья человека за все годы (просьба Вовы, 27.12).
         months = sorted({d[:2] for d in win if len(d) == 5})
-        sem_text = rest or sem_birth
-        q_sem = {k: list(v) for k, v in base.items()}
-        q_sem.pop("mmdd", None)
-        if months:
-            q_sem["mmonly"] = [",".join(months)]
-        sem = self._merged_search(q_sem, user, fold(sem_text), sem_text=sem_text)
-        wide = 0
-        if months and not sem.get("total"):
-            # В его месяце ничего — расширяем на все месяцы, но клиенту говорим
-            q_wide = {k: list(v) for k, v in base.items()}
-            q_wide.pop("mmdd", None)
-            sem = self._merged_search(q_wide, user, fold(sem_text),
-                                      sem_text=sem_text)
-            wide = 1 if sem.get("total") else 0
 
-        seen, items = set(), []
-        for part in (exact, sem):
+        def with_extra(extra, drop_cluster=False):
+            q = {k: list(v) for k, v in base.items()}
+            if drop_cluster:
+                q.pop("cluster", None)
+            for k, v in extra.items():
+                q[k] = v
+            return self._photos(q, user)
+
+        # Смысловая близость к «дню рождения» нужна всем ступеням: где точная
+        # дата — она только сортирует, где рамка широкая — ещё и фильтрует.
+        sem_text = rest or sem_birth
+        alive = self._search_alive()
+        cos = {}
+        if alive and fold(sem_text):
+            _ids, _scores, meta = self._sem_hits(sem_text, SEARCH_MAX_K)
+            cos = (meta or {}).get("cos") or {}
+
+        def ranked(part):
+            """Список фото с cos; похожее на праздник идёт первым."""
+            arr = []
             for it in part.get("items") or []:
-                pid = it.get("id")
-                if pid in seen:
-                    continue
-                seen.add(pid)
-                items.append(it)
+                it["cos"] = cos.get(it.get("id"))
+                arr.append(it)
+            arr.sort(key=lambda d: (0, -(d.get("cos") or 0))
+                     if d.get("cos") is not None else (1, 0))
+            return arr
+
+        # 1) человек в окне «дата … +неделя»: дата точная, ничего не режем
+        exact_total = 0
+        scope, filtered = "wide", False
+        items = []
+        if win:
+            part = with_extra({"mmdd": [",".join(win)]})
+            exact_total = part.get("total") or 0
+            if exact_total:
+                scope, items = "window", ranked(part)
+        # 2) окно пустое — его фото за весь месяц рождения. Здесь смысл уже
+        # фильтрует: если есть похожие на праздник, показываем только их.
+        if not items and months:
+            part = with_extra({"mmonly": [",".join(months)]})
+            arr = ranked(part)
+            likes = [d for d in arr if d.get("cos") is not None]
+            if likes:
+                scope, items, filtered = "month", likes, True
+            elif arr:
+                scope, items = "month", arr
+        # 3) и в месяце пусто — снимки самих этих дней без лица: только те,
+        # что похожи на праздник (иначе это чужие случайные кадры).
+        if not items and win:
+            part = with_extra({"mmdd": [",".join(win)]}, drop_cluster=True)
+            likes = [d for d in ranked(part) if d.get("cos") is not None]
+            if likes:
+                scope, items, filtered = "day", likes, True
+        # 4) даты в карточке нет — его фото, похожие на праздник
+        if not items and not win:
+            part = with_extra({})
+            arr = ranked(part)
+            likes = [d for d in arr if d.get("cos") is not None]
+            if likes:
+                scope, items, filtered = "wide", likes, True
+            elif arr:
+                scope, items = "wide", arr
+
+        # Смысловая близость к «дню рождения» — для порядка, не для фильтра.
+        similar = sum(1 for d in items if d.get("cos") is not None)
 
         try:
             limit = min(int(query.get("limit", ["120"])[0] or 120), 500)
@@ -4028,27 +4065,22 @@ class Handler(BaseHTTPRequestHandler):
             limit, offset = 120, 0
 
         page = items[offset:offset + limit]
-        out = {k: v for k, v in sem.items()
-               if k not in ("items", "photos", "total")}
-        out.update({
+        out = {
+            "enabled": True, "semantic": alive, "truncated": False,
             "mode": "birthday_person",
-            "total": len(items),
-            "items": page,
-            "photos": page,
-            "limit": limit,
-            "offset": offset,
+            "total": len(items), "items": page, "photos": page,
+            "limit": limit, "offset": offset,
             "birthdays": days,
             "birth_days": win,
-            "birth_window": len(win) - len(days) if win else 0,
-            "birth_exact": len(exact.get("items") or []),
+            "birth_window": max(len(win) - len(days), 0),
+            "birth_exact": exact_total,
+            "birth_similar": similar,
+            "birth_scope": scope,
+            "birth_filtered": 1 if filtered else 0,
             "birth_sem": sem_text,
             "birth_months": months,
-            "birth_wide": wide,
-            "truncated": bool(sem.get("truncated") or exact.get("truncated")),
-        })
+        }
         if not items:
-            # Ни по дате, ни по смыслу ничего: показываем все фото человека,
-            # но не выдаём это за найденный праздник.
             fb = {k: list(v) for k, v in query.items()}
             fb["q"] = [""]
             fb["cluster"] = base["cluster"]
@@ -4056,6 +4088,7 @@ class Handler(BaseHTTPRequestHandler):
             out["mode"] = "person"
             out["birth_missed"] = True
             out["birthdays"] = days
+            out["birth_sem"] = sem_text
         return out
 
     def _merged_search(self, query, user, needle, sem_text=None):

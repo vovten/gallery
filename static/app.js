@@ -1126,33 +1126,45 @@
           ? " · имён совпало: " + data.clusters.length : "";
         if (mode === "birthday" || mode === "birthday_semantic" ||
             mode === "birthday_loose" || mode === "birthday_person") {
-          // Дата и смысл считаются сразу и складываются в один список:
-          // сначала снимки самого дня, потом праздники «по смыслу».
+          // Дата задаёт рамку, смысл решает, что показать первым:
+          // window — фото человека в окне «дата + неделя»;
+          // month  — в окне его нет, взяли его фото за месяц рождения;
+          // day    — нет и в месяце, взяли снимки этих дней, похожие на праздник;
+          // wide   — даты в карточке нет, его фото, похожие на праздник.
           var who2 = who ? (" " + who) : "";
           var days = (data.birthdays || []).map(function (d) {
             return d.slice(3, 5) + "." + d.slice(0, 2);
           }).join(", ");
-          var sem = (mode === "birthday_person") ? (data.birth_sem || "") : "";
-          var exact = data.birth_exact || 0;
-          // Смысл праздника ищется только в месяце дня рождения.
           var MON = ["январь", "февраль", "март", "апрель", "май", "июнь",
                      "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
           var mon = (data.birth_months || []).length
             ? (MON[parseInt(data.birth_months[0], 10) - 1] || "") : "";
+          var scope = data.birth_scope || "";
+          var sem = data.birth_sem || "день рождения";
+          var similar = data.birth_similar || 0;
           var line = "День рождения" + who2;
           line += days ? (" · " + days) : " · даты в карточке нет";
-          // Празднуют не всегда точно в дату: окно — сам день и неделя после.
           if (days && data.birth_window) { line += " + неделя после"; }
-          if (mon) { line += " · только " + mon; }
+          if (mon) { line += " · " + mon; }
           if (mode === "birthday_loose") {
             line += " · фото с ним в этот день нет — показан весь день";
-          } else if (sem) {
-            line += exact
-              ? (" · снимки этих дней и по смыслу «" + sem + "»")
-              : (" · в эти дни снимков нет · по смыслу «" + sem + "»");
-            if (data.birth_wide && mon) {
-              line += " · в этом месяце пусто, смотрел все месяцы";
+          } else if (scope === "window") {
+            line += " · фото в эти дни";
+            if (similar > 0 && similar < state.total) {
+              line += " · похожие на «" + sem + "» сверху";
             }
+          } else if (scope === "month") {
+            line += days ? " · в эти дни его нет" : "";
+            line += data.birth_filtered
+              ? (" · только похожие на «" + sem + "»")
+              : " · фото за этот месяц";
+          } else if (scope === "day") {
+            line += " · его нет в эти дни · снимки этих дней, похожие на «" +
+              sem + "»";
+          } else if (scope === "wide") {
+            line += data.birth_filtered
+              ? (" · похожие на «" + sem + "»")
+              : " · всё подряд, похожие на «" + sem + "» сверху";
           }
           line += state.items.length ? (" · найдено " + state.total)
                                      : " · ничего не нашлось";
