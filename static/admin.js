@@ -1327,7 +1327,8 @@
         lab.className = "albumsacl__row";
         var cb = document.createElement("input");
         cb.type = "checkbox";
-        cb.checked = on;
+        // админ видит все альбомы — галочки у всех, но снять их нельзя
+        cb.checked = u.is_admin ? true : on;
         cb.disabled = !!u.is_admin;
         var nm = document.createElement("span");
         nm.className = "albumsacl__name";
@@ -1467,7 +1468,8 @@
       // активными галочками: любую подпапку можно вычеркнуть поштучно.
       var cov = coveredBy(path);
       var den = deniedBy(path);
-      box.checked = (!!state.checked[path] || !!cov) && !den;
+      // админ видит все каталоги — у него всё отмечено, менять нечего
+      box.checked = disabled ? true : ((!!state.checked[path] || !!cov) && !den);
       box.disabled = !!disabled;
       if (den) {
         box.title = "вычеркнуто вместе с " + den;
