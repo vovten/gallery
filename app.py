@@ -3452,14 +3452,13 @@ class Handler(BaseHTTPRequestHandler):
         if (query.get("fav", [""])[0] or "").strip().lower() in ("1", "true", "yes"):
             where.append("id IN (SELECT photo_id FROM favorites WHERE user_id = ?)")
             params.append(user["id"])
-        # ?hidden=1 — только скрытые. Админу — всегда, обычному пользователю —
-        # если админ включил пункт «Скрытые» в воронке (галочка в меню).
-        # В обычной ленте скрытое не показываем никому, кроме админа.
+        # ?hidden=1 — только скрытые. Пункт «Скрытые» в воронке — отдельная
+        # галочка, а не «показывать всё». Раньше у админа без этой галочки
+        # фильтра не было вовсе, и скрытые лезли в обычную ленту (дефект 27.12).
         want_hidden = (query.get("hidden", [""])[0] or "").strip().lower() \
             in ("1", "true", "yes")
         if user["is_admin"]:
-            if want_hidden:
-                where.append("hidden = 1")
+            where.append("hidden = 1" if want_hidden else "hidden = 0")
         else:
             allowed_hidden = False
             if want_hidden:
