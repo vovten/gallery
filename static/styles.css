@@ -1372,21 +1372,30 @@ body.selecting .tile { cursor: pointer; }
 .sidepanel__chev { color: var(--muted); min-width: 26px; }
 .sidepanel__chev--open { color: var(--accent); }
 
-/* поле поиска папок: одна строка под заголовком, ищем на любой глубине */
+/* поле поиска папок: в шапке между «Папки · N» и уголком разворота —
+   отдельная строка съедала высоту списка */
 .sidepanel__find {
+  flex: 1 1 auto;
+  min-width: 0;
   width: 100%;
   box-sizing: border-box;
-  padding: 7px 9px;
-  border-radius: 8px;
+  padding: 3px 8px;
+  border-radius: 7px;
   border: 1px solid var(--line);
   background: var(--panel-2);
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   outline: none;
 }
 .sidepanel__find::placeholder { color: var(--muted); }
 .sidepanel__find:focus { border-color: var(--accent); }
+/* у папок заголовок больше не тянется на всю ширину: место отдано поиску */
+#foldersBox .sidepanel__title { flex: 0 0 auto; white-space: nowrap; margin-right: 8px; }
+/* в узком окне поле не должно распирать шапку */
+@media (max-width: 720px) {
+  .sidepanel__head .sidepanel__find { font-size: 11.5px; }
+}
 
 /* список — сетка в две колонки, как chunked(2) в мобилке */
 .sidepanel__list {
