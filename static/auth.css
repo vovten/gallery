@@ -445,6 +445,37 @@ body.admin { display: block; padding: 0; }
 .facecard--picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
 .facecard--picked .facecard__pick { background: var(--accent); border-color: var(--accent); }
 .facecard--picked .facecard__pick::after { content: "✓"; }
+/* «Сохранение…» по центру активного экрана: под полем имени статус
+   слишком легко не заметить, а карточка может уехать из фильтра. */
+.facebusy {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: #1a1d25;
+  border: 1px solid rgba(255, 255, 255, .12);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
+  color: #e8eefb;
+  font-size: 13px;
+  pointer-events: none;
+}
+.facebusy[hidden] { display: none !important; }
+.facebusy__spin {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid rgba(143, 182, 255, .28);
+  border-top-color: #8fb6ff;
+  animation: facebusy-spin .7s linear infinite;
+}
+@keyframes facebusy-spin { to { transform: rotate(360deg); } }
+
 .faces__pick {
   position: sticky;
   bottom: 0;

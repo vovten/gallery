@@ -1270,7 +1270,7 @@ body.selecting .tile { cursor: pointer; }
 /* Пояснение к галочке живёт под «i»: в диалоге важен сам переключатель,
    а абзац текста под ним отодвигал кнопки. */
 .checkrow { display: flex; align-items: center; gap: 6px; }
-.checkrow .check { margin-bottom: 0; }
+.checkrow .check { margin-bottom: 0; gap: 10px; }
 .checkinfo {
   flex: 0 0 auto;
   width: 18px;
@@ -1278,10 +1278,11 @@ body.selecting .tile { cursor: pointer; }
   padding: 0;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, .22);
-  /* на тёмной теме тонкий контур и серый текст почти пропадали —
-     теперь заливка и светлая буква */
-  background: rgba(255, 255, 255, .1);
-  color: #d7e0ef;
+  /* серая заливка на тёмной панели сливалась с фоном: кружок акцентный,
+     чтобы читался как кнопка, а не как декоративная точка */
+  background: rgba(91, 141, 255, .18);
+  border-color: rgba(143, 182, 255, .55);
+  color: #e6eeff;
   font-size: 11.5px;
   font-weight: 700;
   font-style: italic;
@@ -1289,8 +1290,8 @@ body.selecting .tile { cursor: pointer; }
   cursor: pointer;
   font-family: Georgia, "Times New Roman", serif;
 }
-.checkinfo:hover { color: #ffffff; background: rgba(91, 141, 255, .28); border-color: #8fb6ff; }
-.checkinfo[aria-expanded="true"] { color: var(--accent-text, #8fb4ff); border-color: var(--accent-text, #8fb4ff); }
+.checkinfo:hover { color: #ffffff; background: rgba(91, 141, 255, .36); border-color: #8fb6ff; }
+.checkinfo[aria-expanded="true"] { color: #ffffff; background: rgba(91, 141, 255, .42); border-color: #8fb6ff; }
 .checkinfo:focus-visible { outline: 2px solid #8fb6ff; outline-offset: 1px; }
 
 /* Удаление — редкое действие, поэтому оно в настройках, а не в строке:

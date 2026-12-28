@@ -26,6 +26,7 @@
     facesPickCnt: document.getElementById("facesPickCnt"),
     facesPickAll: document.getElementById("facesPickAll"),
     facesMerge: document.getElementById("facesMerge"),
+    faceBusy: document.getElementById("faceBusy"),
     facesPickCancel: document.getElementById("facesPickCancel"),
     trashBtn: document.getElementById("trashBtn"),
     trashPane: document.getElementById("trashpane"),
@@ -330,13 +331,16 @@
     if (state.facesPicked.length < 2 || state.facesMergeBusy) { return; }
     state.facesMergeBusy = true;
     facesPickSync();
+    faceBusy(true);
     post("/api/admin/faces/merge", { ids: state.facesPicked.slice() }).then(function (d) {
+      faceBusy(false);
       state.facesMergeBusy = false;
       state.facesPicking = false;
       state.facesPicked = [];
       toast("Объединено: " + d.merged + ", фото теперь: " + d.size);
       loadFaces(true);
     }).catch(function (e) {
+      faceBusy(false);
       state.facesMergeBusy = false;
       facesPickSync();
       toast("Ошибка: " + e.message, "err");
@@ -398,11 +402,14 @@
     birth.value = birthRu(c.birth);
     birth.addEventListener("change", function () {
       var raw = birth.value.trim();
+      faceBusy(true);
       post("/api/admin/faces/birth", { id: c.id, birth: raw }).then(function (d) {
+        faceBusy(false);
         c.birth = d.birth || "";
         birth.value = birthRu(c.birth);
         toast(d.birth ? "Дата рождения сохранена" : "Дата рождения стёрта");
       }).catch(function (e) {
+        faceBusy(false);
         birth.value = birthRu(c.birth);
         toast("Ошибка: " + e.message, "err");
       });
@@ -456,6 +463,30 @@
     flushPendingHide();
   }
 
+  // «Сохранение…» по центру экрана. Держим минимум 700 мс: на быстром
+  // ответе плашка иначе мигает и понять, было ли сохранение, нельзя.
+  var busyCount = 0;
+  var busyUntil = 0;
+  var busyTimer = null;
+
+  function faceBusy(on) {
+    busyCount = Math.max(0, busyCount + (on ? 1 : -1));
+    if (on) {
+      busyUntil = Math.max(busyUntil, Date.now() + 700);
+      clearTimeout(busyTimer);
+      busyTimer = null;
+      el.faceBusy.hidden = false;
+      return;
+    }
+    if (busyCount > 0) { return; }
+    var left = busyUntil - Date.now();
+    if (left <= 0) { el.faceBusy.hidden = true; return; }
+    clearTimeout(busyTimer);
+    busyTimer = setTimeout(function () {
+      if (busyCount === 0) { el.faceBusy.hidden = true; }
+    }, left);
+  }
+
   document.addEventListener("focusin", flushPendingHide, true);
   document.addEventListener("focusout", flushPendingHide, true);
   window.addEventListener("blur", flushPendingHide);
@@ -466,8 +497,10 @@
       if (busy) { timer = setTimeout(pushName, 900); return; }
       busy = true;
       stat.textContent = "сохраняю…";
+      faceBusy(true);
       post("/api/admin/faces/name", { id: c.id, name: val }).then(function (d) {
         busy = false;
+        faceBusy(false);
         c.name = d.name || "";
         c.aliases = d.aliases || [];
         card.setAttribute("data-name", (c.aliases || []).join(" ") || c.name);
@@ -481,6 +514,7 @@
         if (el.facesUnnamed.checked && c.name) { queueHide(card); }
       }).catch(function (e) {
         busy = false;
+        faceBusy(false);
         stat.textContent = "не сохранилось";
         toast("Ошибка: " + e.message, "err");
       });

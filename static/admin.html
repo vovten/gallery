@@ -104,6 +104,9 @@
     </div>
     <div class="faces__grid" id="facesGrid"></div>
     <div class="faces__more"><button class="btn" id="facesMore" hidden>Показать ещё</button></div>
+    <!-- Плашка сохранения — по центру экрана: статус под полем имени легко
+         не заметить, тем более когда карточка уезжает из фильтра «без имени» -->
+    <div class="facebusy" id="faceBusy" hidden><span class="facebusy__spin"></span>Сохранение…</div>
     <div class="faces__pick" id="facesPick" hidden>
       <span class="faces__pickcnt" id="facesPickCnt">выбрано: 0</span>
       <button class="btn btn--mini" id="facesPickAll" type="button">Все</button>
@@ -114,6 +117,6 @@
   </section>
 </main>
 
-<script src="/admin.js?v=1.19.1"></script>
+<script src="/admin.js?v=1.20.0"></script>
 </body>
 </html>
