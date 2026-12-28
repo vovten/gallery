@@ -1126,8 +1126,7 @@ def scan():
         stale = [p for p in existing if p not in seen]
         for i in range(0, len(stale), 500):
             chunk = stale[i:i + 500]
-            conn.executemany("DELETE FROM photos WHERE path = ?", [(p,) for p in chunk])
-            SCAN["removed"] += len(chunk)
+            SCAN["removed"] += forget_paths(conn, chunk)
         conn.commit()
         conn.close()
     except Exception as exc:  # pragma: no cover
@@ -1137,6 +1136,85 @@ def scan():
             SCAN.update(running=False, finished=time.time(), current="")
             drop_caches()
     return True
+
+
+def forget_paths(conn, paths):
+    """Удалить строки фото по путям и всё, что на них ссылается. Сколько убрали."""
+    ids = []
+    for i in range(0, len(paths), 400):
+        chunk = paths[i:i + 400]
+        q = "SELECT id FROM photos WHERE path IN (%s)" % ",".join("?" * len(chunk))
+        ids.extend(r["id"] for r in conn.execute(q, chunk))
+    return forget_ids(conn, ids)
+
+
+def forget_ids(conn, ids):
+    """Строки photos по id + метки/альбомы/избранное/лица: иначе остаются сироты."""
+    for i in range(0, len(ids), 400):
+        chunk = ids[i:i + 400]
+        marks = ",".join("?" * len(chunk))
+        for table in ("doc_flags", "trash_flags", "doc_label", "album_photos",
+                      "favorites", "face_member"):
+            try:
+                conn.execute("DELETE FROM %s WHERE photo_id IN (%s)" % (table, marks),
+                             chunk)
+            except Exception:
+                pass  # таблицы может не быть в старой базе
+        conn.execute("DELETE FROM photos WHERE id IN (%s)" % marks, chunk)
+    conn.commit()
+    drop_caches()
+    return len(ids)
+
+
+# Раз в сколько секунд подчищать строки, чьих файлов давно нет.
+PRUNE_EVERY = int(os.environ.get("PHOTO_PRUNE_EVERY", "600") or 0)
+
+
+def prune_missing():
+    """Убрать из базы то, что удалили с телефона или через TerraSync.
+
+    Полный скан это тоже делает, но он тяжёлый и запускается руками: без дешёвой
+    уборки в ленте копятся чёрные плитки — превью отдавать нечего, файла нет.
+    Смотрим только каталоги: их в разы меньше, чем файлов.
+    """
+    try:
+        with db() as conn:
+            # Коруны должны быть на месте: иначе «пропало всё» — это отвалившийся
+            # диск, а не уборка, и удалять строки нельзя.
+            if not all(os.path.isdir(r) for r in ROOTS):
+                return 0
+            counts = {}
+            for row in conn.execute("SELECT path FROM photos"):
+                d = os.path.dirname(row["path"])
+                counts[d] = counts.get(d, 0) + 1
+            if not counts:
+                return 0
+            gone = [d for d in counts if not os.path.isdir(d)]
+            if not gone:
+                return 0
+            victims = sum(counts[d] for d in gone)
+            # Страховка: массовая «пропажа» — почти всегда сбой монтирования.
+            if victims > max(50, sum(counts.values()) // 20):
+                print("prune: пропало %d из %d — похоже на сбой, не трогаю"
+                      % (victims, sum(counts.values())), flush=True)
+                return 0
+            ids = []
+            for d in gone:
+                for row in conn.execute("SELECT id FROM photos WHERE path LIKE ?",
+                                        (d + "/%",)):
+                    ids.append(row["id"])
+            n = forget_ids(conn, ids)
+            print("prune: убрано %d строк без файла" % n, flush=True)
+            return n
+    except Exception as exc:  # pragma: no cover
+        print("prune: ошибка: %s" % exc, flush=True)
+        return 0
+
+
+def prune_loop():
+    while True:
+        time.sleep(PRUNE_EVERY)
+        prune_missing()
 
 
 def scan_async():
@@ -5453,6 +5531,8 @@ def main():
         threading.Thread(target=warm_posters, daemon=True).start()
     if PROXY_WARM:
         threading.Thread(target=warm_proxies, daemon=True).start()
+    if PRUNE_EVERY > 0:
+        threading.Thread(target=prune_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print("gallery listening on :%d, roots=%s" % (PORT, ROOTS), flush=True)
     srv.serve_forever()
