@@ -13,6 +13,13 @@
     delayHint: document.getElementById("delayHint"),
     hideDocs: document.getElementById("hideDocs"),
     hideDocsHint: document.getElementById("hideDocsHint"),
+    scanMode: document.getElementById("scanMode"),
+    scanEvery: document.getElementById("scanEvery"),
+    scanEveryRow: document.getElementById("scanEveryRow"),
+    scanAt: document.getElementById("scanAt"),
+    scanAtRow: document.getElementById("scanAtRow"),
+    scanNow: document.getElementById("scanNow"),
+    scanLast: document.getElementById("scanLast"),
     facesBtn: document.getElementById("facesBtn"),
     facesPane: document.getElementById("facespane"),
     facesStat: document.getElementById("facesStat"),
@@ -167,6 +174,7 @@
     state.allRoots = d.all_roots || [];
     loadUsers();
     loadSettings();
+    loadScanCfg();
   }).catch(function () { location.href = "/login?next=/admin"; });
 
   function loadSettings() {
@@ -185,6 +193,97 @@
         : "Сканы, фото бумаг, квитанции, схемы. Действует на всех.";
     }).catch(function (e) { toast(e.message, "err"); });
   }
+
+  /* -------------------------------------------------- полное сканирование */
+  var scanCfg = null;
+
+  function loadScanCfg() {
+    api("/api/admin/scan_config").then(function (d) {
+      renderScanCfg(d);
+    }).catch(function (e) { toast(e.message, "err"); });
+  }
+
+  /* Человеку показываем местное время, а в базе лежит ещё и смещение пояса:
+     контейнер живёт в UTC, и «04:00» без пояса означало бы 10:00 по Омску. */
+  function localTz() {
+    return -new Date().getTimezoneOffset();
+  }
+
+  function scanWhenText(d) {
+    if (!d) { return ""; }
+    if (d.mode === "off") { return "Автоматический скан выключен."; }
+    if (d.mode === "daily") { return "Каждый день в " + d.at + "."; }
+    var m = Math.round(d.every / 60);
+    if (m % 60 === 0) { return "Каждые " + (m / 60) + " ч."; }
+    return "Каждые " + m + " мин.";
+  }
+
+  function scanLastText(d) {
+    var sc = d && d.scan;
+    if (!sc || !sc.finished) {
+      return sc && sc.running ? "Скан идёт прямо сейчас…" : "Ещё ни разу не сканировали.";
+    }
+    var when = new Date(sc.finished * 1000);
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    var stamp = pad(when.getDate()) + "." + pad(when.getMonth() + 1) + " " +
+                pad(when.getHours()) + ":" + pad(when.getMinutes());
+    return "Последний скан: " + stamp + ", файлов " + sc.seen +
+           (sc.added ? ", новых " + sc.added : "") +
+           (sc.removed ? ", убрано " + sc.removed : "") +
+           (sc.last_error ? " · ошибка: " + sc.last_error : "");
+  }
+
+  function renderScanCfg(d) {
+    scanCfg = d;
+    el.scanMode.value = d.mode;
+    // Частоты может не быть в списке (например, старое значение из окружения):
+    // тогда добавляем свой пункт, иначе select молча покажет первое.
+    var want = String(d.every || 1800);
+    var has = false;
+    for (var i = 0; i < el.scanEvery.options.length; i++) {
+      if (el.scanEvery.options[i].value === want) { has = true; }
+    }
+    if (!has) {
+      var opt = document.createElement("option");
+      opt.value = want;
+      opt.textContent = "каждые " + Math.round(d.every / 60) + " мин";
+      el.scanEvery.appendChild(opt);
+    }
+    el.scanEvery.value = want;
+    el.scanAt.value = d.at;
+    el.scanEveryRow.hidden = d.mode !== "interval";
+    el.scanAtRow.hidden = d.mode !== "daily";
+    el.scanLast.textContent = scanLastText(d);
+  }
+
+  function saveScanCfg(patch) {
+    var body = Object.assign({}, patch, { tz: localTz() });
+    post("/api/admin/scan_config", body).then(function (d) {
+      renderScanCfg(d);
+      savedFlash(scanWhenText(d));
+    }).catch(function (e) { toast(e.message, "err"); });
+  }
+
+  el.scanMode.addEventListener("change", function () {
+    saveScanCfg({ mode: el.scanMode.value });
+  });
+  el.scanEvery.addEventListener("change", function () {
+    saveScanCfg({ every: parseInt(el.scanEvery.value, 10) });
+  });
+  el.scanAt.addEventListener("change", function () {
+    if (!el.scanAt.value) { return; }
+    saveScanCfg({ at: el.scanAt.value });
+  });
+  el.scanNow.addEventListener("click", function () {
+    el.scanNow.disabled = true;
+    post("/api/scan", {}).then(function () {
+      savedFlash("скан пошёл");
+      setTimeout(function () { loadScanCfg(); el.scanNow.disabled = false; }, 1500);
+    }).catch(function (e) {
+      el.scanNow.disabled = false;
+      toast(e.message, "err");
+    });
+  });
 
   el.hideDocs.addEventListener("change", function () {
     var on = el.hideDocs.checked;

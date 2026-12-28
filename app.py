@@ -1066,6 +1066,7 @@ def scan():
                     started=time.time(), finished=None, current="", last_error="")
     try:
         conn = db()
+        set_setting(conn, "scan_last", "%.0f" % time.time())
         existing = {}
         for row in conn.execute("SELECT path, size, mtime, err FROM photos"):
             existing[row["path"]] = (row["size"], row["mtime"], row["err"])
@@ -1173,6 +1174,72 @@ SCAN_EVERY = int(os.environ.get("PHOTO_SCAN_EVERY", "21600") or 0)
 # Раз в сколько секунд подчищать строки, чьих файлов давно нет.
 PRUNE_EVERY = int(os.environ.get("PHOTO_PRUNE_EVERY", "600") or 0)
 
+# Расписание полного скана. Живёт в таблице settings, а не в окружении: Вова
+# меняет его из админки и не должен ради этого перезапускать контейнер.
+SCAN_MODES = ("off", "interval", "daily")
+SCAN_EVERY_MIN = 1800        # чаще раза в полчаса NAS не выдержит
+SCAN_EVERY_DEFAULT = SCAN_EVERY or 21600
+SCAN_AT_DEFAULT = "04:00"
+SCAN_TZ_DEFAULT = 360        # Омск, UTC+6
+SCAN_TICK = 30               # как часто проверяем, не пора ли (секунды)
+
+
+def scan_config(conn):
+    """mode: off | interval (каждые every секунд) | daily (раз в сутки в at).
+
+    at и tz нужны вместе: время в админке человек видит в своём поясе, а
+    контейнер живёт в UTC (проверено: TZ не задан), поэтому смещение храним
+    рядом с временем, иначе «04:00» означало бы 10:00 по Омску.
+    """
+    mode = str(get_setting(conn, "scan_mode", "") or "").strip()
+    if mode not in SCAN_MODES:
+        mode = "interval" if SCAN_EVERY > 0 else "off"
+    try:
+        every = int(get_setting(conn, "scan_every", SCAN_EVERY_DEFAULT) or 0)
+    except (TypeError, ValueError):
+        every = SCAN_EVERY_DEFAULT
+    every = max(SCAN_EVERY_MIN, every) if every > 0 else 0
+    at = str(get_setting(conn, "scan_at", SCAN_AT_DEFAULT) or "").strip()
+    if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", at):
+        at = SCAN_AT_DEFAULT
+    try:
+        tz = int(get_setting(conn, "scan_tz", SCAN_TZ_DEFAULT) or 0)
+    except (TypeError, ValueError):
+        tz = SCAN_TZ_DEFAULT
+    tz = max(-720, min(840, tz))
+    try:
+        last = float(get_setting(conn, "scan_last", 0) or 0)
+    except (TypeError, ValueError):
+        last = 0.0
+    return {"mode": mode, "every": every, "at": at, "tz": tz, "last": last}
+
+
+def scan_due(cfg, now=None):
+    """Пора ли запускать полный скан (по расписанию из админки)."""
+    now = time.time() if now is None else now
+    if cfg["mode"] == "interval":
+        return cfg["every"] > 0 and now - cfg["last"] >= cfg["every"]
+    if cfg["mode"] == "daily":
+        hh, mm = (int(x) for x in cfg["at"].split(":"))
+        off = cfg["tz"] * 60
+        # Полночь по часам админа в epoch-секундах: сутки считаем от смещения,
+        # а не от локального времени процесса (в контейнере оно UTC).
+        local_midnight = now + off - ((now + off) % 86400)
+        target = local_midnight - off + hh * 3600 + mm * 60
+        return now >= target and cfg["last"] < target
+    return False
+
+
+def scan_config_public(cfg):
+    """То, что отдаём в админку: без служебного last."""
+    out = {"mode": cfg["mode"], "every": cfg["every"], "at": cfg["at"],
+           "tz": cfg["tz"], "last": cfg["last"],
+           "every_min": SCAN_EVERY_MIN}
+    out["scan"] = {k: SCAN.get(k) for k in
+                   ("running", "seen", "added", "updated", "removed", "errors",
+                    "started", "finished", "last_error")}
+    return out
+
 
 def prune_missing():
     """Убрать из базы то, что удалили с телефона или через TerraSync.
@@ -1236,16 +1303,20 @@ def scan_loop():
         while True:
             time.sleep(RESCAN_SECONDS)
             scan()
-    elif SCAN_EVERY > 0:
-        # Полный скан раз в SCAN_EVERY. Без него новые файлы из TerraSync и
-        # исправленные метаданные не появляются вовсе: скан запускался только
-        # кнопкой в настройках, а про неё никто не помнит.
-        # Первый проход не сразу: NAS после включения разгоняется, и морда
-        # должна открыться раньше, чем мы начнём читать 29 тысяч файлов.
-        time.sleep(min(SCAN_EVERY, 180))
+    else:
+        # Расписание из админки. Первый проход не сразу: NAS после включения
+        # разгоняется, и морда должна открыться раньше, чем мы начнём читать
+        # 29 тысяч файлов.
+        time.sleep(180)
         while True:
-            scan()
-            time.sleep(SCAN_EVERY)
+            try:
+                with db() as conn:
+                    cfg = scan_config(conn)
+                if scan_due(cfg) and not SCAN["running"]:
+                    scan()
+            except Exception as exc:  # pragma: no cover
+                print("scan_loop: %s" % exc, flush=True)
+            time.sleep(SCAN_TICK)
 
 
 # -------------------------------------------------------------- thumbnails ---
@@ -2422,6 +2493,14 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_settings(user)
+        elif path == "/api/admin/scan_config":
+            if not self._admin_guard(user):
+                return
+            if self.command == "POST":
+                self._admin_scan_config(user)
+            else:
+                with db() as conn:
+                    self._json(200, scan_config_public(scan_config(conn)))
         elif path == "/api/admin/faces":
             if not self._admin_guard(user):
                 return
@@ -2519,6 +2598,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_settings(user)
+        elif path == "/api/admin/scan_config":
+            if not self._admin_guard(user):
+                return
+            self._admin_scan_config(user)
         elif path == "/api/admin/faces/name":
             if not self._admin_guard(user):
                 return
@@ -2828,6 +2911,51 @@ class Handler(BaseHTTPRequestHandler):
             set_setting(conn, "search_delay_ms", val)
         self._json(200, {"ok": True, "search_delay_ms": val,
                          "hide_documents": docs_hidden()})
+
+    def _admin_scan_config(self, user):
+        """Расписание полного скана: mode/every/at/tz.
+
+        Время приходит от браузера вместе со смещением пояса (JavaScript знает
+        его точно), поэтому в базе лежит и то и другое: контейнер в UTC и «04:00»
+        без пояса означало бы другое время.
+        """
+        data = self._read_json() or {}
+        if not isinstance(data, dict):
+            self._json(400, {"error": "нужен JSON"})
+            return
+        with db() as conn:
+            cfg = scan_config(conn)
+            mode = data.get("mode", cfg["mode"])
+            if mode not in SCAN_MODES:
+                self._json(400, {"error": "mode: off, interval или daily"})
+                return
+            every = cfg["every"] or SCAN_EVERY_DEFAULT
+            if "every" in data:
+                try:
+                    every = int(data["every"])
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "every: нужно число секунд"})
+                    return
+            if every and every < SCAN_EVERY_MIN:
+                self._json(400, {"error": "every: не чаще раза в %d минут"
+                                          % (SCAN_EVERY_MIN // 60)})
+                return
+            at = str(data.get("at") or cfg["at"]).strip()
+            if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", at):
+                self._json(400, {"error": "at: нужно время ЧЧ:ММ"})
+                return
+            try:
+                tz = int(data.get("tz", cfg["tz"]))
+            except (TypeError, ValueError):
+                tz = cfg["tz"]
+            tz = max(-720, min(840, tz))
+            set_setting(conn, "scan_mode", mode)
+            set_setting(conn, "scan_every", every)
+            set_setting(conn, "scan_at", at)
+            set_setting(conn, "scan_tz", tz)
+            cfg = scan_config(conn)
+        drop_caches()
+        self._json(200, scan_config_public(cfg))
 
     @staticmethod
     def _docs_flagged(conn):
