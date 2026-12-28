@@ -2290,7 +2290,13 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/stats":
             self._json(200, self._stats(user))
         elif path == "/api/folders":
-            self._json(200, self._folders(query.get("parent", [""])[0], user))
+            q = (query.get("q", [""])[0] or "").strip()
+            # ?q= — рекурсивный поиск по именам папок: в дереве из сотен
+            # каталогов листать вглубь руками бессмысленно
+            if q:
+                self._json(200, self._folders_find(q, user))
+            else:
+                self._json(200, self._folders(query.get("parent", [""])[0], user))
         elif path == "/api/timeline":
             self._json(200, self._timeline(query, user))
         elif path == "/api/photos":
@@ -3569,6 +3575,66 @@ class Handler(BaseHTTPRequestHandler):
                     if cnt:
                         entries.append({"name": name, "path": full, "count": cnt})
         result = {"parent": parent, "folders": entries}
+        FOLDER_CACHE["data"][cache_key] = result
+        FOLDER_CACHE["ts"] = now
+        return result
+
+    def _folders_find(self, q, user):
+        """Папки по имени, на любой глубине под корнями пользователя.
+
+        Возвращаем только непустые (в них есть фото) и только те, куда
+        человеку действительно можно: `denied_path` проверяется как везде.
+        """
+        roots = user_roots(user)
+        if not roots:
+            return {"q": q, "folders": []}
+        needle = q.lower()
+        now = time.time()
+        cache_key = (user["id"], "find:" + needle)
+        cached = FOLDER_CACHE["data"].get(cache_key)
+        if cached is not None and now - FOLDER_CACHE["ts"] < 60:
+            return cached
+        found = []
+        for root in roots:
+            base = os.path.realpath(root)
+            if not os.path.isdir(base):
+                continue
+            for cur, dirs, _files in os.walk(base):
+                # мусор и скрытое не обходим вовсе
+                dirs[:] = [d for d in dirs
+                           if d not in SKIP_DIRS and not d.startswith(".")
+                           and not denied_path(os.path.realpath(os.path.join(cur, d)), user)]
+                if cur == base:
+                    continue
+                name = os.path.basename(cur)
+                if needle not in name.lower():
+                    continue
+                found.append((cur, name))
+                if len(found) >= 200:
+                    break
+            if len(found) >= 200:
+                break
+        out = []
+        doc, docparams = doc_sql()
+        with db() as conn:
+            for full, name in found:
+                sql = "SELECT COUNT(*) FROM photos WHERE path LIKE ? ESCAPE '\\'"
+                prm = [like_prefix(full) + "/%"]
+                if doc:
+                    sql += " AND " + doc
+                    prm += docparams
+                cnt = conn.execute(sql, prm).fetchone()[0]
+                if not cnt:
+                    continue
+                rel = full
+                for root in roots:
+                    rb = os.path.realpath(root).rstrip("/")
+                    if full == rb or full.startswith(rb + "/"):
+                        rel = full[len(rb):].lstrip("/") or name
+                        break
+                out.append({"name": name, "path": full, "count": cnt, "rel": rel})
+        out.sort(key=lambda f: (-f["count"], f["rel"].lower()))
+        result = {"q": q, "folders": out}
         FOLDER_CACHE["data"][cache_key] = result
         FOLDER_CACHE["ts"] = now
         return result

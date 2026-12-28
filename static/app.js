@@ -79,6 +79,7 @@
     albumsToggle: document.getElementById("albumsToggle"),
     foldersTitle: document.getElementById("foldersTitle"),
     foldersChev: document.getElementById("foldersChev"),
+    folderFind: document.getElementById("folderFind"),
     // полка альбомов
     albumsBox: document.getElementById("albumsBox"),
     albumsTitle: document.getElementById("albumsTitle"),
@@ -120,6 +121,8 @@
   var state = {
     dir: "",
     q: "",
+    // текст в поле поиска папок: пока он есть, список показывает результаты
+    folderQuery: "",
     sort: "taken_desc",
     // "" — всё, "photo" — снимки, "video" — ролики,
     // "fav" — избранное, "hidden" — скрытые (только у админа)
@@ -239,6 +242,12 @@
     }
 
     // разделы внутри панели сворачиваются каждый сам по себе — как в мобилке
+    if (el.folderFind) {
+      el.folderFind.addEventListener("input", function () {
+        clearTimeout(folderFindTimer);
+        folderFindTimer = setTimeout(loadFolderFind, 350);
+      });
+    }
     bindPanelChev(el.albumsChev, el.valbums, "Развернуть альбомы", "Свернуть альбомы");
     bindPanelChev(el.foldersChev, el.folders, "Развернуть папки", "Свернуть папки");
 
@@ -315,7 +324,50 @@
   }
 
   /* ------------------------------------------------------------- folders */
+  // ------------------------------------------------- поиск папок по имени
+  // Рекурсивный: сервер обходит всё дерево под корнями человека. В ленте
+  // сотни каталогов, листать вглубь руками — минуты, а имя обычно помнят.
+  var folderFindTimer = null;
+
+  function loadFolderFind() {
+    var q = el.folderFind ? el.folderFind.value.trim() : "";
+    state.folderQuery = q;
+    if (!q) {
+      loadFolders();
+      return;
+    }
+    api("/api/folders?q=" + encodeURIComponent(q)).then(function (d) {
+      if (state.folderQuery !== q) { return; }   // ответ на устаревший ввод
+      renderFolderFind(d.folders || [], q);
+    }).catch(function () {});
+  }
+
+  function renderFolderFind(list, q) {
+    el.folders.textContent = "";
+    if (el.foldersTitle) {
+      el.foldersTitle.textContent = "Папки · найдено " + list.length;
+    }
+    list.forEach(function (f) {
+      el.folders.appendChild(makeFolder({
+        name: f.rel || f.name,
+        path: f.path,
+        count: f.count
+      }));
+    });
+    if (!list.length) {
+      var empty = document.createElement("div");
+      empty.className = "folder";
+      empty.style.color = "var(--muted)";
+      empty.style.cursor = "default";
+      empty.textContent = "Папок с таким именем нет";
+      el.folders.appendChild(empty);
+    }
+  }
+
   function renderFolders(data) {
+    // пока в поле поиска есть текст, список показывает результаты поиска:
+    // обычный список при загрузке его не затирает
+    if (state.folderQuery) { return; }
     el.folders.textContent = "";
     var total = (data.folders || []).length;
     if (el.foldersTitle) {
@@ -378,6 +430,12 @@
       b.appendChild(c);
     }
     b.addEventListener("click", function () {
+      // переход из результатов поиска: поле чистим, иначе список так и
+      // останется результатами, а не содержимым выбранной папки
+      if (state.folderQuery) {
+        state.folderQuery = "";
+        if (el.folderFind) { el.folderFind.value = ""; }
+      }
       state.dir = opt.path || "";
       state.year = "";
       state.month = "";
@@ -958,19 +1016,34 @@
     }
 
     if (state.dir) {
-      var parts = state.dir.split("/").filter(Boolean);
+      // Крошки были обрезаны до последнего каталога — «откуда пришёл» терялось.
+      // Теперь вся цепочка; первые две части пути технические (photos и точка
+      // монтирования), их не показываем: человек мыслит именами своих папок.
+      // Длинную цепочку подрезаем с начала: «… › phone › 2026 › 11».
+      var nodes = [];
       var acc = "";
-      parts.forEach(function (p) {
+      state.dir.split("/").filter(Boolean).forEach(function (p, i) {
         acc += "/" + p;
+        if (i >= 2) { nodes.push({ name: p, path: acc }); }
+      });
+      var shown = nodes.length > 3 ? nodes.slice(-3) : nodes;
+      if (nodes.length > shown.length) {
+        var dots = document.createElement("span");
+        dots.textContent = "…";
+        el.crumbs.appendChild(dots);
+      }
+      shown.forEach(function (node, i) {
         var sep = document.createElement("span");
         sep.textContent = "›";
         el.crumbs.appendChild(sep);
         var btn = document.createElement("button");
         btn.type = "button";
-        btn.textContent = p;
-        var target = acc;
+        btn.textContent = node.name;
+        if (i === shown.length - 1) { btn.className = "crumbs__cur"; }
         btn.addEventListener("click", function () {
-          state.dir = target;
+          state.dir = node.path;
+          state.year = "";
+          state.month = "";
           refreshAll();
         });
         el.crumbs.appendChild(btn);

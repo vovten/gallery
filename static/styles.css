@@ -431,6 +431,8 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
   padding: 0;
 }
 .crumbs span { opacity: .5; }
+/* последний каталог в цепочке — то, где человек сейчас */
+.crumbs__cur { color: var(--accent-text, #8fb4ff); font-weight: 600; }
 
 .gridstatus { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
 .gridstatus:empty { display: none; }
@@ -1370,6 +1372,22 @@ body.selecting .tile { cursor: pointer; }
 .sidepanel__chev { color: var(--muted); min-width: 26px; }
 .sidepanel__chev--open { color: var(--accent); }
 
+/* поле поиска папок: одна строка под заголовком, ищем на любой глубине */
+.sidepanel__find {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.sidepanel__find::placeholder { color: var(--muted); }
+.sidepanel__find:focus { border-color: var(--accent); }
+
 /* список — сетка в две колонки, как chunked(2) в мобилке */
 .sidepanel__list {
   display: grid;
@@ -1381,6 +1399,9 @@ body.selecting .tile { cursor: pointer; }
   align-content: start;
 }
 .sidepanel__list--open { max-height: 236px; }
+/* у альбомов строки выше: в них значки под палец, отсюда свои 3 и 6 строк */
+.sidepanel__list--albums { max-height: 132px; }
+.sidepanel__list--albums.sidepanel__list--open { max-height: 268px; }
 
 /* папка: чип на всю ширину колонки */
 .sidepanel__list .folder,
@@ -1406,6 +1427,15 @@ body.selecting .tile { cursor: pointer; }
   font-size: 12.5px;
 }
 .sidepanel__list .albumrow__name { max-width: none; }
+/* ⚙/👥 и ✕ были 22 px — в них не попасть пальцем; теперь квадрат 30 px */
+.sidepanel__list .albumrow__act {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 16px;
+}
+.sidepanel__list .albumrow__act--danger { font-size: 15px; }
+.sidepanel__list .albumrow { padding-right: 2px; }
 
 @media (max-width: 720px) {
   .folderbar { padding: 7px 12px; }
