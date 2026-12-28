@@ -427,7 +427,40 @@
     var timer = null;
     var busy = false;
 
-    function pushName() {
+    // Карточки, которые ждут, пока из них уйдут, чтобы спрятаться по фильтру
+  // «только без имени». Имя сохраняется само через 900 мс, и раньше карточка
+  // исчезала прямо между буквами.
+  var pendingHide = [];
+
+  function flushPendingHide() {
+    pendingHide = pendingHide.filter(function (card) {
+      if (!card.isConnected) { return false; }
+      // фильтр сняли или имя стёрли — прятать нечего
+      if (!el.facesUnnamed.checked || !card.getAttribute("data-name")) { return false; }
+      // фокус всё ещё внутри (имя или дата рождения) — ждём дальше
+      if (card.contains(document.activeElement)) { return true; }
+      card.hidden = true;
+      return false;
+    });
+  }
+
+  /**
+   * Спрятать карточку не раньше, чем человек закончил с ней.
+   *
+   * Отдельного таймера нет: ждём события фокуса. `focusin` надёжнее
+   * `focusout` — он приходит уже с новым элементом, и не важно, куда ушли:
+   * в соседнее поле той же карточки, в поиск или вообще из окна.
+   */
+  function queueHide(card) {
+    if (pendingHide.indexOf(card) < 0) { pendingHide.push(card); }
+    flushPendingHide();
+  }
+
+  document.addEventListener("focusin", flushPendingHide, true);
+  document.addEventListener("focusout", flushPendingHide, true);
+  window.addEventListener("blur", flushPendingHide);
+
+  function pushName() {
       var val = nm.value.trim();
       if (val === orig.trim()) { stat.textContent = ""; return; }
       if (busy) { timer = setTimeout(pushName, 900); return; }
@@ -442,7 +475,10 @@
         orig = nm.value;
         card.classList.toggle("facecard--named", !!c.name);
         stat.textContent = "сохранено";
-        if (el.facesUnnamed.checked && c.name) { card.hidden = true; }
+        // Фильтр «без имени» убирает карточку только когда из неё ушли:
+        // имя сохраняется на паузе 900 мс, и раньше карточка исчезала
+        // прямо между буквами.
+        if (el.facesUnnamed.checked && c.name) { queueHide(card); }
       }).catch(function (e) {
         busy = false;
         stat.textContent = "не сохранилось";
