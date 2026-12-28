@@ -1267,6 +1267,30 @@ body.selecting .tile { cursor: pointer; }
 .albumpick__new { display: flex; gap: 8px; margin-bottom: 8px; }
 .albumpick__new .share__input { font-family: inherit; }
 
+/* Пояснение к галочке живёт под «i»: в диалоге важен сам переключатель,
+   а абзац текста под ним отодвигал кнопки. */
+.checkrow { display: flex; align-items: center; gap: 6px; }
+.checkrow .check { margin-bottom: 0; }
+.checkinfo {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .2);
+  background: transparent;
+  color: #8e9cb5;
+  font-size: 11px;
+  font-weight: 600;
+  font-style: italic;
+  line-height: 1;
+  cursor: pointer;
+  font-family: Georgia, "Times New Roman", serif;
+}
+.checkinfo:hover { color: #dfe6f3; border-color: #8fb6ff; }
+.checkinfo[aria-expanded="true"] { color: var(--accent-text, #8fb4ff); border-color: var(--accent-text, #8fb4ff); }
+.checkinfo:focus-visible { outline: 2px solid #8fb6ff; outline-offset: 1px; }
+
 .share__note {
   margin: 8px 0 0;
   font-size: 12px;
@@ -1453,7 +1477,22 @@ body.selecting .tile { cursor: pointer; }
   display: flex;
   flex-direction: column;
   min-width: 0;
+  overflow: hidden;
   line-height: 1.25;
+}
+/* Не влезло — не многоточие, а медленный проезд туда-обратно: три буквы
+   из названия прочитать нельзя. Скорость и амплитуду считает startMarquee(). */
+.marquee {
+  display: inline-block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.marquee--on { text-overflow: clip; animation: marq var(--dur, 6s) linear infinite alternate; }
+@keyframes marq {
+  from { transform: translateX(0); }
+  to { transform: translateX(var(--shift, 0px)); }
 }
 .albumrow__count--sub { font-size: 10.5px; line-height: 1.2; }
 /* ⚙/👥 и ✕ были 22 px — в них не попасть пальцем; теперь квадрат 30 px */

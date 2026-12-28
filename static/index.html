@@ -341,13 +341,17 @@
         <input id="albumSetName" class="share__input" type="text" maxlength="60"
                autocomplete="off" placeholder="Название альбома">
       </label>
-      <label class="check">
-        <input type="checkbox" id="albumSetAll">
-        <span>Доступен всем пользователям</span>
-      </label>
-      <p class="share__note">По умолчанию альбом виден только вам. Отметьте галочку —
-        и остальные увидят его в своей полке альбомов и смогут смотреть файлы.
-        Менять состав по-прежнему сможете только вы.</p>
+      <div class="checkrow">
+        <label class="check">
+          <input type="checkbox" id="albumSetAll">
+          <span>Доступен всем пользователям</span>
+        </label>
+        <button class="checkinfo" id="albumSetInfo" type="button"
+                aria-label="Что значит эта галочка" aria-expanded="false">i</button>
+      </div>
+      <p class="share__note" id="albumSetNote" hidden>По умолчанию альбом виден только вам.
+        Отметьте галочку — и остальные увидят его в своей полке альбомов и смогут
+        смотреть файлы. Менять состав по-прежнему сможете только вы.</p>
       <div class="share__hint" id="albumSetHint"></div>
     </div>
   </div>

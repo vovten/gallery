@@ -82,6 +82,8 @@
     folderFind: document.getElementById("folderFind"),
     albumFind: document.getElementById("albumFind"),
     albumSetName: document.getElementById("albumSetName"),
+    albumSetInfo: document.getElementById("albumSetInfo"),
+    albumSetNote: document.getElementById("albumSetNote"),
     // полка альбомов
     albumsBox: document.getElementById("albumsBox"),
     albumsTitle: document.getElementById("albumsTitle"),
@@ -258,6 +260,15 @@
         albumFindTimer = setTimeout(loadAlbumFind, 300);
       });
     }
+    if (el.albumSetInfo) {
+      el.albumSetInfo.addEventListener("click", toggleAlbumNote);
+    }
+    // ширина панели меняется (сворачивание, окно) — пересчитываем бегущие строки
+    var marqueeResize = null;
+    window.addEventListener("resize", function () {
+      clearTimeout(marqueeResize);
+      marqueeResize = setTimeout(function () { startAllMarquees(); }, 250);
+    });
     if (el.albumSetName) {
       el.albumSetName.addEventListener("input", function () {
         clearTimeout(albumNameTimer);
@@ -509,6 +520,7 @@
     list.forEach(function (a) {
       el.valbums.appendChild(makeAlbumRow(a));
     });
+    startAllMarquees();
     if (!list.length) {
       var empty = document.createElement("span");
       empty.className = "albumrow__count";
@@ -530,6 +542,27 @@
       return needles.every(function (n) { return t.indexOf(n) >= 0; });
     });
     renderAlbumFind(hits, q);
+  }
+
+  // ------------------------------------------ название, которое не влезает
+  // Многоточие в узкой панели оставляло три буквы — прочитать альбом нельзя.
+  // Едем туда-обратно с постоянной скоростью ≈25 px/с: длинное имя не
+  // проносится мимо глаз, короткое вообще не трогаем.
+  function startMarquee(node) {
+    if (!node) { return; }
+    node.classList.remove("marquee--on");
+    node.style.removeProperty("--shift");
+    node.style.removeProperty("--dur");
+    var over = node.scrollWidth - node.clientWidth;
+    if (over <= 2) { return; }
+    node.style.setProperty("--shift", (-over) + "px");
+    node.style.setProperty("--dur", Math.max(3, Math.min(14, Math.round(over / 25))) + "s");
+    node.classList.add("marquee--on");
+  }
+
+  function startAllMarquees(root) {
+    var nodes = (root || document).querySelectorAll("#valbums .albumrow__name");
+    Array.prototype.forEach.call(nodes, startMarquee);
   }
 
   function albumById(id) {
@@ -579,7 +612,7 @@
     var txt = document.createElement("span");
     txt.className = "albumrow__txt";
     var nm = document.createElement("span");
-    nm.className = "albumrow__name";
+    nm.className = "albumrow__name marquee";
     nm.textContent = a.title;
     var cn = document.createElement("span");
     cn.className = "albumrow__count albumrow__count--sub";
@@ -637,6 +670,7 @@
     state.albums.forEach(function (a) {
       el.valbums.appendChild(makeAlbumRow(a));
     });
+    startAllMarquees();
     if (!state.albums.length) {
       var empty = document.createElement("span");
       empty.className = "albumrow__count";
@@ -837,11 +871,16 @@
   function openAlbumSet(a) {
     state.albumSet = a;
     el.albumSetTitle.textContent = a.title;
+    el.albumSetTitle.classList.add("marquee");
     if (el.albumSetName) { el.albumSetName.value = a.title; }
     el.albumSetAll.checked = !!a.visible_all;
     el.albumSetAll.disabled = false;
+    if (el.albumSetNote) { el.albumSetNote.hidden = true; }
+    if (el.albumSetInfo) { el.albumSetInfo.setAttribute("aria-expanded", "false"); }
     albumSetHint("");
     el.albumSetDlg.hidden = false;
+    // мерить можно только когда диалог уже видим
+    requestAnimationFrame(function () { startMarquee(el.albumSetTitle); });
   }
 
   function closeAlbumSet() {
@@ -852,6 +891,13 @@
   // Имя альбома сохраняется само, как остальные настройки: 900 мс после конца
   // ввода. Ответ сервера — единственная правда: он же проверяет уникальность.
   var albumNameTimer = null;
+
+  function toggleAlbumNote() {
+    if (!el.albumSetNote) { return; }
+    var show = el.albumSetNote.hidden;
+    el.albumSetNote.hidden = !show;
+    if (el.albumSetInfo) { el.albumSetInfo.setAttribute("aria-expanded", show ? "true" : "false"); }
+  }
 
   function saveAlbumTitle(value) {
     var a = state.albumSet;
@@ -866,6 +912,7 @@
     postJson("/api/valbums/rename", { id: a.id, title: title }).then(function (d) {
       a.title = (d && d.title) || title;
       el.albumSetTitle.textContent = a.title;
+      requestAnimationFrame(function () { startMarquee(el.albumSetTitle); });
       albumSetHint("Сохранено");
       if (String(state.album) === String(a.id)) {
         state.albumTitle = a.title;
