@@ -855,6 +855,7 @@
         state.open = {};
         render();
         loadTree("");
+        openTicked();
       });
       el.list.appendChild(b);
     });
@@ -1064,6 +1065,7 @@
           state.tree = {};
           state.open = {};
           loadTree("");
+          openTicked();
         }
         if (d.created_password) {
           state.notice = {
@@ -1835,6 +1837,45 @@
     }).catch(function (e) { toast(e.message, "err"); });
   }
 
+  /*
+   * Раскрыть ветки, в которых уже стоят галочки. Без этого повторный вход
+   * в карточку выглядел как «всё слетело»: отметка лежит внутри свёрнутого
+   * родителя, а сверху — пустые корни.
+   */
+  function openTicked() {
+    var paths = selectedRoots().concat(Object.keys(state.deny));
+    var need = [];
+    paths.forEach(function (p) {
+      var parts = p.split("/");
+      for (var i = parts.length - 1; i >= 2; i--) {
+        var up = parts.slice(0, i).join("/");
+        var inside = state.allRoots.indexOf(up) >= 0 || state.allRoots.some(function (r) {
+          return up.indexOf(r + "/") === 0;
+        });
+        if (!inside) { break; }
+        if (need.indexOf(up) < 0) { need.push(up); }
+      }
+    });
+    need.sort(function (a, b) { return a.split("/").length - b.split("/").length; });
+    var chain = Promise.resolve();
+    need.forEach(function (p) {
+      chain = chain.then(function () {
+        if (state.tree[p] || state.open[p]) { return null; }
+        return api("/api/admin/tree?parent=" + encodeURIComponent(p)).then(function (d) {
+          state.tree[p] = d.folders || [];
+          state.open[p] = true;
+        }).catch(function () { return null; });
+      });
+    });
+    chain.then(function () { renderTree(); });
+  }
+
+  /* Есть ли под путём отмеченный потомок — тогда родитель рисуется «неполным». */
+  function tickedBelow(path) {
+    var pre = path + "/";
+    return selectedRoots().some(function (p) { return p.indexOf(pre) === 0; });
+  }
+
   /* Путь уже покрыт отмеченным родителем? Возвращает предка или null. */
   function coveredBy(path) {
     var parts = path.split("/");
@@ -1914,6 +1955,12 @@
         row.className += " rootline--deny";
       } else if (cov) {
         box.title = "входит в выбранный каталог " + cov;
+      }
+      // Внутри свёрнутой ветки есть отметки — рисуем «неполную» галочку,
+      // иначе корень выглядит пустым и кажется, что доступа нет.
+      if (!disabled && !box.checked && tickedBelow(path)) {
+        box.indeterminate = true;
+        box.title = "внутри есть отмеченные папки";
       }
       box.addEventListener("change", function () {
         if (box.checked) {
