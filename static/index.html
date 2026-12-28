@@ -175,8 +175,8 @@
           <span class="sidepanel__title" id="albumsTitle">Альбомы</span>
           <input id="albumFind" class="sidepanel__find" type="search" autocomplete="off"
                  placeholder="Поиск альбомов…" aria-label="Поиск альбомов">
-          <button class="sidepanel__btn sidepanel__btn--new" id="albumNew" type="button"
-                  title="Новый альбом" aria-label="Новый альбом">+ Новый</button>
+          <button class="sidepanel__btn sidepanel__btn--plus" id="albumNew" type="button"
+                  title="Новый альбом" aria-label="Новый альбом">+</button>
           <button class="sidepanel__btn sidepanel__chev" id="albumsChev" type="button"
                   title="Развернуть альбомы" aria-expanded="false">⌄</button>
         </div>
@@ -344,7 +344,7 @@
       <div class="checkrow">
         <label class="check">
           <input type="checkbox" id="albumSetAll">
-          <span>Доступен всем пользователям</span>
+          <span>Доступен всем</span>
         </label>
         <button class="checkinfo" id="albumSetInfo" type="button"
                 aria-label="Что значит эта галочка" aria-expanded="false">i</button>
@@ -353,6 +353,7 @@
         Отметьте галочку — и остальные увидят его в своей полке альбомов и смогут
         смотреть файлы. Менять состав по-прежнему сможете только вы.</p>
       <div class="share__hint" id="albumSetHint"></div>
+      <button class="share__del" id="albumSetDel" type="button">Удалить альбом</button>
     </div>
   </div>
 

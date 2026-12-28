@@ -83,6 +83,7 @@
     albumFind: document.getElementById("albumFind"),
     albumSetName: document.getElementById("albumSetName"),
     albumSetInfo: document.getElementById("albumSetInfo"),
+    albumSetDel: document.getElementById("albumSetDel"),
     albumSetNote: document.getElementById("albumSetNote"),
     // полка альбомов
     albumsBox: document.getElementById("albumsBox"),
@@ -262,6 +263,9 @@
     }
     if (el.albumSetInfo) {
       el.albumSetInfo.addEventListener("click", toggleAlbumNote);
+    }
+    if (el.albumSetDel) {
+      el.albumSetDel.addEventListener("click", deleteFromSettings);
     }
     // ширина панели меняется (сворачивание, окно) — пересчитываем бегущие строки
     var marqueeResize = null;
@@ -482,68 +486,6 @@
   // Альбом — это подборка, а не папка: файлы лежат где угодно на диске,
   // в альбоме хранятся только ссылки. Поэтому альбом открывается флагом
   // ?valbum=N в запросах, а папка при этом сбрасывается.
-  // Корзина рисуется SVG, а не «✕»: крестик читался как «закрыть», а действие
-  // здесь необратимое — альбом исчезнет у всех, кому он был виден.
-  function trashIcon() {
-    var ns = "http://www.w3.org/2000/svg";
-    var svg = document.createElementNS(ns, "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("width", "15");
-    svg.setAttribute("height", "15");
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "1.8");
-    svg.setAttribute("stroke-linecap", "round");
-    svg.setAttribute("stroke-linejoin", "round");
-    svg.setAttribute("aria-hidden", "true");
-    [["path", { d: "M4 7h16" }],
-     ["path", { d: "M9.5 7V5.2h5V7" }],
-     ["path", { d: "M6.6 7l.8 12.1a2 2 0 0 0 2 1.9h5.2a2 2 0 0 0 2-1.9L17.4 7" }],
-     ["path", { d: "M10.4 11v6" }],
-     ["path", { d: "M13.6 11v6" }]
-    ].forEach(function (spec) {
-      var n = document.createElementNS(ns, spec[0]);
-      Object.keys(spec[1]).forEach(function (k) { n.setAttribute(k, spec[1][k]); });
-      svg.appendChild(n);
-    });
-    return svg;
-  }
-
-  // ------------------------------------------------- поиск альбомов по имени
-  var albumFindTimer = null;
-
-  function renderAlbumFind(list, q) {
-    el.valbums.textContent = "";
-    if (el.albumsTitle) {
-      el.albumsTitle.textContent = "Альбомы · найдено " + list.length;
-    }
-    list.forEach(function (a) {
-      el.valbums.appendChild(makeAlbumRow(a));
-    });
-    startAllMarquees();
-    if (!list.length) {
-      var empty = document.createElement("span");
-      empty.className = "albumrow__count";
-      empty.textContent = "Альбомов с таким именем нет";
-      el.valbums.appendChild(empty);
-    }
-  }
-
-  function loadAlbumFind() {
-    var q = el.albumFind ? el.albumFind.value.trim() : "";
-    state.albumQuery = q;
-    if (!q) {
-      renderAlbums();
-      return;
-    }
-    var needles = q.toLowerCase().split(/\s+/).filter(Boolean);
-    var hits = state.albums.filter(function (a) {
-      var t = (a.title || "").toLowerCase();
-      return needles.every(function (n) { return t.indexOf(n) >= 0; });
-    });
-    renderAlbumFind(hits, q);
-  }
-
   // ------------------------------------------ название, которое не влезает
   // Многоточие в узкой панели оставляло три буквы — прочитать альбом нельзя.
   // Едем туда-обратно с постоянной скоростью ≈25 px/с: длинное имя не
@@ -616,16 +558,18 @@
     nm.textContent = a.title;
     var cn = document.createElement("span");
     cn.className = "albumrow__count albumrow__count--sub";
-    cn.textContent = a.count ? fmtNum(a.count) + " фото" : "пусто";
+    cn.textContent = fmtNum(a.count);
     txt.appendChild(nm);
-    txt.appendChild(cn);
+    // пустой альбом цифру не показывает: «0» рядом с названием читается
+    // как сломанный счётчик
+    if (a.count) { txt.appendChild(cn); }
     open.appendChild(ic);
     open.appendChild(txt);
     open.addEventListener("click", function () { openAlbum(a.id, a.title); });
     row.appendChild(open);
 
     // Свой альбом можно открыть всем: настройки владельца, а не админские.
-    if (a.can_share) {
+    if (a.can_share || a.can_edit) {
       var cfg = document.createElement("button");
       cfg.type = "button";
       cfg.className = "albumrow__act" + (a.visible_all ? " albumrow__act--on" : "");
@@ -639,21 +583,8 @@
       });
       row.appendChild(cfg);
     }
-    // Доступ конкретным людям выдаётся в админке, рядом с каталогами:
-    // одно место для «что человек видит», без второго ключика в галерее.
-    if (a.can_edit) {
-      var del = document.createElement("button");
-      del.type = "button";
-      del.className = "albumrow__act albumrow__act--danger";
-      del.title = "Удалить альбом (файлы останутся)";
-      del.setAttribute("aria-label", "Удалить альбом");
-      del.appendChild(trashIcon());
-      del.addEventListener("click", function (e) {
-        e.stopPropagation();
-        askDeleteAlbum(a);
-      });
-      row.appendChild(del);
-    }
+    // Удаления в строке нет: оно живёт в настройках альбома. В списке на
+    // корзину легко попасть пальцем вместо «открыть», а удаляют редко.
     return row;
   }
 
@@ -875,6 +806,7 @@
     if (el.albumSetName) { el.albumSetName.value = a.title; }
     el.albumSetAll.checked = !!a.visible_all;
     el.albumSetAll.disabled = false;
+    if (el.albumSetDel) { el.albumSetDel.hidden = !a.can_edit; }
     if (el.albumSetNote) { el.albumSetNote.hidden = true; }
     if (el.albumSetInfo) { el.albumSetInfo.setAttribute("aria-expanded", "false"); }
     albumSetHint("");
@@ -891,6 +823,13 @@
   // Имя альбома сохраняется само, как остальные настройки: 900 мс после конца
   // ввода. Ответ сервера — единственная правда: он же проверяет уникальность.
   var albumNameTimer = null;
+
+  function deleteFromSettings() {
+    var a = state.albumSet;
+    if (!a) { return; }
+    closeAlbumSet();
+    askDeleteAlbum(a);
+  }
 
   function toggleAlbumNote() {
     if (!el.albumSetNote) { return; }
