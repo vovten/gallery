@@ -76,6 +76,7 @@
     adminBox: document.getElementById("adminBox"),
     logout: document.getElementById("logout"),
     foldersToggle: document.getElementById("foldersToggle"),
+    albumsToggle: document.getElementById("albumsToggle"),
     foldersTitle: document.getElementById("foldersTitle"),
     foldersChev: document.getElementById("foldersChev"),
     // полка альбомов
@@ -162,21 +163,41 @@
 
   /* ------------------------------------------------------ сворачивание папок */
   var FOLDERS_KEY = "gallery.folders";
+  var PANEL_KEY = "gallery.panel";     // "" | "folders" | "albums"
+  var panel = "";
 
-  function setFoldersCollapsed(collapsed, remember) {
-    document.body.classList.toggle("folders-collapsed", collapsed);
+  /**
+   * Панель открывается «по одной»: папки — диск, альбомы — подборки.
+   * Раньше это было одно окно на два раздела, и на подборки оставалось
+   * три строки. Повторное нажатие своей кнопки закрывает панель,
+   * нажатие соседней — переключает на другой раздел.
+   */
+  function setPanel(which, remember) {
+    panel = which || "";
+    document.body.classList.toggle("folders-collapsed", panel === "");
+    document.body.classList.toggle("panel-folders", panel === "folders");
+    document.body.classList.toggle("panel-albums", panel === "albums");
     if (el.foldersToggle) {
-      el.foldersToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
-      el.foldersToggle.title = collapsed ? "Показать папки и альбомы (Ctrl+B)"
-        : "Скрыть папки и альбомы (Ctrl+B)";
+      el.foldersToggle.setAttribute("aria-expanded", panel === "folders" ? "true" : "false");
+      el.foldersToggle.title = panel === "folders" ? "Скрыть папки (Ctrl+B)"
+        : "Показать папки (Ctrl+B)";
+    }
+    if (el.albumsToggle) {
+      el.albumsToggle.setAttribute("aria-expanded", panel === "albums" ? "true" : "false");
+      el.albumsToggle.title = panel === "albums" ? "Скрыть альбомы (Ctrl+Shift+B)"
+        : "Показать альбомы (Ctrl+Shift+B)";
     }
     if (remember) {
-      try { localStorage.setItem(FOLDERS_KEY, collapsed ? "1" : "0"); } catch (e) {}
+      try { localStorage.setItem(PANEL_KEY, panel); } catch (e) {}
     }
   }
 
+  function togglePanel(which) {
+    setPanel(panel === which ? "" : which, true);
+  }
+
   function toggleFolders() {
-    setFoldersCollapsed(!document.body.classList.contains("folders-collapsed"), true);
+    togglePanel("folders");
   }
 
   /**
@@ -196,12 +217,25 @@
 
   function initFoldersBar() {
     var saved = null;
-    try { saved = localStorage.getItem(FOLDERS_KEY); } catch (e) {}
-    // по умолчанию папки скрыты: строка появляется только по кнопке 📁
-    setFoldersCollapsed(saved !== "0", false);
+    var legacy = null;
+    try {
+      saved = localStorage.getItem(PANEL_KEY);
+      legacy = localStorage.getItem(FOLDERS_KEY);
+    } catch (e) {}
+    // по умолчанию панель скрыта: строка появляется только по кнопке
+    var start = "";
+    if (saved === "albums" || saved === "folders") {
+      start = saved;
+    } else if (legacy === "0") {
+      start = "folders";          // старый ключ: «папки были раскрыты»
+    }
+    setPanel(start, false);
 
     if (el.foldersToggle) {
       el.foldersToggle.addEventListener("click", toggleFolders);
+    }
+    if (el.albumsToggle) {
+      el.albumsToggle.addEventListener("click", function () { togglePanel("albums"); });
     }
 
     // разделы внутри панели сворачиваются каждый сам по себе — как в мобилке
@@ -211,7 +245,8 @@
     document.addEventListener("keydown", function (e) {
       if (e.key === "b" && (e.ctrlKey || e.metaKey) && !e.altKey) {
         e.preventDefault();
-        toggleFolders();
+        // Ctrl+B — папки, Ctrl+Shift+B — альбомы
+        if (e.shiftKey) { togglePanel("albums"); } else { toggleFolders(); }
       }
     });
   }

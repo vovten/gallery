@@ -327,6 +327,10 @@ body { display: flex; flex-direction: column; }
 /* -------------------------------------------------- строка папок под поиском */
 /* По умолчанию папки скрыты целиком: раскрываются кнопкой 📁 в шапке. */
 body.folders-collapsed .folderbar { display: none; }
+/* В панели показывается только тот раздел, чья кнопка нажата: папки — диск,
+   альбомы — подборки. Вместе они не влезали, и альбомам доставалось три строки. */
+body.panel-albums #foldersBox,
+body.panel-folders #albumsBox { display: none; }
 
 .folderbar {
   display: flex;

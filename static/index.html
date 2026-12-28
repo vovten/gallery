@@ -125,6 +125,18 @@
           </button>
         </div>
       </div>
+      <!-- две отдельные кнопки: папки — диск, альбомы — подборки.
+           Раньше обе жили в одном окне, и альбомам доставалось три строки. -->
+      <button id="albumsToggle" class="btn btn--ghost foldersBtn albumsBtn" type="button"
+              aria-expanded="false" aria-controls="albumsBox" title="Показать альбомы (Ctrl+Shift+B)">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7.5 3.2h10.3a2 2 0 0 1 2 2v10.3"/>
+          <rect x="4.2" y="7.2" width="13.6" height="13.6" rx="2"/>
+          <path d="m4.6 17.2 3.1-3.6 2.4 2.4 1.9-1.9 2.2 3.1"/>
+        </svg>
+        <span class="foldersBtn__chev" aria-hidden="true">‹</span>
+      </button>
       <button id="foldersToggle" class="btn btn--ghost foldersBtn" type="button"
               aria-expanded="false" aria-controls="folders" title="Показать папки (Ctrl+B)">
         <span class="foldersBtn__icon" aria-hidden="true">📁</span>
@@ -168,7 +180,7 @@
         </div>
         <nav class="sidepanel__list" id="valbums"></nav>
       </section>
-      <section class="sidepanel__sec">
+      <section class="sidepanel__sec" id="foldersBox">
         <div class="sidepanel__head">
           <span class="sidepanel__title" id="foldersTitle">Папки</span>
           <button class="sidepanel__btn sidepanel__chev" id="foldersChev" type="button"
