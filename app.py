@@ -140,6 +140,17 @@ SCAN = {
 }
 SCAN_LOCK = threading.Lock()
 FOLDER_CACHE = {"ts": 0.0, "data": {}}
+# Список альбомов (папки + обложки) считается редко меняющимся: кэш на минуту,
+# сбрасывается вместе с папками, как только меняется состав фото.
+ALBUMS_CACHE = {"ts": 0.0, "data": {}}
+
+
+def drop_caches():
+    """Данные фото изменились — забыть и папки, и альбомы."""
+    FOLDER_CACHE["ts"] = 0.0
+    FOLDER_CACHE["data"].clear()
+    ALBUMS_CACHE["ts"] = 0.0
+    ALBUMS_CACHE["data"].clear()
 
 
 # ---------------------------------------------------------------- database ---
@@ -767,7 +778,7 @@ def delete_one(pid):
         conn.execute("DELETE FROM photos WHERE id = ?", (pid,))
         for table in ("doc_flags", "trash_flags", "doc_label", "album_photos"):
             conn.execute("DELETE FROM %s WHERE photo_id = ?" % table, (pid,))
-    FOLDER_CACHE["ts"] = 0.0
+    drop_caches()
     return 200, {"ok": True, "id": pid, "name": row["name"],
                  "trashed": moved, "missing": missing}
 
@@ -1124,7 +1135,7 @@ def scan():
     finally:
         with SCAN_LOCK:
             SCAN.update(running=False, finished=time.time(), current="")
-            FOLDER_CACHE["ts"] = 0.0
+            drop_caches()
     return True
 
 
@@ -2397,7 +2408,7 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 uploads.handle(self, conn, user, path)
             # новая папка/фото — дерево и «недавние» не должны жить в старом кэше
-            FOLDER_CACHE["ts"] = 0.0
+            drop_caches()
         elif path.startswith("/api/admin/users"):
             if not self._admin_guard(user):
                 return
@@ -2677,8 +2688,7 @@ class Handler(BaseHTTPRequestHandler):
                 set_setting(conn, "doc_threshold", "%.4f" % thr)
             TRASH_FLAG["val"] = None
             TRASH_FLAG["ts"] = 0.0
-            FOLDER_CACHE["data"].clear()
-            FOLDER_CACHE["ts"] = 0.0
+            drop_caches()
             with db() as conn:
                 flagged = self._docs_flagged(conn)
             self._json(200, {"ok": True, "docs_threshold": thr,
@@ -2696,8 +2706,7 @@ class Handler(BaseHTTPRequestHandler):
                 set_setting(conn, "hide_documents", "1" if on else "0")
             DOCS_FLAG["on"] = None
             DOCS_FLAG["ts"] = 0.0
-            FOLDER_CACHE["data"].clear()
-            FOLDER_CACHE["ts"] = 0.0
+            drop_caches()
 
         raw = data.get("search_delay_ms")
         if raw is None:
@@ -2788,8 +2797,7 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT COUNT(*) FROM trash_flags WHERE score >= ?", (thr,)).fetchone()[0]
         DOCS_FLAG["on"] = None
         DOCS_FLAG["ts"] = 0.0
-        FOLDER_CACHE["data"].clear()
-        FOLDER_CACHE["ts"] = 0.0
+        drop_caches()
         stats = payload.get("stats") or {}
         stats["hidden_now"] = int(hidden)
         stats["total"] = len(scores)
@@ -2933,8 +2941,7 @@ class Handler(BaseHTTPRequestHandler):
             score = conn.execute(
                 "SELECT score FROM trash_flags WHERE photo_id = ?",
                 (pid,)).fetchone()
-        FOLDER_CACHE["data"].clear()
-        FOLDER_CACHE["ts"] = 0.0
+            drop_caches()
         self._json(200, {"ok": True, "id": pid, "label": label,
                          "score": score[0] if score else None,
                          "counts": counts})
@@ -3022,8 +3029,7 @@ class Handler(BaseHTTPRequestHandler):
             conn.execute("UPDATE photos SET taken = ?, taken_fixed = 1 WHERE id = ?",
                          (float(ts), pid))
             conn.commit()
-        FOLDER_CACHE["data"].clear()
-        FOLDER_CACHE["ts"] = 0.0
+        drop_caches()
         self._json(200, {"ok": True, "id": pid, "ts": ts,
                          "date": iso_client(ts), "fixed": True})
 
@@ -3819,19 +3825,42 @@ class Handler(BaseHTTPRequestHandler):
         Клиенту нужен плоский список с обложкой. Обложка — первое фото
         из папки по дате съёмки.
         """
+        # Список альбомов — та же верхняя папка и та же обложка. Считаем его
+        # раз в минуту на человека: раньше каждый заход «домой» заново
+        # перебирал 30 папок с сортировкой по всем 29 тысячам строк, и кнопка
+        # «домик» думала по две секунды, а под нагрузкой — по двадцать.
+        now = time.time()
+        cached = ALBUMS_CACHE["data"].get(user["id"])
+        if cached is not None and now - ALBUMS_CACHE["ts"] < 60:
+            return cached
         top = self._folders("", user)
         out = []
         vis, vparams = access_sql(user)
         if vis is None:
             return {"albums": []}
         doc, docparams = doc_sql()
+        # Папки из _folders уже прошли права и корни, поэтому в запросе обложки
+        # хватает самого пути и вычеркнутых подпапок: длинная цепочка OR по
+        # корням не давала индексу шанса и превращала поиск обложки в скан.
+        deny_parts, deny_params = [], []
+        for d in user_deny(user):
+            dr = os.path.realpath(d)
+            deny_parts.append("path LIKE ? ESCAPE '\\'")
+            deny_params.append(like_prefix(dr) + "/%")
         with db() as conn:
             for f in top.get("folders", []):
+                # Пустая папка — сразу мимо: сортировка по индексу дат идёт от
+                # самых новых снимков и, не найдя ни одного, проходит все 29 тысяч
+                # строк. Именно на пустых папках список альбомов и висел.
+                if not f.get("count"):
+                    continue
                 real = f["path"]
                 sql = ("SELECT id, path, name, size, w, h, COALESCE(taken, mtime) AS ts"
-                       " FROM photos WHERE " + vis +
-                       " AND path LIKE ? ESCAPE '\\'")
-                prm = list(vparams) + [like_prefix(real) + "/%"]
+                       " FROM photos WHERE path LIKE ? ESCAPE '\\'")
+                prm = [like_prefix(real) + "/%"]
+                if deny_parts:
+                    sql += " AND NOT (" + " OR ".join(deny_parts) + ")"
+                    prm += deny_params
                 if doc:
                     sql += " AND " + doc
                     prm += docparams
@@ -3850,7 +3879,10 @@ class Handler(BaseHTTPRequestHandler):
                     "cover_id": row["id"],
                 })
         out.sort(key=lambda a: a["title"].lower())
-        return {"albums": out, "items": out}
+        result = {"albums": out, "items": out}
+        ALBUMS_CACHE["data"][user["id"]] = result
+        ALBUMS_CACHE["ts"] = now
+        return result
 
         # ------------------------------------------------------- семантика ---
     def _search_alive(self):
