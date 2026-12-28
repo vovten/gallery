@@ -498,7 +498,9 @@
     var over = node.scrollWidth - node.clientWidth;
     if (over <= 2) { return; }
     node.style.setProperty("--shift", (-over) + "px");
-    node.style.setProperty("--dur", Math.max(3, Math.min(14, Math.round(over / 25))) + "s");
+    // 75 px/с — втрое быстрее прежнего, как просил Вова. Секунды с десятой:
+    // округление до целых на коротких названиях давало рывок.
+    node.style.setProperty("--dur", Math.max(0.6, Math.min(6, over / 75)).toFixed(1) + "s");
     node.classList.add("marquee--on");
   }
 
@@ -2630,12 +2632,9 @@
   }
 
   // ---------------------------------------------------------- пункты воронки
-  // Админ галочками отмечает, какие пункты видят обычные пользователи.
-  // «Всё» — старшая галочка: стоит = всё разрешено (кроме скрытых), остальные
-  // галочки серые и неактивные. Снял — все остаются включёнными, но поштучно.
-  // «Скрытые» — отдельная опт-ин галочка: «всё» их не включает никогда.
-  var FUNNEL_ALL = ["all", "photo", "video", "fav", "hidden"];
-
+  // Что показывать обычному пользователю, по-прежнему решает настройка
+  // funnel_kinds на сервере: список пунктов просто фильтруется. Галочек
+  // в самом меню больше нет — Вова отказался от этой идеи.
   function funnelCode(item) {
     return item.getAttribute("data-kind") || "all";
   }
@@ -2651,32 +2650,6 @@
     return funnelAllOn() || state.funnelKinds.indexOf(code) >= 0;
   }
 
-  /** Поштучная галочка заблокирована старшей «Всё» (но не сама «Всё» и не скрытые). */
-  function funnelLocked(code) {
-    return funnelAllOn() && code !== "all" && code !== "hidden";
-  }
-
-  function funnelSorted(list) {
-    var out = list.slice();
-    out.sort(function (a, b) { return FUNNEL_ALL.indexOf(a) - FUNNEL_ALL.indexOf(b); });
-    return out;
-  }
-
-  /** Квадратик-галочка слева от названия — есть только у админа. */
-  function buildFunnelChecks() {
-    if (!el.kindMenu) { return; }
-    var items = el.kindMenu.querySelectorAll(".menu__item");
-    for (var i = 0; i < items.length; i++) {
-      if (items[i].querySelector(".menu__chk")) { continue; }
-      var box = document.createElement("span");
-      box.className = "menu__chk";
-      box.setAttribute("aria-hidden", "true");
-      box.textContent = "✓";
-      box.hidden = true;
-      items[i].insertBefore(box, items[i].firstChild);
-    }
-  }
-
   function applyFunnelKinds() {
     if (!el.kindMenu) { return; }
     var items = el.kindMenu.querySelectorAll(".menu__item");
@@ -2684,13 +2657,6 @@
       var item = items[i];
       var code = funnelCode(item);
       var on = funnelEnabled(code);
-      var box = item.querySelector(".menu__chk");
-      if (box) {
-        box.hidden = !state.isAdmin;
-        box.classList.toggle("menu__chk--on", on);
-        // заблокированная галочка видна, но не кликается — как в мобилке
-        box.classList.toggle("menu__chk--dis", funnelLocked(code));
-      }
       item.classList.toggle("menu__item--off", state.isAdmin && !on);
       if (!state.isAdmin) { item.hidden = !on; }
     }
@@ -2702,42 +2668,6 @@
       writeHash();
       if (state.photos.length) { loadPhotos(true); loadTimeline(); }
     }
-  }
-
-  function toggleFunnelKind(code) {
-    if (!state.isAdmin) { return; }
-    if (funnelLocked(code)) { return; }
-    var before = state.funnelKinds.slice();
-    var hasHidden = before.indexOf("hidden") >= 0;
-    var next;
-    if (code === "hidden") {
-      // опт-ин галочка: работает и при отмеченном «Всё»
-      next = before.slice();
-      var at = next.indexOf("hidden");
-      if (at >= 0) { next.splice(at, 1); } else { next.push("hidden"); }
-    } else if (code === "all") {
-      if (funnelAllOn()) {
-        // сняли «всё» — ничего не прячем, но разблокировали поштучные
-        next = ["photo", "video", "fav"];
-      } else {
-        next = ["all"];
-      }
-      if (hasHidden) { next.push("hidden"); }
-    } else {
-      next = before.filter(function (c) { return c !== code; });
-      if (next.length === before.length) { next.push(code); }
-      var subs = next.filter(function (c) { return c !== "hidden"; });
-      // последний пункт не выключаем: воронка без единого пункта бессмысленна
-      next = subs.length ? subs : ["all"];
-      if (hasHidden) { next.push("hidden"); }
-    }
-    next = funnelSorted(next);
-    state.funnelKinds = next;
-    applyFunnelKinds();
-    postJson("/api/admin/settings", { funnel_kinds: next }).catch(function () {
-      state.funnelKinds = before; // не сохранилось — возвращаем как было
-      applyFunnelKinds();
-    });
   }
 
   function closeKind() {
@@ -2761,12 +2691,8 @@
     });
 
     el.kindMenu.addEventListener("click", function (e) {
-      // Галочка админа: переключает доступность пункта, меню не закрывает
-      if (e.target.closest && e.target.closest(".menu__chk")) {
-        var chkItem = e.target.closest(".menu__item");
-        if (chkItem) { toggleFunnelKind(funnelCode(chkItem)); }
-        return;
-      }
+      // Галочек больше нет — от идеи раздавать пункты воронки отказались,
+      // меню стало обычным выбором: клик по пункту и есть выбор.
       var item = e.target.closest ? e.target.closest(".menu__item") : null;
       if (!item) { return; }
       var next = item.getAttribute("data-kind") || "";
@@ -2862,7 +2788,6 @@
       syncSelBar();
     }
     if (d.funnel_kinds && d.funnel_kinds.length) { state.funnelKinds = d.funnel_kinds; }
-    buildFunnelChecks();
     applyFunnelKinds();
     state.searchReady = !!d.search;
     state.searchMode = d.search_mode === "button" ? "button" : "auto";

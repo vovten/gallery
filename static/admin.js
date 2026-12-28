@@ -463,8 +463,9 @@
     flushPendingHide();
   }
 
-  // «Сохранение…» по центру экрана. Держим минимум 700 мс: на быстром
+  // «Сохранение…» по центру экрана. Держим минимум 1,6 с: на быстром
   // ответе плашка иначе мигает и понять, было ли сохранение, нельзя.
+  // Вове нужен такой же темп, как в мобилке (там 1,8 с).
   var busyCount = 0;
   var busyUntil = 0;
   var busyTimer = null;
@@ -472,7 +473,7 @@
   function faceBusy(on) {
     busyCount = Math.max(0, busyCount + (on ? 1 : -1));
     if (on) {
-      busyUntil = Math.max(busyUntil, Date.now() + 700);
+      busyUntil = Math.max(busyUntil, Date.now() + 1600);
       clearTimeout(busyTimer);
       busyTimer = null;
       el.faceBusy.hidden = false;
@@ -974,7 +975,7 @@
     var password = textInput("", "password", "пусто — сгенерирую сам");
     var firstName = textInput("", "text", "Владимир");
     var lastName = textInput("", "text", "Алешков");
-    var birth = textInput("", "text", "1981-11-28 или --11-28");
+    var birth = textInput("", "text", "дд.мм.гггг или дд.мм");
     var isAdmin = document.createElement("input");
     isAdmin.type = "checkbox";
 
@@ -1113,7 +1114,8 @@
     // три поля — одна отправка через 900 мс после последней правки.
     var firstName = textInput(u.first_name || "", "text", "Владимир");
     var lastName = textInput(u.last_name || "", "text", "Алешков");
-    var birth = textInput(u.birth || "", "text", "1981-11-28 или --11-28");
+    // Год впереди видеть непривычно: русский интерфейс пишет день первым.
+    var birth = textInput(birthRu(u.birth), "text", "дд.мм.гггг или дд.мм");
     var whoTimer = null;
     function saveWho() {
       post("/api/admin/users", {
