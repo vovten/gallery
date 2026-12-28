@@ -1212,6 +1212,15 @@
     phRow.appendChild(savePh);
     pwdPanel.appendChild(phRow);
 
+    // Полоска занятого места на сервере — та же, что на экране выгрузки
+    // в мобилке: видно, сколько осталось и не пора ли поднять квоту.
+    var phBar = document.createElement("div");
+    phBar.className = "usebar";
+    var phBarFill = document.createElement("div");
+    phBarFill.className = "usebar__fill";
+    phBar.appendChild(phBarFill);
+    pwdPanel.appendChild(phBar);
+
     var phInfo = document.createElement("p");
     phInfo.className = "panel__hint";
     phInfo.textContent = "…";
@@ -1219,7 +1228,12 @@
 
     function loadPhoneState() {
       api("/api/admin/upload/state?user_id=" + u.id).then(function (st) {
+        var frac = st.quota > 0 ? Math.min(1, st.used / st.quota) : 0;
+        phBarFill.style.width = (frac * 100).toFixed(1) + "%";
+        phBarFill.className = "usebar__fill"
+          + (frac >= 0.95 ? " usebar__fill--bad" : (frac >= 0.85 ? " usebar__fill--warn" : ""));
         phInfo.textContent = "Занято " + humanSize(st.used) + " из " + humanSize(st.quota)
+          + " · " + Math.round(frac * 100) + "% · свободно " + humanSize(Math.max(0, st.quota - st.used))
           + " · файлов " + st.files + " · папка " + (st.folder || "—");
       }).catch(function () { phInfo.textContent = "Занято: нет данных"; });
     }
