@@ -173,6 +173,8 @@
       <section class="sidepanel__sec" id="albumsBox">
         <div class="sidepanel__head">
           <span class="sidepanel__title" id="albumsTitle">Альбомы</span>
+          <input id="albumFind" class="sidepanel__find" type="search" autocomplete="off"
+                 placeholder="Поиск альбомов…" aria-label="Поиск альбомов">
           <button class="sidepanel__btn sidepanel__btn--new" id="albumNew" type="button"
                   title="Новый альбом" aria-label="Новый альбом">+ Новый</button>
           <button class="sidepanel__btn sidepanel__chev" id="albumsChev" type="button"
@@ -334,6 +336,11 @@
     <div class="share__card" role="dialog" aria-modal="true" aria-label="Настройки альбома">
       <button class="share__close" id="albumSetClose" aria-label="Закрыть">✕</button>
       <div class="share__title" id="albumSetTitle">Настройки альбома</div>
+      <label class="share__field">
+        <span>Название</span>
+        <input id="albumSetName" class="share__input" type="text" maxlength="60"
+               autocomplete="off" placeholder="Название альбома">
+      </label>
       <label class="check">
         <input type="checkbox" id="albumSetAll">
         <span>Доступен всем пользователям</span>

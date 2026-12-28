@@ -2477,6 +2477,8 @@ class Handler(BaseHTTPRequestHandler):
             self._valbums_delete(user)
         elif path == "/api/valbums/share":
             self._valbums_share(user)
+        elif path == "/api/valbums/rename":
+            self._valbums_rename(user)
         elif path == "/api/valbums/access":
             if not self._admin_guard(user):
                 return
@@ -3693,6 +3695,30 @@ class Handler(BaseHTTPRequestHandler):
                 out.append(item)
         return {"albums": out, "items": out}
 
+    def _album_title_taken(self, user, title, exclude_id=None):
+        """Занято ли имя — среди всего, что человеку видно.
+
+        Сравниваем в Python: SQLite lower() не знает кириллицу. `exclude_id`
+        нужен при переименовании: альбом не должен конфликтовать сам с собой.
+        """
+        key = title.strip().casefold()
+        with db() as conn:
+            if user["is_admin"]:
+                rows = conn.execute("SELECT id, title FROM albums").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, title FROM albums WHERE owner_id IS NULL"
+                    " OR owner_id = ?"
+                    " OR visible_all = 1"
+                    " OR id IN (SELECT album_id FROM album_access WHERE user_id = ?)",
+                    (user["id"], user["id"])).fetchall()
+        for r in rows:
+            if exclude_id is not None and r["id"] == exclude_id:
+                continue
+            if (r["title"] or "").strip().casefold() == key:
+                return r
+        return None
+
     def _valbum_title(self, data):
         title = (data.get("title") or "").strip()
         if not (1 <= len(title) <= 60):
@@ -3745,6 +3771,41 @@ class Handler(BaseHTTPRequestHandler):
         if not ids:
             return None, "пустой список ids"
         return ids, None
+
+    def _valbums_rename(self, user):
+        """Переименовать альбом. {'id': N, 'title': str} — только свой (или админ)."""
+        data = self._read_json() or {}
+        try:
+            vid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужен id альбома"})
+            return
+        title = self._valbum_title(data)
+        if title is None:
+            self._json(400, {"error": "название: от 1 до 60 символов"})
+            return
+        with db() as conn:
+            row = conn.execute("SELECT owner_id, title FROM albums WHERE id = ?",
+                               (vid,)).fetchone()
+        if row is None:
+            self._json(404, {"error": "альбом не найден"})
+            return
+        if not (user["is_admin"] or row["owner_id"] == user["id"]):
+            self._json(403, {"error": "это не ваш альбом"})
+            return
+        clash = self._album_title_taken(user, title, exclude_id=vid)
+        if clash is not None:
+            self._json(400, {"error": "альбом «%s» уже есть — введите другое имя" % clash["title"],
+                             "code": "duplicate", "album_id": clash["id"]})
+            return
+        if (row["title"] or "") == title:
+            self._json(200, {"ok": True, "id": vid, "title": title})
+            return
+        with db() as conn:
+            conn.execute("UPDATE albums SET title = ? WHERE id = ?", (title, vid))
+            conn.commit()
+        drop_caches()
+        self._json(200, {"ok": True, "id": vid, "title": title})
 
     def _valbums_add(self, user):
         """Добавить выделенные файлы в альбом. {'id': N, 'ids': [...]}."""

@@ -80,6 +80,8 @@
     foldersTitle: document.getElementById("foldersTitle"),
     foldersChev: document.getElementById("foldersChev"),
     folderFind: document.getElementById("folderFind"),
+    albumFind: document.getElementById("albumFind"),
+    albumSetName: document.getElementById("albumSetName"),
     // полка альбомов
     albumsBox: document.getElementById("albumsBox"),
     albumsTitle: document.getElementById("albumsTitle"),
@@ -123,6 +125,8 @@
     q: "",
     // текст в поле поиска папок: пока он есть, список показывает результаты
     folderQuery: "",
+    // то же для альбомов
+    albumQuery: "",
     sort: "taken_desc",
     // "" — всё, "photo" — снимки, "video" — ролики,
     // "fav" — избранное, "hidden" — скрытые (только у админа)
@@ -246,6 +250,19 @@
       el.folderFind.addEventListener("input", function () {
         clearTimeout(folderFindTimer);
         folderFindTimer = setTimeout(loadFolderFind, 350);
+      });
+    }
+    if (el.albumFind) {
+      el.albumFind.addEventListener("input", function () {
+        clearTimeout(albumFindTimer);
+        albumFindTimer = setTimeout(loadAlbumFind, 300);
+      });
+    }
+    if (el.albumSetName) {
+      el.albumSetName.addEventListener("input", function () {
+        clearTimeout(albumNameTimer);
+        var v = el.albumSetName.value;
+        albumNameTimer = setTimeout(function () { saveAlbumTitle(v); }, 900);
       });
     }
     bindPanelChev(el.albumsChev, el.valbums, "Развернуть альбомы", "Свернуть альбомы");
@@ -454,6 +471,67 @@
   // Альбом — это подборка, а не папка: файлы лежат где угодно на диске,
   // в альбоме хранятся только ссылки. Поэтому альбом открывается флагом
   // ?valbum=N в запросах, а папка при этом сбрасывается.
+  // Корзина рисуется SVG, а не «✕»: крестик читался как «закрыть», а действие
+  // здесь необратимое — альбом исчезнет у всех, кому он был виден.
+  function trashIcon() {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "15");
+    svg.setAttribute("height", "15");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    [["path", { d: "M4 7h16" }],
+     ["path", { d: "M9.5 7V5.2h5V7" }],
+     ["path", { d: "M6.6 7l.8 12.1a2 2 0 0 0 2 1.9h5.2a2 2 0 0 0 2-1.9L17.4 7" }],
+     ["path", { d: "M10.4 11v6" }],
+     ["path", { d: "M13.6 11v6" }]
+    ].forEach(function (spec) {
+      var n = document.createElementNS(ns, spec[0]);
+      Object.keys(spec[1]).forEach(function (k) { n.setAttribute(k, spec[1][k]); });
+      svg.appendChild(n);
+    });
+    return svg;
+  }
+
+  // ------------------------------------------------- поиск альбомов по имени
+  var albumFindTimer = null;
+
+  function renderAlbumFind(list, q) {
+    el.valbums.textContent = "";
+    if (el.albumsTitle) {
+      el.albumsTitle.textContent = "Альбомы · найдено " + list.length;
+    }
+    list.forEach(function (a) {
+      el.valbums.appendChild(makeAlbumRow(a));
+    });
+    if (!list.length) {
+      var empty = document.createElement("span");
+      empty.className = "albumrow__count";
+      empty.textContent = "Альбомов с таким именем нет";
+      el.valbums.appendChild(empty);
+    }
+  }
+
+  function loadAlbumFind() {
+    var q = el.albumFind ? el.albumFind.value.trim() : "";
+    state.albumQuery = q;
+    if (!q) {
+      renderAlbums();
+      return;
+    }
+    var needles = q.toLowerCase().split(/\s+/).filter(Boolean);
+    var hits = state.albums.filter(function (a) {
+      var t = (a.title || "").toLowerCase();
+      return needles.every(function (n) { return t.indexOf(n) >= 0; });
+    });
+    renderAlbumFind(hits, q);
+  }
+
   function albumById(id) {
     for (var i = 0; i < state.albums.length; i++) {
       if (state.albums[i].id === id) { return state.albums[i]; }
@@ -484,67 +562,80 @@
     }).catch(function () {});
   }
 
+  function makeAlbumRow(a) {
+    var row = document.createElement("div");
+    row.className = "albumrow" + (state.album === a.id ? " albumrow--active" : "");
+
+    var open = document.createElement("button");
+    open.type = "button";
+    open.className = "albumrow__open";
+    open.title = a.title + (a.shared ? " · общий" : "") +
+      " · файлов: " + fmtNum(a.count || 0);
+    var ic = document.createElement("span");
+    ic.className = "albumrow__icon";
+    ic.textContent = a.shared ? "📚" : "🖼";
+    // Счётчик переехал под название: справа и без него тесно — там значки
+    // доступа и удаления. Две строки читаются спокойнее, чем три элемента в ряд.
+    var txt = document.createElement("span");
+    txt.className = "albumrow__txt";
+    var nm = document.createElement("span");
+    nm.className = "albumrow__name";
+    nm.textContent = a.title;
+    var cn = document.createElement("span");
+    cn.className = "albumrow__count albumrow__count--sub";
+    cn.textContent = a.count ? fmtNum(a.count) + " фото" : "пусто";
+    txt.appendChild(nm);
+    txt.appendChild(cn);
+    open.appendChild(ic);
+    open.appendChild(txt);
+    open.addEventListener("click", function () { openAlbum(a.id, a.title); });
+    row.appendChild(open);
+
+    // Свой альбом можно открыть всем: настройки владельца, а не админские.
+    if (a.can_share) {
+      var cfg = document.createElement("button");
+      cfg.type = "button";
+      cfg.className = "albumrow__act" + (a.visible_all ? " albumrow__act--on" : "");
+      cfg.title = a.visible_all
+        ? "Альбом открыт всем — нажмите, чтобы изменить"
+        : "Настройки альбома";
+      cfg.textContent = a.visible_all ? "👥" : "⚙";
+      cfg.addEventListener("click", function (e) {
+        e.stopPropagation();
+        openAlbumSet(a);
+      });
+      row.appendChild(cfg);
+    }
+    // Доступ конкретным людям выдаётся в админке, рядом с каталогами:
+    // одно место для «что человек видит», без второго ключика в галерее.
+    if (a.can_edit) {
+      var del = document.createElement("button");
+      del.type = "button";
+      del.className = "albumrow__act albumrow__act--danger";
+      del.title = "Удалить альбом (файлы останутся)";
+      del.setAttribute("aria-label", "Удалить альбом");
+      del.appendChild(trashIcon());
+      del.addEventListener("click", function (e) {
+        e.stopPropagation();
+        askDeleteAlbum(a);
+      });
+      row.appendChild(del);
+    }
+    return row;
+  }
+
   function renderAlbums() {
     if (!el.valbums) { return; }
+    // пока в поиске есть текст, список показывает результаты — обычная
+    // перерисовка их не затирает
+    if (state.albumQuery) { return; }
     el.valbums.textContent = "";
     if (el.albumsTitle) {
       el.albumsTitle.textContent = "Альбомы" +
         (state.albums.length ? " · " + state.albums.length : "");
     }
     state.albums.forEach(function (a) {
-      var row = document.createElement("div");
-      row.className = "albumrow" + (state.album === a.id ? " albumrow--active" : "");
-
-      var open = document.createElement("button");
-      open.type = "button";
-      open.className = "albumrow__open";
-      open.title = a.title + (a.shared ? " · общий" : "") +
-        " · файлов: " + fmtNum(a.count || 0);
-      var ic = document.createElement("span");
-      ic.className = "albumrow__icon";
-      ic.textContent = a.shared ? "📚" : "🖼";
-      var nm = document.createElement("span");
-      nm.className = "albumrow__name";
-      nm.textContent = a.title;
-      var cn = document.createElement("span");
-      cn.className = "albumrow__count";
-      cn.textContent = fmtNum(a.count || 0);
-      open.appendChild(ic);
-      open.appendChild(nm);
-      open.appendChild(cn);
-      open.addEventListener("click", function () { openAlbum(a.id, a.title); });
-      row.appendChild(open);
-
-      // Свой альбом можно открыть всем: настройки владельца, а не админские.
-      if (a.can_share) {
-        var cfg = document.createElement("button");
-        cfg.type = "button";
-        cfg.className = "albumrow__act" + (a.visible_all ? " albumrow__act--on" : "");
-        cfg.title = a.visible_all
-          ? "Альбом открыт всем — нажмите, чтобы изменить"
-          : "Настройки альбома";
-        cfg.textContent = a.visible_all ? "👥" : "⚙";
-        cfg.addEventListener("click", function (e) {
-          e.stopPropagation();
-          openAlbumSet(a);
-        });
-        row.appendChild(cfg);
-      }
-      // Доступ конкретным людям выдаётся в админке, рядом с каталогами:
-      // одно место для «что человек видит», без второго ключика в галерее.
-      if (a.can_edit) {
-        var del = document.createElement("button");
-        del.type = "button";
-        del.className = "albumrow__act albumrow__act--danger";
-        del.title = "Удалить альбом (файлы останутся)";
-        del.textContent = "✕";
-        del.addEventListener("click", function (e) {
-          e.stopPropagation();
-          askDeleteAlbum(a);
-        });
-        row.appendChild(del);
-      }
-      el.valbums.appendChild(row);
+      el.valbums.appendChild(makeAlbumRow(a));
     });
     if (!state.albums.length) {
       var empty = document.createElement("span");
@@ -746,6 +837,7 @@
   function openAlbumSet(a) {
     state.albumSet = a;
     el.albumSetTitle.textContent = a.title;
+    if (el.albumSetName) { el.albumSetName.value = a.title; }
     el.albumSetAll.checked = !!a.visible_all;
     el.albumSetAll.disabled = false;
     albumSetHint("");
@@ -755,6 +847,34 @@
   function closeAlbumSet() {
     if (el.albumSetDlg) { el.albumSetDlg.hidden = true; }
     state.albumSet = null;
+  }
+
+  // Имя альбома сохраняется само, как остальные настройки: 900 мс после конца
+  // ввода. Ответ сервера — единственная правда: он же проверяет уникальность.
+  var albumNameTimer = null;
+
+  function saveAlbumTitle(value) {
+    var a = state.albumSet;
+    if (!a) { return; }
+    var title = (value || "").trim();
+    if (!title) {
+      albumSetHint("Название не может быть пустым", "err");
+      return;
+    }
+    if (title === a.title) { albumSetHint(""); return; }
+    albumSetHint("Сохраняю…");
+    postJson("/api/valbums/rename", { id: a.id, title: title }).then(function (d) {
+      a.title = (d && d.title) || title;
+      el.albumSetTitle.textContent = a.title;
+      albumSetHint("Сохранено");
+      if (String(state.album) === String(a.id)) {
+        state.albumTitle = a.title;
+        renderCrumbs();
+      }
+      loadAlbums();
+    }).catch(function (e) {
+      albumSetHint("Не удалось: " + e.message, "err");
+    });
   }
 
   function saveAlbumShare(on) {
