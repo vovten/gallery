@@ -131,6 +131,13 @@ def init_auth(conn):
     # Квота в байтах; 0 — дефолт из uploads.py (сейчас 20 ГБ).
     if "phone_quota" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN phone_quota INTEGER NOT NULL DEFAULT 0")
+    # 1 — человек может скрывать фото от всех (не админ, без настроек).
+    # Выдаётся галочкой в карточке учётки.
+    if "can_hide" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN can_hide INTEGER NOT NULL DEFAULT 0")
+    # 1 — человек может удалять фото (файл уезжает в корзину на сервере).
+    if "can_delete" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN can_delete INTEGER NOT NULL DEFAULT 0")
     # 1 — пароль временный: выдан админом при создании, при входе надо сменить.
     if "must_change" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0")
@@ -186,6 +193,8 @@ def _row_to_user(row, roots, deny=()):
         "phone_upload": bool(row["phone_upload"]) if "phone_upload" in keys else False,
         "phone_quota": int(row["phone_quota"] or 0) if "phone_quota" in keys else 0,
         "must_change": bool(row["must_change"]) if "must_change" in keys else False,
+        "can_hide": bool(row["can_hide"]) if "can_hide" in keys else False,
+        "can_delete": bool(row["can_delete"]) if "can_delete" in keys else False,
         "roots": list(roots),
         "deny": list(deny),
     }
@@ -229,7 +238,7 @@ def count_users(conn):
 
 def create_user(conn, username, password, is_admin=False, albums_only=False,
                 full_name="", must_change=False, first_name="", last_name="",
-                birth=""):
+                birth="", can_hide=False, can_delete=False):
     username = (username or "").strip()
     if not (2 <= len(username) <= 32):
         raise ValueError("Имя пользователя: от 2 до 32 символов")
@@ -238,14 +247,15 @@ def create_user(conn, username, password, is_admin=False, albums_only=False,
     try:
         cur = conn.execute(
             "INSERT INTO users (username, pass_hash, is_admin, albums_only,"
-            " full_name, must_change, created_at, first_name, last_name, birth)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            " full_name, must_change, created_at, first_name, last_name, birth,"
+            " can_hide, can_delete)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (username, hash_password(password), 1 if is_admin else 0,
              1 if albums_only else 0,
              person_name(first_name, last_name) or " ".join(str(full_name or "").split())[:64],
              1 if must_change else 0, time.time(),
              str(first_name or "").strip()[:32], str(last_name or "").strip()[:32],
-             norm_birth(birth)),
+             norm_birth(birth), 1 if can_hide else 0, 1 if can_delete else 0),
         )
         conn.commit()
     except sqlite3.IntegrityError:
@@ -256,7 +266,7 @@ def create_user(conn, username, password, is_admin=False, albums_only=False,
 def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
                 search_mode=None, albums_only=None, full_name=None,
                 must_change=None, first_name=None, last_name=None, birth=None,
-                phone_upload=None, phone_quota=None):
+                phone_upload=None, phone_quota=None, can_hide=None, can_delete=None):
     if password is not None:
         if len(password) < 6:
             raise ValueError("Пароль: минимум 6 символов")
@@ -278,6 +288,12 @@ def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
     if albums_only is not None:
         conn.execute("UPDATE users SET albums_only = ? WHERE id = ?",
                      (1 if albums_only else 0, user_id))
+    if can_hide is not None:
+        conn.execute("UPDATE users SET can_hide = ? WHERE id = ?",
+                     (1 if can_hide else 0, user_id))
+    if can_delete is not None:
+        conn.execute("UPDATE users SET can_delete = ? WHERE id = ?",
+                     (1 if can_delete else 0, user_id))
     if phone_upload is not None:
         conn.execute("UPDATE users SET phone_upload = ? WHERE id = ?",
                      (1 if phone_upload else 0, user_id))

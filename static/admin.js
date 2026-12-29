@@ -51,7 +51,8 @@
     trashMore: document.getElementById("trashMore"),
     trashTrain: document.getElementById("trashTrain"),
     trashTrainHint: document.getElementById("trashTrainHint"),
-    trashThreshold: document.getElementById("trashThreshold")
+    trashThreshold: document.getElementById("trashThreshold"),
+    junkHide: document.getElementById("junkHide")
   };
 
   var state = {
@@ -190,6 +191,7 @@
       el.delaySaveMin = d.min;
       el.delaySaveMax = d.max;
       el.hideDocs.checked = !!d.hide_documents;
+      el.junkHide.checked = d.hide_junk === undefined ? true : !!d.hide_junk;
       if (d.docs_threshold !== undefined) {
         el.docsThr.value = Number(d.docs_threshold).toFixed(2);
       }
@@ -202,10 +204,9 @@
   function renderDocsStat(flagged) {
     var f = flagged || {};
     var docs = f.docs || 0;
-    var trash = f.trash || 0;
-    el.docsStat.textContent = docs || trash
-      ? "документов " + docs + " · мусора " + trash
-      : "";
+    // Только документы: мусор считает своя вкладка, здесь его число было
+    // маслом масляным и читалось как одно и то же.
+    el.docsStat.textContent = docs ? "распознано документов: " + docs : "";
   }
 
   /* Автосохранение числового поля: 900 мс после последней правки, как в
@@ -366,12 +367,39 @@
     if (!el.scanAt.value) { return; }
     saveScanCfg({ at: el.scanAt.value });
   });
+  // Полный скан идёт фоном: вместо «сохранено» показываем процент прямо
+  // на кнопке, иначе человек ищет плашку сохранения и не понимает, идёт ли скан.
+  var scanPoll = null;
+
+  function scanLabel(pct) {
+    el.scanNow.textContent = pct == null ? "🔍 Сканировать сейчас"
+      : "⏳ Сканирую… " + pct + " %";
+  }
+
+  function pollScan() {
+    if (scanPoll) { return; }
+    scanPoll = setInterval(function () {
+      api("/api/scan").then(function (d) {
+        scanLabel(d.pct == null ? 0 : d.pct);
+        if (!d.running) {
+          clearInterval(scanPoll);
+          scanPoll = null;
+          scanLabel(null);
+          el.scanNow.disabled = false;
+          loadScanCfg();
+          savedFlash("скан завершён");
+        }
+      }).catch(function () {}); // один таймаут — не повод бросать опрос
+    }, 900);
+  }
+
   el.scanNow.addEventListener("click", function () {
     el.scanNow.disabled = true;
+    scanLabel(0);
     post("/api/scan", {}).then(function () {
-      savedFlash("скан пошёл");
-      setTimeout(function () { loadScanCfg(); el.scanNow.disabled = false; }, 1500);
+      pollScan();
     }).catch(function (e) {
+      scanLabel(null);
       el.scanNow.disabled = false;
       toast(e.message, "err");
     });
@@ -437,6 +465,24 @@
         toast(e.message, "err");
       })
       .then(function () { el.hideDocs.disabled = false; });
+  });
+
+  // Мусор — свой переключатель: раньше он прятался вместе с документами,
+  // и одна галочка отвечала за два разных дела.
+  el.junkHide.addEventListener("change", function () {
+    var on = el.junkHide.checked;
+    el.junkHide.disabled = true;
+    post("/api/admin/settings", { hide_junk: on })
+      .then(function (d) {
+        el.junkHide.checked = !!d.hide_junk;
+        savedFlash(d.hide_junk ? "Мусор прячется" : "Мусор показывается");
+        loadTrash(true);
+      })
+      .catch(function (e) {
+        el.junkHide.checked = !on;
+        toast(e.message, "err");
+      })
+      .then(function () { el.junkHide.disabled = false; });
   });
 
   autoSave(el.delayInput, function () {
@@ -1491,6 +1537,25 @@
     if (u.is_admin) { albLabel.title = "Администратор видит всё"; }
     flags.appendChild(albLabel);
 
+    // Личные права на медиа: админских настроек не дают, только глазик и
+    // корзину в просмотре. Админу галочки не нужны — он и так всё может.
+    function mediaCheck(text, on, dis) {
+      var box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = !!on;
+      box.disabled = !!dis;
+      var lab = document.createElement("label");
+      lab.className = "check";
+      lab.appendChild(box);
+      var sp = document.createElement("span");
+      sp.textContent = text;
+      lab.appendChild(sp);
+      flags.appendChild(lab);
+      return box;
+    }
+    var hidBox = mediaCheck("Может скрывать фото", u.can_hide, u.is_admin);
+    var delBox = mediaCheck("Может удалять фото", u.can_delete, u.is_admin);
+
     var saveFlags = document.createElement("button");
     saveFlags.className = "btn";
     saveFlags.type = "button";
@@ -1499,9 +1564,16 @@
       post("/api/admin/users", {
         action: "update", id: u.id,
         is_admin: admBox.checked, disabled: disBox.checked,
-        albums_only: albBox.checked
+        albums_only: albBox.checked,
+        can_hide: hidBox.checked, can_delete: delBox.checked
       }).then(function (d) {
         state.users = d.users || state.users;
+        (d.users || []).forEach(function (nu) {
+          if (nu.id === u.id) {
+            u.can_hide = nu.can_hide;
+            u.can_delete = nu.can_delete;
+          }
+        });
         savedFlash("сохранено");
       }).catch(function (e) { toast(e.message, "err"); });
     });

@@ -439,7 +439,9 @@ body.admin { display: block; padding: 0; }
   min-width: 0;
   position: relative;
 }
-.facecard--named { border-color: var(--accent); }
+/* Имя задано — но синей рамки не надо: цвет границы читался как «выбрано».
+   Состояние и так видно по подписи, а выбор рисует .facecard--picked. */
+.facecard--named { border-color: var(--line); }
 .facecard__img {
   width: 100%;
   aspect-ratio: 1 / 1;
@@ -640,7 +642,8 @@ body.admin { display: block; padding: 0; }
   height: 20px;
   flex: 0 0 20px;
   border-radius: 50%;
-  border: 1px solid rgba(91, 141, 255, .55);
+  /* Без синей окантовки: заливки достаточно, рамка делала пиктограмму
+     «кнопкой с обводкой» и спорила с фоном панели. */
   background: rgba(91, 141, 255, .18);
   color: #e6eeff;
   font-size: 12px;

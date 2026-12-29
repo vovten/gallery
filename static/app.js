@@ -150,6 +150,8 @@
     searchReady: false,   // сервис смыслового поиска доступен
     searchMode: "auto",   // персональная настройка: auto | button
     isAdmin: false,       // админу в просмотре доступна кнопка удаления
+    canHide: false,       // право скрывать фото (админ или галочка в учётке)
+    canDelete: false,     // право удалять фото (админ или галочка в учётке)
     // Какие пункты воронки разрешены обычным пользователям. Админ правит
     // галочками прямо в меню воронки, сервер хранит список глобально.
     funnelKinds: ["all"],
@@ -708,11 +710,11 @@
     el.selRemove.hidden = !(alb && alb.can_edit);
     el.selRemove.disabled = none;
 
-    el.selHide.hidden = !state.isAdmin;
-    el.selDelete.hidden = !state.isAdmin;
+    el.selHide.hidden = !state.canHide;
+    el.selDelete.hidden = !state.canDelete;
     el.selHide.disabled = none;
     el.selDelete.disabled = none;
-    if (state.isAdmin) {
+    if (state.canHide) {
       var allHidden = n > 0;
       for (var k in state.selected) {
         if (!Object.prototype.hasOwnProperty.call(state.selected, k)) { continue; }
@@ -723,7 +725,7 @@
   }
 
   function runSelHide() {
-    if (!state.isAdmin) { return; }
+    if (!state.canHide) { return; }
     var ids = selectedIds();
     if (!ids.length) { return; }
     var allHidden = true;
@@ -751,7 +753,7 @@
   }
 
   function runSelDelete() {
-    if (!state.isAdmin) { return; }
+    if (!state.canDelete) { return; }
     var ids = selectedIds();
     if (!ids.length) { return; }
     var single = ids.length === 1 ? itemById(ids[0]) : null;
@@ -1810,14 +1812,13 @@
       el.lbFav.title = item.fav ? "Убрать из избранного (F)" : "В избранное (F)";
     }
     if (el.lbHide) {
-      el.lbHide.hidden = !state.isAdmin;
+      el.lbHide.hidden = !state.canHide;
       // у SVG нет атрибута hidden — прячем перечёркивание через style
       if (el.lbHideSlash) {
         el.lbHideSlash.style.display = item.hidden ? "" : "none";
       }
       el.lbHide.classList.toggle("lb__icon--warn", !!item.hidden);
-      el.lbHide.title = item.hidden
-        ? "Вернуть всем (только админ)" : "Скрыть от всех (только админ)";
+      el.lbHide.title = item.hidden ? "Вернуть всем" : "Скрыть от всех";
     }
   }
 
@@ -1859,7 +1860,7 @@
 
   function toggleHide() {
     var item = currentItem();
-    if (!item || !state.isAdmin) { return; }
+    if (!item || !state.canHide) { return; }
     var want = !item.hidden;
     item.hidden = want;
     syncLbActions(item);
@@ -1931,7 +1932,7 @@
   }
 
   function openConfirmDelete() {
-    if (!state.isAdmin) { return; }
+    if (!state.canDelete) { return; }
     var idx = parseInt(el.lightbox.dataset.index || "0", 10);
     var item = state.items[idx];
     if (!item) { return; }
@@ -2827,14 +2828,18 @@
     if (d.must_change) { showPwdGate(); }
     if (d.user) {
       el.whoami.textContent = d.user.username;
+      // Права на медиа приходят с сервера готовыми: админ — всегда да,
+      // обычный человек — если ему поставили галочку в карточке.
+      state.canHide = !!d.can_hide;
+      state.canDelete = !!d.can_delete;
+      if (el.lbHide) { el.lbHide.hidden = !state.canHide; }
+      el.lbDelete.hidden = !state.canDelete;
       if (d.user.is_admin) {
         state.isAdmin = true;
         if (el.adminBox) { el.adminBox.hidden = false; }
         el.adminlink.hidden = false;
         el.rescan.hidden = false;
-        el.lbDelete.hidden = false;
         if (el.kindHiddenItem) { el.kindHiddenItem.hidden = false; }
-        if (el.lbHide) { el.lbHide.hidden = false; }
         // ключик «кому виден альбом» рисуется только админу —
         // список уже мог отрисоваться до ответа /api/me
         renderAlbums();

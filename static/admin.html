@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Админка · Фото</title>
-<link rel="stylesheet" href="/styles.css?v=1.26.1">
-<link rel="stylesheet" href="/auth.css?v=1.28.0">
+<link rel="stylesheet" href="/styles.css?v=1.29.0">
+<link rel="stylesheet" href="/auth.css?v=1.29.0">
 </head>
 <body class="admin">
 <header class="admintop">
@@ -93,15 +93,14 @@
     <div class="hint" id="scanLast"></div>
 
     <div class="setrow">
-      <span class="setrow__name">Документы</span>
+      <label class="switch" for="hideDocs" style="margin:0">
+        <input type="checkbox" id="hideDocs">
+        <span class="switch__track"><span class="switch__thumb"></span></span>
+        <span class="switch__text">Скрыть документы</span>
+      </label>
       <span class="infodot" role="button" tabindex="0"
-            data-i="Сканы, фото бумаг, квитанции, схемы. Галочка скрывает их у всех, порог задаёт, насколько уверенно модель должна распознать документ. Разметка мусора — на вкладке «Мусор».">i</span>
+            data-i="Скрываются сканы и фото бумаг: квитанции, бланки, схемы, распечатки. Порог задаёт, насколько уверенно модель должна распознать документ.">i</span>
     </div>
-    <label class="switch" for="hideDocs">
-      <input type="checkbox" id="hideDocs">
-      <span class="switch__track"><span class="switch__thumb"></span></span>
-      <span class="switch__text">Документы</span>
-    </label>
     <div class="formrow">
       <div class="field">
         <label class="field__label" for="docsThr">Порог</label>
@@ -180,6 +179,13 @@
       </label>
       <span class="infodot" role="button" tabindex="0"
             data-i="Порог сохранения сам, через паузу после правки: чем выше значение, тем увереннее модель должна быть, чтобы спрятать фото. Обучение идёт по вашим меткам: отметьте несколько фото как мусор, и алгоритм найдёт похожие.">i</span>
+      <label class="switch" for="junkHide" style="margin:0">
+        <input type="checkbox" id="junkHide">
+        <span class="switch__track"><span class="switch__thumb"></span></span>
+        <span class="switch__text">Прятать похожий мусор</span>
+      </label>
+      <span class="infodot" role="button" tabindex="0"
+            data-i="Прячет снимки, похожие на отмеченный вами мусор. Учится на ваших метках в этой вкладке.">i</span>
       <button class="btn btn--primary" id="trashTrain">🧹 Убрать похожий мусор</button>
       <span class="faces__hint" id="trashTrainHint"></span>
     </div>
@@ -217,6 +223,6 @@
 </main>
 
 <div class="infopop" id="infoPop" hidden></div>
-<script src="/admin.js?v=1.28.0"></script>
+<script src="/admin.js?v=1.29.0"></script>
 </body>
 </html>

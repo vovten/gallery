@@ -138,6 +138,8 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 SCAN = {
     "running": False, "seen": 0, "added": 0, "updated": 0, "removed": 0,
     "errors": 0, "started": None, "finished": None, "current": "", "last_error": "",
+    # Сколько файлов ожидаем найти: от этого считается процент у кнопки.
+    "expect": 0,
 }
 SCAN_LOCK = threading.Lock()
 FOLDER_CACHE = {"ts": 0.0, "data": {}}
@@ -516,6 +518,9 @@ DOC_THRESHOLD_MAX = 1.0
 DOC_THRESHOLD_DEFAULT = 0.85
 TRASH_FLAG = {"val": None, "ts": 0.0}
 DOCS_FLAG = {"on": None, "ts": 0.0}
+# «Прятать похожий мусор» — отдельный флаг, чтобы переключатель документов
+# не прятал всё подряд (см. junk_hidden()).
+JUNK_FLAG = {"on": None, "ts": 0.0}
 
 
 def doc_threshold():
@@ -565,6 +570,27 @@ def docs_threshold():
     return val
 
 
+def junk_hidden():
+    """Прятать ли «похожий мусор» (модель trash_flags).
+
+    Отдельный флаг, а не тот же самый, что у документов: раньше один
+    переключатель прятал и сканы бумаг, и просто мусор, хотя это разные вещи.
+    По умолчанию включён — так было до разделения, поведение не меняется.
+    """
+    now = time.time()
+    if JUNK_FLAG["on"] is not None and now - JUNK_FLAG["ts"] < 30:
+        return JUNK_FLAG["on"]
+    try:
+        with db() as conn:
+            raw = str(get_setting(conn, "hide_junk", "1")).strip().lower()
+        on = raw in ("1", "true", "yes", "on")
+    except sqlite3.Error:
+        on = True
+    JUNK_FLAG["on"] = on
+    JUNK_FLAG["ts"] = now
+    return on
+
+
 def docs_hidden():
     """Включена ли настройка «скрывать документы» (кэш 30 с, чтобы не лезть в БД)."""
     now = time.time()
@@ -590,13 +616,18 @@ def hide_cond(prefix="id"):
     """
     parts = ["%s IN (SELECT photo_id FROM doc_label WHERE label = 1)" % prefix]
     params = []
+    no_keep = "%s NOT IN (SELECT photo_id FROM doc_label WHERE label = 0)" % prefix
+    # Документы и мусор — две разные модели и две разные галочки: «документы»
+    # отвечает только за сканы бумаг, за мусор — свой переключатель.
     if docs_hidden():
         parts.append(
-            "((%s IN (SELECT photo_id FROM doc_flags WHERE score >= ?)"
-            " OR %s IN (SELECT photo_id FROM trash_flags WHERE score >= ?))"
-            " AND %s NOT IN (SELECT photo_id FROM doc_label WHERE label = 0))"
-            % (prefix, prefix, prefix))
+            "(%s IN (SELECT photo_id FROM doc_flags WHERE score >= ?) AND %s)"
+            % (prefix, no_keep))
         params.append(docs_threshold())
+    if junk_hidden():
+        parts.append(
+            "(%s IN (SELECT photo_id FROM trash_flags WHERE score >= ?) AND %s)"
+            % (prefix, no_keep))
         params.append(doc_threshold())
     return "(" + " OR ".join(parts) + ")", params
 
@@ -649,18 +680,60 @@ def doc_hidden_path(real):
                 (real,)).fetchone()
             if row is not None:
                 return True
-            if not docs_hidden():
+            # Документы и мусор — разные галочки, поэтому и проверяем по частям.
+            checks = []
+            if docs_hidden():
+                checks.append("p.id IN (SELECT photo_id FROM doc_flags WHERE score >= ?)")
+            if junk_hidden():
+                checks.append("p.id IN (SELECT photo_id FROM trash_flags WHERE score >= ?)")
+            if not checks:
                 return False
+            params = [real]
+            if docs_hidden():
+                params.append(docs_threshold())
+            if junk_hidden():
+                params.append(doc_threshold())
             row = conn.execute(
                 "SELECT 1 FROM photos p where p.path = ? AND p.id NOT IN"
                 " (SELECT photo_id FROM doc_label WHERE label = 0) AND ("
-                " p.id IN (SELECT photo_id FROM doc_flags WHERE score >= ?)"
-                " OR p.id IN (SELECT photo_id FROM trash_flags WHERE score >= ?))"
-                " LIMIT 1",
-                (real, docs_threshold(), doc_threshold())).fetchone()
+                + " OR ".join(checks) + ")"
+                " LIMIT 1", params).fetchone()
         return row is not None
     except sqlite3.Error:
         return False
+
+
+def scan_pct():
+    """Прогресс полного скана в процентах — для подписи у кнопки.
+
+    Скан идёт фоном и может занять минуты, поэтому клиенты не держат запрос,
+    а опрашивают состояние: плашка «Сохранение…» тут была бы враньём.
+    """
+    if SCAN["running"]:
+        exp = int(SCAN.get("expect") or 0)
+        if exp <= 0:
+            return 0
+        return max(1, min(99, int(SCAN["seen"] * 100 / exp)))
+    return 100 if SCAN.get("finished") else 0
+
+
+def can_hide(user):
+    """Может ли человек скрывать фото от всех.
+
+    Админ — всегда. Обычному пользователю это право выдаётся галочкой в его
+    карточке: полных админских прав при этом не появляется, только глазик
+    в просмотре.
+    """
+    if not user:
+        return False
+    return bool(user.get("is_admin") or user.get("can_hide"))
+
+
+def can_delete(user):
+    """Может ли человек удалять фото (файл уезжает в корзину на сервере)."""
+    if not user:
+        return False
+    return bool(user.get("is_admin") or user.get("can_delete"))
 
 
 def user_roots(user):
@@ -1232,6 +1305,12 @@ def scan():
     try:
         conn = db()
         set_setting(conn, "scan_last", "%.0f" % time.time())
+        # Ожидаемый объём — сколько строк уже знаем: новый файл сдвинет счётчик
+        # вперёд, поэтому процент подрезаем в [1, 99], а не ждём ровно 100.
+        try:
+            SCAN["expect"] = conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
+        except sqlite3.Error:
+            SCAN["expect"] = 0
         existing = {}
         for row in conn.execute("SELECT path, size, mtime, err FROM photos"):
             existing[row["path"]] = (row["size"], row["mtime"], row["err"])
@@ -2852,6 +2931,8 @@ class Handler(BaseHTTPRequestHandler):
                 funnel = funnel_kinds(conn)
             self._json(200, {"user": user, "roots": user_roots(user),
                              "all_roots": ROOTS, "can_scan": user["is_admin"],
+                             "can_hide": can_hide(user),
+                             "can_delete": can_delete(user),
                              "must_change": bool(user.get("must_change")),
                              "search": self._search_alive(),
                              "search_mode": user.get("search_mode", "auto"),
@@ -2860,7 +2941,7 @@ class Handler(BaseHTTPRequestHandler):
                              "hide_documents": docs_hidden()})
         elif path == "/api/scan":
             self._json(200, dict(SCAN, total=self._total(user), roots=user_roots(user),
-                                 all_roots=ROOTS))
+                                 all_roots=ROOTS, pct=scan_pct()))
         elif path == "/api/upload/state":
             with db() as conn:
                 self._json(200, uploads.state(conn, user))
@@ -3064,11 +3145,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._admin_face_merge(user)
         elif path == "/api/admin/photo/delete":
-            if not self._admin_guard(user):
+            if not self._media_guard(user, "delete"):
                 return
             self._admin_photo_delete(user)
         elif path == "/api/admin/photo/hide":
-            if not self._admin_guard(user):
+            if not self._media_guard(user, "hide"):
                 return
             self._admin_photo_hide(user)
         elif path == "/api/admin/photo/date":
@@ -3076,7 +3157,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._admin_photo_date(user)
         elif path == "/api/admin/photos/delete":
-            if not self._admin_guard(user):
+            if not self._media_guard(user, "delete"):
                 return
             self._admin_photos_delete(user)
         elif path == "/api/valbums/create":
@@ -3096,13 +3177,24 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._valbums_access(user)
         elif path == "/api/admin/photos/hide":
-            if not self._admin_guard(user):
+            if not self._media_guard(user, "hide"):
                 return
             self._admin_photos_hide(user)
         else:
             self._json(404, {"error": "not found"})
 
     # ---- auth handlers
+    def _media_guard(self, user, need):
+        """Скрывать и удалять может админ, а также тот, кому это разрешено
+        галочкой в карточке учётки. Админские настройки при этом остаются
+        админскими: человек получает только две пиктограммы в просмотре."""
+        if need == "hide" and can_hide(user):
+            return True
+        if need == "delete" and can_delete(user):
+            return True
+        self._json(403, {"error": "нет прав"})
+        return False
+
     def _admin_guard(self, user):
         if not user["is_admin"]:
             self._json(403, {"error": "только для администратора"})
@@ -3272,6 +3364,7 @@ class Handler(BaseHTTPRequestHandler):
                     "min": SEARCH_DELAY_MIN,
                     "max": SEARCH_DELAY_MAX,
                     "hide_documents": docs_hidden(),
+                    "hide_junk": junk_hidden(),
                     # Два разных порога: документы (своя настройка) и мусор
                     # (обученный фильтр). Клиенты раньше видели один.
                     "docs_threshold": docs_threshold(),
@@ -3372,10 +3465,24 @@ class Handler(BaseHTTPRequestHandler):
             DOCS_FLAG["ts"] = 0.0
             drop_caches()
 
+        # Мусор прячется отдельной галочкой: свой флаг, свой смысл.
+        if "hide_junk" in data:
+            raw = data.get("hide_junk")
+            if isinstance(raw, str):
+                jon = raw.strip().lower() in ("1", "true", "yes", "on")
+            else:
+                jon = bool(raw)
+            with db() as conn:
+                set_setting(conn, "hide_junk", "1" if jon else "0")
+            JUNK_FLAG["on"] = None
+            JUNK_FLAG["ts"] = 0.0
+            drop_caches()
+
         raw = data.get("search_delay_ms")
         if raw is None:
-            if "hide_documents" in data:
-                self._json(200, {"ok": True, "hide_documents": docs_hidden()})
+            if "hide_documents" in data or "hide_junk" in data:
+                self._json(200, {"ok": True, "hide_documents": docs_hidden(),
+                                 "hide_junk": junk_hidden()})
             else:
                 self._json(400, {"error": "нечего сохранять"})
             return
@@ -3606,7 +3713,9 @@ class Handler(BaseHTTPRequestHandler):
             auto = conn.execute(
                 "SELECT COUNT(*) FROM trash_flags WHERE score >= ?",
                 (thr,)).fetchone()[0]
-        hide_on = docs_hidden()
+        # Две галочки — два дела: документы и похожий мусор.
+        hide_on = junk_hidden()
+        docs_on = docs_hidden()
         photos = []
         for r in rows:
             # score в ответе — самая сильная из двух моделей, по ней и решается.
@@ -3614,18 +3723,26 @@ class Handler(BaseHTTPRequestHandler):
             ts = r["tscore"]
             if ts is not None and (sc is None or ts >= thr):
                 sc = ts
-            hidden = (r["label"] == 1) or (
-                hide_on and r["label"] != 0 and sc is not None
-                and ((r["tscore"] is not None and r["tscore"] >= thr)
-                     or (r["score"] is not None and r["score"] >= docs_threshold())))
+            hidden = (r["label"] == 1) or (r["label"] != 0 and (
+                (hide_on and r["tscore"] is not None and r["tscore"] >= thr)
+                or (docs_on and r["score"] is not None
+                    and r["score"] >= docs_threshold())))
+            # Кто именно спрятал: вручную, документы или мусор. Без этого
+            # в админке не понять, чья галочка отвечает за пропажу файла.
+            doc_hit = (docs_on and r["score"] is not None
+                       and r["score"] >= docs_threshold())
+            junk_hit = (hide_on and r["tscore"] is not None and r["tscore"] >= thr)
+            by = "manual" if r["label"] == 1 else (
+                "doc" if doc_hit else ("junk" if junk_hit else ""))
             photos.append({
                 "id": r["id"], "name": r["name"], "path": r["path"],
                 "w": r["w"], "h": r["h"], "size": r["size"], "ts": r["ts"],
                 "label": r["label"], "score": sc, "hidden": bool(hidden),
+                "dscore": r["score"], "jscore": r["tscore"], "by": by,
             })
         return {
             "total": total, "limit": limit, "offset": offset, "view": view,
-            "hide_on": hide_on, "threshold": thr,
+            "hide_on": hide_on, "docs_on": docs_on, "threshold": thr,
             "counts": {"trash": labeled, "keep": labeled_ok, "auto": auto},
             "photos": photos,
         }
@@ -3637,13 +3754,17 @@ class Handler(BaseHTTPRequestHandler):
         Порог подставляется литералом: это число из настроек, а `?` здесь
         нельзя — условие вклеивается в строку, куда params не прокидываются.
         """
+        parts = ["p.id IN (SELECT photo_id FROM doc_label WHERE label = 1)"]
+        no_keep = "p.id NOT IN (SELECT photo_id FROM doc_label WHERE label = 0)"
         if docs_hidden():
-            return ("p.id IN (SELECT photo_id FROM doc_label WHERE label = 1)"
-                    " OR ((p.id IN (SELECT photo_id FROM doc_flags WHERE score >= %s)"
-                    " OR p.id IN (SELECT photo_id FROM trash_flags WHERE score >= %s))"
-                    " AND p.id NOT IN (SELECT photo_id FROM doc_label WHERE label = 0))"
-                    % (float(docs_threshold()), float(doc_threshold())))
-        return "p.id IN (SELECT photo_id FROM doc_label WHERE label = 1)"
+            parts.append(
+                "(p.id IN (SELECT photo_id FROM doc_flags WHERE score >= %s) AND %s)"
+                % (float(docs_threshold()), no_keep))
+        if junk_hidden():
+            parts.append(
+                "(p.id IN (SELECT photo_id FROM trash_flags WHERE score >= %s) AND %s)"
+                % (float(doc_threshold()), no_keep))
+        return "(" + " OR ".join(parts) + ")"
 
     def _admin_trash_label(self, user):
         """Поставить или снять ручную метку мусора.
@@ -4240,7 +4361,9 @@ class Handler(BaseHTTPRequestHandler):
                                             must_change=True,
                                             first_name=data.get("first_name") or "",
                                             last_name=data.get("last_name") or "",
-                                            birth=data.get("birth") or "")
+                                            birth=data.get("birth") or "",
+                                            can_hide=bool(data.get("can_hide")),
+                                            can_delete=bool(data.get("can_delete")))
                     roots = [r for r in (data.get("roots") or [])
                              if valid_root_path(r)]
                     auth.set_roots(conn, user["id"], roots)
@@ -4274,7 +4397,9 @@ class Handler(BaseHTTPRequestHandler):
                                      last_name=data.get("last_name"),
                                      birth=data.get("birth"),
                                      phone_upload=data.get("phone_upload"),
-                                     phone_quota=data.get("phone_quota"))
+                                     phone_quota=data.get("phone_quota"),
+                                     can_hide=data.get("can_hide"),
+                                     can_delete=data.get("can_delete"))
                     if data.get("roots") is not None:
                         roots = [r for r in (data.get("roots") or [])
                                  if valid_root_path(r)]
@@ -4907,7 +5032,9 @@ class Handler(BaseHTTPRequestHandler):
         # фильтра не было вовсе, и скрытые лезли в обычную ленту (дефект 27.12).
         want_hidden = (query.get("hidden", [""])[0] or "").strip().lower() \
             in ("1", "true", "yes")
-        if user["is_admin"]:
+        # Скрытые видит админ и тот, кому разрешено скрывать: иначе человек
+        # спрятал бы фото и потерял к нему доступ — вернуть было бы нечем.
+        if user["is_admin"] or can_hide(user):
             where.append("hidden = 1" if want_hidden else "hidden = 0")
         else:
             allowed_hidden = False
@@ -5763,12 +5890,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         # Скрытый мусор не отдаём по прямому пути — но админу отдаём, иначе
         # он не увидит, что именно скрыто, и не сможет снять ошибочную метку.
-        if doc_hidden_path(real) and not user["is_admin"]:
-            self._json(404, {"error": "not found"})
-            return
-        if hidden_photo_path(real) and not user["is_admin"]:
-            self._json(404, {"error": "not found"})
-            return
+        # Спрятанное отдаём тому, кто вправе прятать: без картинки он не поймёт,
+        # что именно скрыто, и не снимет ошибочную метку.
+        if not (user["is_admin"] or can_hide(user)):
+            if doc_hidden_path(real) or hidden_photo_path(real):
+                self._json(404, {"error": "not found"})
+                return
         if path.startswith("/img/full/"):
             self._serve_file(real)
             return
