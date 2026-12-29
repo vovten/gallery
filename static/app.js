@@ -154,6 +154,9 @@
     // «В этот день»: MM-DD. Отдельно от года/месяца — это одно число
     // в разных годах, поэтому у него своя крошка и свой параметр day.
     day: "",
+    // Полка свёрнута в одну строку. Выбор запоминаем на устройстве: кто её
+    // свернул, тот не хочет видеть её и завтра, но вернуть должен уметь.
+    memsOpen: memsPref(),
     offset: 0,
     limit: 120,
     total: 0,
@@ -196,6 +199,17 @@
   // Родительный падеж нужен для подписи дня: «29 декабря», а не «29 Декабрь».
   var MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня",
     "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+
+  // Свёрнута ли полка «В этот день». localStorage, а не сервер: это вкус
+  // конкретного браузера, а не свойство человека.
+  function memsPref() {
+    try { return localStorage.getItem("gallery.mems") !== "0"; }
+    catch (e) { return true; }
+  }
+
+  function saveMemsPref(v) {
+    try { localStorage.setItem("gallery.mems", v ? "1" : "0"); } catch (e) {}
+  }
 
   // MM-DD -> «29 декабря» (без года: год живёт отдельной крошкой)
   function dayLabel(day) {
@@ -1323,12 +1337,32 @@
     el.mems.textContent = "";
     if (!years.length) { el.mems.hidden = true; return; }
 
+    var closed = !state.memsOpen;
+    el.mems.className = "mems" + (closed ? " mems--closed" : "");
+
     var head = document.createElement("div");
     head.className = "mems__head";
     var title = document.createElement("div");
     title.className = "mems__title";
     title.textContent = "В этот день · " + dayLabel(data.day);
     head.appendChild(title);
+
+    if (closed) {
+      // свёрнуто: одна строка, счётчик и шеврон. Клик по всей строке — развернуть
+      var chev = document.createElement("span");
+      chev.className = "mems__chev";
+      chev.textContent = "▸ " + fmtNum(data.total);
+      head.appendChild(chev);
+      head.addEventListener("click", function () {
+        state.memsOpen = true;
+        saveMemsPref(true);
+        renderMemories(data);
+      });
+      el.mems.appendChild(head);
+      el.mems.hidden = false;
+      return;
+    }
+
     // «Все» — весь день во всех годах: одна крошка, дальше обычная лента
     var all = document.createElement("button");
     all.type = "button";
@@ -1338,6 +1372,21 @@
       openMemoryDay(data.day, null);
     });
     head.appendChild(all);
+
+    // свернуть: запоминаем и оставляем тонкую строку — обратно одним тапом
+    var hide = document.createElement("button");
+    hide.type = "button";
+    hide.className = "mems__hide";
+    hide.textContent = "✕";
+    hide.title = "Свернуть";
+    hide.setAttribute("aria-label", "Свернуть «В этот день»");
+    hide.addEventListener("click", function (e) {
+      e.stopPropagation();
+      state.memsOpen = false;
+      saveMemsPref(false);
+      renderMemories(data);
+    });
+    head.appendChild(hide);
     el.mems.appendChild(head);
 
     var row = document.createElement("div");

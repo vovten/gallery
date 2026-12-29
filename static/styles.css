@@ -514,6 +514,24 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
   min-height: 30px;
 }
 .mems__all:hover { border-color: var(--accent); color: #bcd0ff; }
+/* Крестик сворачивает полку в одну строку; она остаётся на месте — вернуть
+   можно тем же тапом по строке, искать настройку не нужно. */
+.mems__hide {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  padding: 4px 6px;
+  margin-left: 4px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.mems__hide:hover { color: var(--text); background: rgba(255, 255, 255, .06); }
+.mems--closed { padding: 8px 12px; }
+.mems--closed .mems__head { margin-bottom: 0; cursor: pointer; }
+.mems__chev { font-size: 12px; color: var(--muted); }
 .mems__row {
   display: flex;
   gap: 10px;
