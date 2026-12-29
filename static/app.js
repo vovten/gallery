@@ -3259,6 +3259,17 @@
       if (!item) { return; }
       var next = item.getAttribute("data-kind") || "";
       closeKind();
+      // Любой пункт воронки — это про всю библиотеку, а не про соседей.
+      // Отдельная ветка нужна из-за «Фото и видео»: kind не меняется (""),
+      // ранний выход ниже оставлял на экране подборку похожих.
+      if (state.similar) {
+        state.similar = "";
+        state.similarName = "";
+        state.kind = next;
+        syncKindSeg();
+        refreshAll();
+        return;
+      }
       if (next === state.kind) { return; }
       state.kind = next;
       syncKindSeg();
