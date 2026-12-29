@@ -5,6 +5,7 @@
     grid: document.getElementById("grid"),
     folders: document.getElementById("folders"),
     folderbar: document.getElementById("folderbar"),
+    foldersBox: document.getElementById("foldersBox"),
     crumbs: document.getElementById("crumbs"),
     timeline: document.getElementById("timeline"),
     months: document.getElementById("months"),
@@ -159,6 +160,9 @@
     searchReady: false,   // сервис смыслового поиска доступен
     searchMode: "auto",   // персональная настройка: auto | button
     isAdmin: false,       // админу в просмотре доступна кнопка удаления
+    // «Только альбомы»: у человека нет доступа к папкам на диске, поэтому
+    // кнопка 📁 и панель папок ему не нужны — они открывались бы в пустоту.
+    albumsOnly: false,
     canHide: false,       // право скрывать фото (админ или галочка в учётке)
     canDelete: false,     // право удалять фото (админ или галочка в учётке)
     // Какие пункты воронки разрешены обычным пользователям. Админ правит
@@ -215,11 +219,30 @@
     }
   }
 
+  /**
+   * «Только альбомы»: прячем кнопку папок и раздел «Папки» в боковой панели,
+   * а открытую панель папок закрываем. Стрелку-шеврон у кнопки тоже убираем —
+   * она часть той же кнопки.
+   */
+  function applyAlbumsOnly() {
+    var on = state.albumsOnly;
+    if (el.foldersToggle) {
+      el.foldersToggle.hidden = on;
+      var chev = el.foldersToggle.querySelector(".foldersBtn__chev");
+      if (chev) { chev.hidden = on; }
+    }
+    if (el.foldersBox) { el.foldersBox.hidden = on; }
+    if (el.folderbar) { el.folderbar.hidden = on; }
+    if (on && panel === "folders") { setPanel("", true); }
+  }
+
   function togglePanel(which) {
     setPanel(panel === which ? "" : which, true);
   }
 
   function toggleFolders() {
+    // «только альбомы»: папок на диске у человека нет, показывать нечего
+    if (state.albumsOnly) { return; }
     togglePanel("folders");
   }
 
@@ -1752,7 +1775,8 @@
     loadNotes(item.id);
     // каталог файла — отдельной кликабельной строкой (как в мобилке)
     var folder = folderOf(item);
-    el.lbFolder.hidden = !folder;
+    // «только альбомы»: перехода в каталог у человека нет — строка вела бы в пустоту
+    el.lbFolder.hidden = !folder || state.albumsOnly;
     el.lbFolder.textContent = folder ? "📁 " + folder.label + "  ›" : "";
     el.lbFolder.title = folder ? "Показать папку: " + folder.path : "";
     // Место съёмки: город из справочника (может быть пусто) и координаты.
@@ -2964,6 +2988,10 @@
       state.canDelete = !!d.can_delete;
       if (el.lbHide) { el.lbHide.hidden = !state.canHide; }
       el.lbDelete.hidden = !state.canDelete;
+      // «Только альбомы»: ленты по папкам у человека нет вовсе, значит и
+      // кнопки 📁 быть не должно. Админ всегда видит папки.
+      state.albumsOnly = !!d.user.albums_only && !d.user.is_admin;
+      applyAlbumsOnly();
       if (d.user.is_admin) {
         state.isAdmin = true;
         if (el.adminBox) { el.adminBox.hidden = false; }
