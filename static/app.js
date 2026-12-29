@@ -1250,6 +1250,9 @@
     if (state.kind === "photo" || state.kind === "video") {
       return "kind=" + encodeURIComponent(state.kind);
     }
+    // kind=all — «Всё» с показом спрятанного (сервер отдаёт это только админу);
+    // пустой kind — «Фото и видео»: обычная лента без скрытых.
+    if (state.kind === "all") { return "scope=all"; }
     return "";
   }
 
@@ -2806,10 +2809,11 @@
       var c = (d && d.counts) || {};
       var items = el.kindMenu ? el.kindMenu.querySelectorAll(".menu__item") : [];
       for (var i = 0; i < items.length; i++) {
-        var code = funnelCode(items[i]) || "all";
+        // ключ счётчика: у «Фото и видео» это visible, у «Всё» — all
+        var key = items[i].getAttribute("data-count") || funnelCode(items[i]);
         var span = items[i].querySelector(".menu__item__n");
         if (!span) { continue; }
-        var n = c[code];
+        var n = c[key];
         span.textContent = (n == null) ? "" : fmtNum(n);
       }
     }).catch(function () {});
@@ -2948,6 +2952,19 @@
       var code = funnelCode(item);
       var on = funnelEnabled(code);
       // «Скрытые» — отдельная галочка, а не запрещённый пункт: серым не рисуем
+      // «Всё» с показом спрятанного — пункт только для админа
+      if (item.getAttribute("data-adminonly") === "1") {
+        item.hidden = !state.isAdmin;
+        continue;
+      }
+      // Первый пункт у админа зовётся «Фото и видео», у остальных — «Всё»:
+      // для обычного пользователя это одно и то же (скрытое ему не выдаётся).
+      var labelEl = item.querySelector(".menu__item__label");
+      if (labelEl && item.getAttribute("data-label-admin")) {
+        labelEl.textContent = state.isAdmin
+          ? item.getAttribute("data-label-admin") : "Всё";
+        item.classList.toggle("menu__item--grid", !state.isAdmin);
+      }
       item.classList.toggle("menu__item--off", state.isAdmin && !on && code !== "hidden");
       if (!state.isAdmin) { item.hidden = !on; }
     }

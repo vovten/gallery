@@ -280,6 +280,11 @@ body { display: flex; flex-direction: column; }
 .menu__item--off { color: var(--muted); }
 .menu__item--off .icon { opacity: .45; }
 .menu__item .icon { width: 18px; height: 18px; flex: 0 0 auto; }
+/* первый пункт воронки: у админа «Фото и видео» (кадр с треугольником),
+   у обычного пользователя — «Всё» (прежняя сетка из плиток) */
+.menu__item .ico-grid { display: none; }
+.menu__item--grid .ico-media { display: none; }
+.menu__item--grid .ico-grid { display: block; }
 /* счётчик справа от подписи: сколько файлов даст этот пункт при текущих фильтрах */
 .menu__item__n {
   margin-left: auto;

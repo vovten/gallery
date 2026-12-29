@@ -5024,6 +5024,11 @@ class Handler(BaseHTTPRequestHandler):
         # поэтому права считаем по-разному: с исключением документов и без.
         want_hidden = (query.get("hidden", [""])[0] or "").strip().lower() \
             in ("1", "true", "yes")
+        # ?scope=all — пункт «Всё»: вообще всё, включая спрятанное руками
+        # и моделями. Нужен рядом с «Фото и видео» (оно намеренно без скрытого).
+        # Обычному пользователю такой режим не выдаём: scope игнорируется.
+        scope_all = (query.get("scope", [""])[0] or "").strip().lower() == "all" \
+            and (user["is_admin"] or can_hide(user))
         allowed_hidden = False
         if want_hidden:
             if user["is_admin"] or can_hide(user):
@@ -5031,7 +5036,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 with db() as conn:
                     allowed_hidden = "hidden" in funnel_kinds(conn)
-        if allowed_hidden:
+        if allowed_hidden or scope_all:
             vis, vparams = visible_sql(user)
         else:
             vis, vparams = access_sql(user)
@@ -5106,6 +5111,9 @@ class Handler(BaseHTTPRequestHandler):
             auto, aparams = hide_cond()
             where.append("(hidden = 1 OR " + auto + ")")
             params.extend(aparams)
+        elif scope_all:
+            # «Всё» — не вычитаем ни ручное скрытие, ни автоскрытие моделей
+            pass
         else:
             # скрытые файлы не видит никто, кроме админа: он же должен их вернуть
             where.append("hidden = 0")
@@ -5846,16 +5854,26 @@ class Handler(BaseHTTPRequestHandler):
         приходится верить на слово, и любой пропавший файл выглядит дефектом.
         """
         base = {k: list(v) for k, v in query.items()}
-        for k in ("kind", "hidden", "fav", "limit", "offset", "sem", "sort"):
+        for k in ("kind", "hidden", "fav", "limit", "offset", "sem", "sort", "scope"):
             base.pop(k, None)
         out = {}
-        for code in ("all", "photo", "video", "fav", "hidden"):
+        for code in ("all", "visible", "photo", "video", "fav", "hidden"):
             q = {k: list(v) for k, v in base.items()}
-            if code in ("photo", "video"):
+            if code == "all":
+                # «Всё» — с тем, что спрятано; «visible» («Фото и видео») — без него
+                q["scope"] = ["all"]
+            elif code in ("photo", "video"):
                 q["kind"] = [code]
             elif code == "fav":
                 q["fav"] = ["1"]
             elif code == "hidden":
+                # кому «Скрытые» недоступны — у того их и нет, а не «столько же,
+                # сколько всего» (фильтр просто игнорируется правами)
+                if not (user["is_admin"] or can_hide(user)):
+                    with db() as conn:
+                        if "hidden" not in funnel_kinds(conn):
+                            out["hidden"] = 0
+                            continue
                 q["hidden"] = ["1"]
             where, params = self._filters(q, user)
             if where is None:
