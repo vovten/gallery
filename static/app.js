@@ -2669,10 +2669,15 @@
     if (!item) { return; }
     var val = item.getAttribute("data-sort");
     closeSort();
-    if (val === state.sort) { return; }
+    // в «похожих» порядок задаёт сервер — значит сортировка это выход в ленту
+    var wasSimilar = !!state.similar;
+    state.similar = "";
+    state.similarName = "";
+    if (val === state.sort && !wasSimilar) { return; }
     state.sort = val;
     syncSort();
     loadPhotos(true);
+    if (wasSimilar) { renderCrumbs(); loadMemories(); }
   });
 
   document.addEventListener("click", function (e) {
@@ -3281,22 +3286,15 @@
       var next = item.getAttribute("data-kind") || "";
       closeKind();
       // Любой пункт воронки — это про всю библиотеку, а не про соседей.
-      // Отдельная ветка нужна из-за «Фото и видео»: kind не меняется (""),
-      // ранний выход ниже оставлял на экране подборку похожих.
-      if (state.similar) {
-        state.similar = "";
-        state.similarName = "";
-        state.kind = next;
-        syncKindSeg();
-        refreshAll();
-        return;
-      }
-      if (next === state.kind) { return; }
+      // Гасим режим «похожих» безусловно: «Фото и видео» не меняет kind,
+      // и раньше ранний выход оставлял на экране подборку — приходилось
+      // перезагружать страницу вручную. Повторный тап по выбранному пункту
+      // теперь просто перечитывает ленту, это дешевле, чем застрявший экран.
+      state.similar = "";
+      state.similarName = "";
       state.kind = next;
       syncKindSeg();
-      writeHash();
-      loadPhotos(true);
-      loadTimeline();
+      refreshAll();
     });
 
     document.addEventListener("click", function (e) {
