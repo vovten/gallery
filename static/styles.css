@@ -1976,3 +1976,136 @@ body.no-scroll { overflow: hidden; }
 .guestlink__act:hover { background: #222734; }
 .guestlink__act--del { color: #ff9a9a; }
 .guestlink__act:disabled { opacity: .5; cursor: default; }
+
+/* --- дубликаты и серии ------------------------------------------------ */
+.dups {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(6, 8, 12, .72);
+  backdrop-filter: blur(3px);
+}
+
+.dups[hidden] { display: none; }
+
+.dups__card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 720px;
+  max-height: calc(100vh - 36px);
+  background: #171b25;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 14px;
+  padding: 18px 18px 14px;
+  box-sizing: border-box;
+  color: #e7ecf5;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .7);
+}
+
+.dups__head { display: flex; align-items: flex-start; gap: 10px; }
+
+.dups__title { font-size: 16px; font-weight: 600; flex: 1; }
+
+.dups__close {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, .1);
+  color: #e7ecf5;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.dups__sub { font-size: 12.5px; color: var(--muted); margin: 6px 0 12px; }
+
+.dups__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+}
+
+.dups__picked { font-size: 12.5px; color: var(--muted); flex: 1; min-width: 150px; }
+
+.dups__list { overflow-y: auto; padding: 12px 2px 4px; flex: 1; }
+
+.dups__foot { padding-top: 8px; text-align: center; }
+
+.dupgrp { margin-bottom: 16px; }
+
+.dupgrp__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.dupgrp__info { font-size: 12.5px; color: #b9c3d4; flex: 1; }
+
+.dupgrp__btn {
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(255, 255, 255, .06);
+  color: #cfd8e6;
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dupgrp__btn:hover { border-color: #8fb6ff; background: rgba(143, 182, 255, .1); }
+
+.dupgrp__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dupitem {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0f1217;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.dupitem img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.dupitem__tag {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(6, 8, 12, .72);
+  font-size: 10.5px;
+  color: #dfe6f2;
+}
+
+/* отмеченное к удалению: рамка + затемнение, видно без наведения */
+.dupitem--sel { border-color: #d9483a; }
+.dupitem--sel::after {
+  content: "✕";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  color: #fff;
+  background: rgba(192, 57, 43, .45);
+}

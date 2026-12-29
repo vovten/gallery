@@ -68,6 +68,12 @@ GUEST_TMP = os.environ.get("GUEST_TMP", "/data/guest_tmp")
 # держать нельзя: модели нужно ~700 МБ RSS, а контейнеру выделено 550 МБ.
 # Пусто -> поиск выключен, интерфейс просто не показывает переключатель.
 SEARCH_URL = (os.environ.get("SEARCH_URL", "") or "").rstrip("/")
+
+# Группы дубликатов считаются на PC ~3,5 с. Держим последний ответ в памяти:
+# человек открывает экран, листает, удаляет — и не ждёт каждый раз заново.
+# Ключ — порог; после удаления фото кэш сбрасывается (DUP_CACHE["stale"]).
+DUP_CACHE = {"key": None, "ts": 0.0, "data": None, "stale": True}
+DUP_TTL = 600.0
 SEARCH_TIMEOUT = float(os.environ.get("SEARCH_TIMEOUT", "8"))
 # Глубина пула смыслового поиска. Одна и та же с фильтром по дате и без него:
 # иначе цифры не бьются — сумма «по годам» выходит больше общего числа.
@@ -3340,6 +3346,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self._similar(query, user))
         elif path == "/api/memories":
             self._json(200, self._memories(query, user))
+        elif path == "/api/duplicates":
+            if not self._admin_guard(user):
+                return
+            self._json(200, self._duplicates(query, user))
         elif path == "/api/photos":
             self._json(200, self._photos(query, user))
         elif path.startswith("/api/photos/"):
@@ -4338,6 +4348,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": "нужен id фотографии"})
             return
         code, payload = delete_one(pid)
+        if code == 200:
+            DUP_CACHE["stale"] = True
         self._json(code, payload)
 
     def _admin_photos_delete(self, user):
@@ -4357,6 +4369,9 @@ class Handler(BaseHTTPRequestHandler):
                 done.append(pid)
             else:
                 errors.append({"id": pid, "error": payload.get("error")})
+        if done:
+            # группы дубликатов пересчитаются при следующем открытии экрана
+            DUP_CACHE["stale"] = True
         self._json(200, {"ok": True, "ids": done, "deleted": len(done),
                          "errors": errors})
 
@@ -6306,6 +6321,129 @@ class Handler(BaseHTTPRequestHandler):
                 out[code] = conn.execute(
                     "SELECT COUNT(*) FROM photos" + clause, params).fetchone()[0]
         return {"counts": out}
+
+    # ---------------------------------------------------------------- дубликаты
+    def _dups_fetch(self, threshold):
+        """Сырые группы от сервиса поиска. limit=0 — «все группы одним куском»."""
+        if not SEARCH_URL:
+            return None, "сервис поиска не настроен (SEARCH_URL)"
+        body = {"threshold": threshold, "min_group": 2, "limit": 0}
+        try:
+            req = urllib.request.Request(
+                SEARCH_URL + "/dups",
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT) as r:
+                return json.loads(r.read().decode("utf-8")), None
+        except Exception as e:  # noqa: BLE001
+            return None, "сервис поиска недоступен: %s" % type(e).__name__
+
+    def _duplicates(self, query, user):
+        """Группы почти одинаковых фото: копии файлов и кадры одной серии.
+
+        Считает сервис поиска по векторам (косинус выше порога → одна группа).
+        Здесь только обогащение: имя, размер, дата, миниатюра и «сколько
+        освободится, если оставить по одному». Экран админский: удаление
+        необратимо (файл уезжает в корзину), обычному человеку это не показываем.
+        """
+        try:
+            t = float(query.get("t", ["0.999"])[0] or 0.999)
+        except ValueError:
+            t = 0.999
+        t = min(max(t, 0.95), 0.9999)
+        try:
+            limit = min(int(query.get("limit", ["60"])[0] or 60), 300)
+            offset = max(int(query.get("offset", ["0"])[0] or 0), 0)
+        except ValueError:
+            limit, offset = 60, 0
+
+        out = {"ok": True, "threshold": t, "total_groups": 0, "total_photos": 0,
+               "extra": 0, "extra_bytes": 0, "groups": [], "limit": limit,
+               "offset": offset, "semantic": False}
+        now = time.time()
+        cached = DUP_CACHE.get("data")
+        if (cached and not DUP_CACHE.get("stale")
+                and DUP_CACHE.get("key") == round(t, 4)
+                and now - DUP_CACHE.get("ts", 0) < DUP_TTL):
+            return self._dups_pack(cached, out, limit, offset)
+
+        payload, err = self._dups_fetch(t)
+        if payload is None:
+            out["error"] = err
+            return out
+        raw = payload.get("groups") or []
+        if not raw:
+            out["semantic"] = True
+            return out
+
+        # все id одним запросом: 7 тысяч строк — это мгновенно
+        ids = []
+        for g in raw:
+            ids.extend(g.get("ids") or [])
+        marks = ",".join("?" * len(ids))
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT id, path, name, size, w, h, kind, COALESCE(taken, mtime) AS ts"
+                " FROM photos WHERE id IN (" + marks + ")", ids).fetchall()
+        by_id = {r["id"]: r for r in rows}
+
+        groups = []
+        for g in raw:
+            members = [by_id[i] for i in (g.get("ids") or []) if i in by_id]
+            if len(members) < 2:
+                continue
+            sizes = [int(m["size"] or 0) for m in members]
+            # лишнее = всё, кроме самого большого файла группы
+            extra_bytes = sum(sizes) - max(sizes)
+            groups.append({
+                "n": len(members),
+                "extra_bytes": extra_bytes,
+                "items": [{
+                    "id": int(m["id"]),
+                    "name": m["name"],
+                    "path": m["path"],
+                    "size": int(m["size"] or 0),
+                    "w": m["w"],
+                    "h": m["h"],
+                    "kind": m["kind"],
+                    "ts": m["ts"],
+                } for m in members],
+            })
+        # сначала те группы, где освободится больше всего места
+        groups.sort(key=lambda x: (-x["extra_bytes"], -x["n"]))
+        data = {
+            "threshold": t,
+            "groups": groups,
+            "total_groups": len(groups),
+            "total_photos": sum(g["n"] for g in groups),
+            "extra": sum(g["n"] - 1 for g in groups),
+            "extra_bytes": sum(g["extra_bytes"] for g in groups),
+        }
+        DUP_CACHE.update({"key": round(t, 4), "ts": now, "data": data, "stale": False})
+        out["semantic"] = True
+        return self._dups_pack(data, out, limit, offset)
+
+    def _dups_pack(self, data, out, limit, offset):
+        """Отдать страницу групп + общие цифры (одно место для кэша и расчёта)."""
+        out["threshold"] = data["threshold"]
+        out["total_groups"] = data["total_groups"]
+        out["total_photos"] = data["total_photos"]
+        out["extra"] = data["extra"]
+        out["extra_bytes"] = data["extra_bytes"]
+        page = data["groups"][offset:offset + limit]
+        items = []
+        for g in page:
+            row = {"n": g["n"], "extra_bytes": g["extra_bytes"], "items": []}
+            for m in g["items"]:
+                thumb = "/img/tv/thumb/?p=" + urlquote(m["path"], safe="")
+                row["items"].append({
+                    "id": m["id"], "name": m["name"], "size": m["size"],
+                    "w": m["w"], "h": m["h"], "kind": m["kind"],
+                    "ts": m["ts"], "thumb": thumb,
+                })
+            items.append(row)
+        out["groups"] = items
+        return out
 
     def _memories(self, query, user):
         """«В этот день»: что снимали в это же число в прошлые годы.

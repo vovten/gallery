@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Фотографии</title>
-  <link rel="stylesheet" href="/styles.css?v=1.36.1">
+  <link rel="stylesheet" href="/styles.css?v=1.37.0">
 </head>
 <body class="folders-collapsed">
   <header class="topbar">
@@ -469,6 +469,27 @@
     </div>
   </div>
 
+  <!-- Дубликаты и серии: группы почти одинаковых кадров. Экран отдельный,
+       потому что это не лента, а разовая уборка — со своими отметками. -->
+  <div class="dups" id="dupsDlg" hidden>
+    <div class="dups__card" role="dialog" aria-modal="true" aria-label="Дубликаты и серии">
+      <div class="dups__head">
+        <div class="dups__title">Дубликаты и серии</div>
+        <button class="dups__close" id="dupsClose" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="dups__sub" id="dupsSub">Ищу дубликаты…</div>
+      <div class="dups__bar">
+        <span class="dups__picked" id="dupsPicked">Ничего не отмечено</span>
+        <button class="btn btn--ghost" id="dupsAuto" type="button">Оставить по одному</button>
+        <button class="btn btn--danger" id="dupsDel" type="button" disabled>Удалить отмеченные</button>
+      </div>
+      <div class="dups__list" id="dupsList"></div>
+      <div class="dups__foot">
+        <button class="btn btn--ghost" id="dupsMore" type="button" hidden>Показать ещё</button>
+      </div>
+    </div>
+  </div>
+
   <div class="share" id="prefsDlg" hidden>
     <div class="share__card" role="dialog" aria-modal="true" aria-label="Настройки">
       <button class="share__close" id="prefsClose" aria-label="Закрыть">✕</button>
@@ -491,6 +512,7 @@
       <div class="prefs__admin" id="adminBox" hidden>
         <div class="prefs__sub">Администрирование</div>
         <button class="prefs__row" id="rescan" type="button" hidden>Пересканировать всё</button>
+        <button class="prefs__row" id="dupsOpen" type="button" hidden>Дубликаты и серии</button>
         <a class="prefs__row" id="adminlink" href="/admin" hidden>Пользователи и права</a>
       </div>
       <div class="share__hint" id="prefsHint"></div>
@@ -526,6 +548,6 @@
     </form>
   </div>
 
-  <script src="/app.js?v=1.36.1"></script>
+  <script src="/app.js?v=1.37.0"></script>
 </body>
 </html>

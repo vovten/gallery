@@ -23,6 +23,15 @@
     prefsHint: document.getElementById("prefsHint"),
     prefsAutoHint: document.getElementById("prefsAutoHint"),
     prefsSave: document.getElementById("prefsSave"),
+    dupsOpen: document.getElementById("dupsOpen"),
+    dupsDlg: document.getElementById("dupsDlg"),
+    dupsClose: document.getElementById("dupsClose"),
+    dupsSub: document.getElementById("dupsSub"),
+    dupsList: document.getElementById("dupsList"),
+    dupsPicked: document.getElementById("dupsPicked"),
+    dupsAuto: document.getElementById("dupsAuto"),
+    dupsDel: document.getElementById("dupsDel"),
+    dupsMore: document.getElementById("dupsMore"),
     sort: document.getElementById("sort"),
     sortWrap: document.getElementById("sortWrap"),
     sortBtn: document.getElementById("sortBtn"),
@@ -3278,6 +3287,214 @@
   });
 
   /* ------------------------------------------------------- настройки поиска */
+  // ------------------------------------------------------------- дубликаты
+  // Группы почти одинаковых фото считает сервис поиска на PC (косинус SigLIP
+  // выше порога). Здесь только показ и удаление: файл уезжает в корзину NAS,
+  // поэтому экран админский.
+  var dupsState = { groups: [], sel: {}, totalGroups: 0, offset: 0,
+                    loading: false, threshold: 0.999 };
+
+  function openDups() {
+    if (!el.dupsDlg) { return; }
+    closePrefs();
+    el.dupsDlg.hidden = false;
+    loadDups(true);
+  }
+
+  function closeDups() {
+    if (el.dupsDlg) { el.dupsDlg.hidden = true; }
+  }
+
+  function loadDups(reset) {
+    if (dupsState.loading) { return; }
+    if (reset) {
+      dupsState.groups = [];
+      dupsState.sel = {};
+      dupsState.offset = 0;
+      dupsState.totalGroups = 0;
+      el.dupsList.textContent = "";
+      el.dupsSub.textContent = "Ищу дубликаты… это занимает несколько секунд";
+    }
+    dupsState.loading = true;
+    el.dupsMore.disabled = true;
+    api("/api/duplicates?t=" + dupsState.threshold + "&limit=60&offset=" + dupsState.offset)
+      .then(function (d) {
+        dupsState.loading = false;
+        el.dupsMore.disabled = false;
+        if (d.error) {
+          el.dupsSub.textContent = d.error;
+          renderDups();
+          return;
+        }
+        var got = d.groups || [];
+        dupsState.groups = dupsState.groups.concat(got);
+        dupsState.offset += got.length;
+        dupsState.totalGroups = d.total_groups || 0;
+        if (!d.total_groups) {
+          el.dupsSub.textContent = "Дубликатов не нашлось";
+        } else {
+          el.dupsSub.textContent = "Групп: " + fmtNum(d.total_groups) +
+            " · фото: " + fmtNum(d.total_photos) +
+            " · лишнего: " + fmtNum(d.extra) + " (" + fmtSize(d.extra_bytes) + ")";
+        }
+        renderDups();
+      })
+      .catch(function (e) {
+        dupsState.loading = false;
+        el.dupsMore.disabled = false;
+        el.dupsSub.textContent = "Не получилось: " + e.message;
+      });
+  }
+
+  function renderDups() {
+    el.dupsList.textContent = "";
+    if (!dupsState.groups.length) {
+      el.dupsMore.hidden = true;
+      updateDupsPicked();
+      return;
+    }
+    dupsState.groups.forEach(function (g) {
+      el.dupsList.appendChild(dupsGroupNode(g));
+    });
+    el.dupsMore.hidden = dupsState.offset >= dupsState.totalGroups;
+    updateDupsPicked();
+  }
+
+  // «Лучший» в группе — самый тяжёлый файл: у серии кадров это обычно тот,
+  // что не пересжат мессенджером. При равенстве остаётся первый.
+  function dupsBestIndex(items) {
+    var best = 0;
+    for (var i = 1; i < items.length; i++) {
+      if (items[i].size > items[best].size) { best = i; }
+    }
+    return best;
+  }
+
+  function dupsGroupNode(g) {
+    var box = document.createElement("div");
+    box.className = "dupgrp";
+    var head = document.createElement("div");
+    head.className = "dupgrp__head";
+    var info = document.createElement("span");
+    info.className = "dupgrp__info";
+    info.textContent = g.n + " фото · лишнего " + fmtSize(g.extra_bytes);
+    head.appendChild(info);
+    var keep = document.createElement("button");
+    keep.className = "dupgrp__btn";
+    keep.type = "button";
+    keep.textContent = "Оставить по одному";
+    keep.addEventListener("click", function () {
+      var best = dupsBestIndex(g.items);
+      g.items.forEach(function (it, i) {
+        if (i === best) { delete dupsState.sel[it.id]; }
+        else { dupsState.sel[it.id] = true; }
+      });
+      paintDupSel();
+      updateDupsPicked();
+    });
+    head.appendChild(keep);
+    box.appendChild(head);
+    var row = document.createElement("div");
+    row.className = "dupgrp__row";
+    g.items.forEach(function (it) { row.appendChild(dupsItemNode(it)); });
+    box.appendChild(row);
+    return box;
+  }
+
+  function dupsItemNode(it) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "dupitem" + (dupsState.sel[it.id] ? " dupitem--sel" : "");
+    b.setAttribute("data-id", String(it.id));
+    var im = document.createElement("img");
+    im.src = it.thumb;
+    im.alt = "";
+    im.loading = "lazy";
+    b.appendChild(im);
+    var tag = document.createElement("span");
+    tag.className = "dupitem__tag";
+    tag.textContent = fmtSize(it.size);
+    b.appendChild(tag);
+    b.addEventListener("click", function () {
+      if (dupsState.sel[it.id]) { delete dupsState.sel[it.id]; }
+      else { dupsState.sel[it.id] = true; }
+      b.classList.toggle("dupitem--sel", !!dupsState.sel[it.id]);
+      updateDupsPicked();
+    });
+    return b;
+  }
+
+  // перекрасить отметки после «оставить по одному»: узлы уже нарисованы
+  function paintDupSel() {
+    var nodes = el.dupsList.querySelectorAll(".dupitem");
+    for (var i = 0; i < nodes.length; i++) {
+      var id = nodes[i].getAttribute("data-id");
+      nodes[i].classList.toggle("dupitem--sel", !!dupsState.sel[id]);
+    }
+  }
+
+  function dupsById() {
+    var map = {};
+    dupsState.groups.forEach(function (g) {
+      g.items.forEach(function (it) { map[it.id] = it; });
+    });
+    return map;
+  }
+
+  function updateDupsPicked() {
+    var map = dupsById();
+    var n = 0;
+    var bytes = 0;
+    for (var k in dupsState.sel) {
+      if (!dupsState.sel.hasOwnProperty(k)) { continue; }
+      n++;
+      if (map[k]) { bytes += map[k].size; }
+    }
+    el.dupsPicked.textContent = n
+      ? ("Отмечено: " + n + " · освободится " + fmtSize(bytes))
+      : "Ничего не отмечено";
+    el.dupsDel.disabled = n === 0;
+    el.dupsDel.textContent = n ? ("Удалить отмеченные (" + n + ")") : "Удалить отмеченные";
+  }
+
+  function dupsAutoPick() {
+    dupsState.sel = {};
+    dupsState.groups.forEach(function (g) {
+      var best = dupsBestIndex(g.items);
+      g.items.forEach(function (it, i) {
+        if (i !== best) { dupsState.sel[it.id] = true; }
+      });
+    });
+    paintDupSel();
+    updateDupsPicked();
+  }
+
+  function dupsDelete() {
+    var ids = [];
+    for (var k in dupsState.sel) {
+      if (dupsState.sel.hasOwnProperty(k)) { ids.push(Number(k)); }
+    }
+    if (!ids.length) { return; }
+    askConfirm({
+      title: "Удалить фото с сервера?",
+      text: "Выбрано " + ids.length + " шт. Файлы уедут в корзину на NAS — вернуть можно оттуда.",
+      yes: "Удалить",
+      onYes: function () {
+        el.dupsDel.disabled = true;
+        postJson("/api/admin/photos/delete", { ids: ids }).then(function (d) {
+          var n = (d.ids || []).length;
+          var bad = (d.errors || []).length;
+          el.dupsSub.textContent = "Удалено " + n + (bad ? (", ошибок " + bad) : "") +
+            " · пересчитываю группы";
+          loadDups(true);
+        }).catch(function (e) {
+          el.dupsSub.textContent = "Не получилось удалить: " + e.message;
+          el.dupsDel.disabled = false;
+        });
+      }
+    });
+  }
+
   function openPrefs() {
     if (!el.prefsDlg) { return; }
     (state.searchMode === "button" ? el.prefsButton : el.prefsAuto).checked = true;
@@ -3292,6 +3509,21 @@
   }
 
   if (el.prefs) { el.prefs.addEventListener("click", openPrefs); }
+  if (el.dupsOpen) { el.dupsOpen.addEventListener("click", openDups); }
+  if (el.dupsClose) { el.dupsClose.addEventListener("click", closeDups); }
+  if (el.dupsMore) {
+    el.dupsMore.addEventListener("click", function () { loadDups(false); });
+  }
+  if (el.dupsAuto) { el.dupsAuto.addEventListener("click", dupsAutoPick); }
+  if (el.dupsDel) { el.dupsDel.addEventListener("click", dupsDelete); }
+  if (el.dupsDlg) {
+    el.dupsDlg.addEventListener("click", function (e) {
+      if (e.target === el.dupsDlg) { closeDups(); }
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !el.dupsDlg.hidden) { closeDups(); }
+    });
+  }
   if (el.prefsClose) { el.prefsClose.addEventListener("click", closePrefs); }
   if (el.prefsDlg) {
     el.prefsDlg.addEventListener("click", function (e) {
@@ -3533,6 +3765,7 @@
       if (d.user.is_admin) {
         state.isAdmin = true;
         if (el.adminBox) { el.adminBox.hidden = false; }
+        if (el.dupsOpen) { el.dupsOpen.hidden = false; }
         el.adminlink.hidden = false;
         el.rescan.hidden = false;
         if (el.kindHiddenItem) { el.kindHiddenItem.hidden = false; }
