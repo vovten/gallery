@@ -885,8 +885,23 @@ def hide_one(pid, on=None):
         want = (not bool(row["hidden"])) if on is None else bool(on)
         conn.execute("UPDATE photos SET hidden = ? WHERE id = ?",
                      (1 if want else 0, pid))
+        auto_off = False
+        if not want:
+            # «Вернуть» из скрытых должно возвращать по-настоящему. Файл мог
+            # быть спрятан не руками, а моделью документов/мусора — тогда без
+            # метки «не мусор» он остался бы скрытым, и кнопка бы «не работала».
+            has_auto = conn.execute(
+                "SELECT 1 FROM doc_flags WHERE photo_id = ? AND score >= ?"
+                " UNION ALL SELECT 1 FROM trash_flags WHERE photo_id = ? AND score >= ?"
+                " LIMIT 1", (pid, docs_threshold(), pid, doc_threshold())).fetchone()
+            if has_auto:
+                conn.execute(
+                    "INSERT OR REPLACE INTO doc_label (photo_id, label, created)"
+                    " VALUES (?, 0, ?)", (pid, time.time()))
+                conn.commit()
+                auto_off = True
         conn.commit()
-    return 200, {"id": pid, "hidden": want}
+    return 200, {"id": pid, "hidden": want, "auto_off": auto_off}
 
 
 def delete_one(pid):
@@ -5002,7 +5017,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def _filters(self, query, user):
         """Общие фильтры: права + документы + папка + поиск. (where, params) или (None, None)."""
-        vis, vparams = access_sql(user)
+        # «Скрытые» — отдельная галочка воронки: там нужны ВСЕ скрытые файлы,
+        # включая спрятанные автоматикой. Обычная лента наоборот вычитает их,
+        # поэтому права считаем по-разному: с исключением документов и без.
+        want_hidden = (query.get("hidden", [""])[0] or "").strip().lower() \
+            in ("1", "true", "yes")
+        allowed_hidden = False
+        if want_hidden:
+            if user["is_admin"] or can_hide(user):
+                allowed_hidden = True
+            else:
+                with db() as conn:
+                    allowed_hidden = "hidden" in funnel_kinds(conn)
+        if allowed_hidden:
+            vis, vparams = visible_sql(user)
+        else:
+            vis, vparams = access_sql(user)
         if vis is None:
             return None, None
         where, params = [vis], list(vparams)
@@ -5068,22 +5098,15 @@ class Handler(BaseHTTPRequestHandler):
         # ?hidden=1 — только скрытые. Пункт «Скрытые» в воронке — отдельная
         # галочка, а не «показывать всё». Раньше у админа без этой галочки
         # фильтра не было вовсе, и скрытые лезли в обычную ленту (дефект 27.12).
-        want_hidden = (query.get("hidden", [""])[0] or "").strip().lower() \
-            in ("1", "true", "yes")
-        # Скрытые видит админ и тот, кому разрешено скрывать: иначе человек
-        # спрятал бы фото и потерял к нему доступ — вернуть было бы нечем.
-        if user["is_admin"] or can_hide(user):
-            where.append("hidden = 1" if want_hidden else "hidden = 0")
+        if allowed_hidden:
+            # и спрятанное вручную, и спрятанное моделями документов/мусора:
+            # иначе админ видел счётчик «скрыто 1700», а в воронке — единицы
+            auto, aparams = hide_cond()
+            where.append("(hidden = 1 OR " + auto + ")")
+            params.extend(aparams)
         else:
-            allowed_hidden = False
-            if want_hidden:
-                with db() as conn:
-                    allowed_hidden = "hidden" in funnel_kinds(conn)
-            if allowed_hidden:
-                where.append("hidden = 1")
-            else:
-                # скрытые файлы не видит никто, кроме админа: он же должен их вернуть
-                where.append("hidden = 0")
+            # скрытые файлы не видит никто, кроме админа: он же должен их вернуть
+            where.append("hidden = 0")
         text = (query.get("q", [""])[0] or "").strip()
         if text and not query.get("sem"):
             # Ищем одновременно по имени файла и по имени человека на фото.
