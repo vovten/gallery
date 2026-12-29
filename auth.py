@@ -266,7 +266,23 @@ def create_user(conn, username, password, is_admin=False, albums_only=False,
 def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
                 search_mode=None, albums_only=None, full_name=None,
                 must_change=None, first_name=None, last_name=None, birth=None,
-                phone_upload=None, phone_quota=None, can_hide=None, can_delete=None):
+                phone_upload=None, phone_quota=None, can_hide=None, can_delete=None,
+                username=None):
+    # Логин — то, чем входят, поэтому меняется только с подтверждением админа.
+    # Сессии не рвём: токен не зависит от логина, а человека среди ночи
+    # выкидывать из приложения из-за переименования незачем.
+    if username is not None:
+        name = str(username or "").strip()
+        if not (2 <= len(name) <= 32):
+            raise ValueError("Логин: от 2 до 32 символов")
+        if re.search(r"[\s/:\\]", name):
+            raise ValueError("В логине не должно быть пробелов и слэшей")
+        busy = conn.execute(
+            "SELECT 1 FROM users WHERE username = ? COLLATE NOCASE AND id != ?",
+            (name, user_id)).fetchone()
+        if busy:
+            raise ValueError("Такой логин уже занят")
+        conn.execute("UPDATE users SET username = ? WHERE id = ?", (name, user_id))
     if password is not None:
         if len(password) < 6:
             raise ValueError("Пароль: минимум 6 символов")

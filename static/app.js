@@ -819,11 +819,18 @@
     el.selRemove.hidden = !(alb && alb.can_edit);
     el.selRemove.disabled = none;
 
-    el.selHide.hidden = !state.canHide;
-    el.selDelete.hidden = !state.canDelete;
+    // Право может быть не общим, а «на свои файлы»: смотрим на выбранные.
+    var anyHide = state.canHide, anyDelete = state.canDelete;
+    for (var sk in state.selected) {
+      if (!Object.prototype.hasOwnProperty.call(state.selected, sk)) { continue; }
+      if (state.selected[sk].can_hide) { anyHide = true; }
+      if (state.selected[sk].can_delete) { anyDelete = true; }
+    }
+    el.selHide.hidden = !anyHide;
+    el.selDelete.hidden = !anyDelete;
     el.selHide.disabled = none;
     el.selDelete.disabled = none;
-    if (state.canHide) {
+    if (anyHide) {
       var allHidden = n > 0;
       for (var k in state.selected) {
         if (!Object.prototype.hasOwnProperty.call(state.selected, k)) { continue; }
@@ -834,8 +841,13 @@
   }
 
   function runSelHide() {
-    if (!state.canHide) { return; }
     var ids = selectedIds();
+    if (!ids.length) { return; }
+    // Скрываем только то, на что есть право: сервер остальное всё равно отвергнет
+    ids = ids.filter(function (id) {
+      var it = itemById(id);
+      return state.canHide || (it && it.can_hide);
+    });
     if (!ids.length) { return; }
     var allHidden = true;
     ids.forEach(function (id) {
@@ -862,8 +874,13 @@
   }
 
   function runSelDelete() {
-    if (!state.canDelete) { return; }
     var ids = selectedIds();
+    if (!ids.length) { return; }
+    // Как и со скрытием: удаляем только то, на что есть право у этого человека.
+    ids = ids.filter(function (id) {
+      var it = itemById(id);
+      return state.canDelete || (it && it.can_delete);
+    });
     if (!ids.length) { return; }
     var single = ids.length === 1 ? itemById(ids[0]) : null;
     askConfirm({
@@ -2297,7 +2314,8 @@
       el.lbFav.title = item.fav ? "Убрать из избранного (F)" : "В избранное (F)";
     }
     if (el.lbHide) {
-      el.lbHide.hidden = !state.canHide;
+      // своё фото из личного каталога можно скрыть без галочки в учётке
+      el.lbHide.hidden = !(state.canHide || !!item.can_hide);
       // у SVG нет атрибута hidden — прячем перечёркивание через style
       if (el.lbHideSlash) {
         el.lbHideSlash.style.display = item.hidden ? "" : "none";
@@ -2345,7 +2363,7 @@
 
   function toggleHide() {
     var item = currentItem();
-    if (!item || !state.canHide) { return; }
+    if (!item || !(state.canHide || item.can_hide)) { return; }
     var want = !item.hidden;
     item.hidden = want;
     syncLbActions(item);
@@ -2442,10 +2460,10 @@
   }
 
   function openConfirmDelete() {
-    if (!state.canDelete) { return; }
     var idx = parseInt(el.lightbox.dataset.index || "0", 10);
     var item = state.items[idx];
     if (!item) { return; }
+    if (!(state.canDelete || item.can_delete)) { return; }
     delTarget = item;
     askConfirm({
       title: "Удалить фотографию?",

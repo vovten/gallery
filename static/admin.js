@@ -1431,11 +1431,85 @@
     pwdPanel.className = "panel";
     pwdPanel.innerHTML = "<h2 class=\"panel__title\">" + esc(userTitle(u)) + "</h2>";
 
-    // Логин всё-таки нужен под рукой: по нему входят, и он уникален.
-    var loginRow = document.createElement("p");
-    loginRow.className = "panel__hint";
-    loginRow.textContent = "Логин: " + u.username;
-    pwdPanel.appendChild(loginRow);
+    // Логин: по нему входят, поэтому он правится отдельной кнопкой —
+    // автопояск по буквам сломал бы вход и заставлял сервер ругаться на дубли.
+    var loginInp = textInput(u.username, "text", "логин");
+    var loginSave = document.createElement("button");
+    loginSave.className = "btn";
+    loginSave.type = "button";
+    loginSave.textContent = "Изменить логин";
+    loginSave.disabled = true;
+    loginInp.addEventListener("input", function () {
+      var want = loginInp.value.trim();
+      loginSave.disabled = !want || want === u.username;
+    });
+    // Подтверждение своё, локальное: у админки нет общего диалога, а
+    // молчаливая смена входа — ровно то, что человек не заметит.
+    var loginAsk = document.createElement("div");
+    loginAsk.className = "panel__hint";
+    loginAsk.style.display = "none";
+    var loginAskYes = document.createElement("button");
+    loginAskYes.className = "btn btn--primary";
+    loginAskYes.type = "button";
+    loginAskYes.textContent = "Да, сменить";
+    var loginAskNo = document.createElement("button");
+    loginAskNo.className = "btn";
+    loginAskNo.type = "button";
+    loginAskNo.textContent = "Отмена";
+    var loginAskRow = document.createElement("div");
+    loginAskRow.className = "formrow";
+    loginAskRow.style.display = "none";
+    loginAskRow.appendChild(loginAskYes);
+    loginAskRow.appendChild(loginAskNo);
+
+    function hideAsk() {
+      loginAsk.style.display = "none";
+      loginAskRow.style.display = "none";
+    }
+    loginSave.addEventListener("click", function () {
+      var want = loginInp.value.trim();
+      if (!want || want === u.username) { return; }
+      loginAsk.textContent = "Входить нужно будет по «" + want + "»."
+        + " Старый «" + u.username + "» работать перестанет."
+        + " Пароль и фото остаются на месте.";
+      loginAsk.style.display = "";
+      loginAskRow.style.display = "";
+      loginAskYes.disabled = false;
+    });
+    loginAskNo.addEventListener("click", hideAsk);
+    loginAskYes.addEventListener("click", function () {
+      var want = loginInp.value.trim();
+      if (!want || want === u.username) { hideAsk(); return; }
+      loginAskYes.disabled = true;
+      post("/api/admin/users", {
+        action: "update", id: u.id, username: want
+      }).then(function (d) {
+        hideAsk();
+        state.users = d.users || state.users;
+        (d.users || []).forEach(function (x) {
+          if (x.id === u.id) { state.selected = x.id; }
+        });
+        render();
+        savedFlash("логин изменён");
+      }).catch(function (e) {
+        loginAskYes.disabled = false;
+        toast(e.message, "err");
+      });
+    });
+    var loginField = document.createElement("label");
+    loginField.className = "field";
+    var loginCap = document.createElement("span");
+    loginCap.className = "field__label";
+    loginCap.textContent = "Логин";
+    loginField.appendChild(loginCap);
+    loginField.appendChild(loginInp);
+    pwdPanel.appendChild(loginField);
+    var loginActions = document.createElement("div");
+    loginActions.className = "formrow";
+    loginActions.appendChild(loginSave);
+    pwdPanel.appendChild(loginActions);
+    pwdPanel.appendChild(loginAsk);
+    pwdPanel.appendChild(loginAskRow);
 
     var meta = document.createElement("p");
     meta.className = "panel__hint";

@@ -778,6 +778,72 @@ def can_delete(user):
     return bool(user.get("is_admin") or user.get("can_delete"))
 
 
+def personal_dir(user):
+    """Личный каталог человека на диске.
+
+    Загрузчик кладёт файлы в `<корень>/<логин>/phone`, значит личный каталог —
+    это `<корень>/<логин>`: он создаётся вместе с учёткой, и в нём человек
+    распоряжается своими файлами сам. Логика пути повторяет `uploads._base_dir`,
+    чтобы «своё» в правах и «своё» в загрузке не разъезжались.
+    """
+    if not user:
+        return ""
+    try:
+        base = uploads._base_dir(user) or ""
+    except Exception:
+        return ""
+    if not base:
+        return ""
+    return os.path.dirname(base.rstrip("/")) or ""
+
+
+def in_personal(path, user):
+    """Лежит ли файл в личном каталоге этого человека."""
+    d = personal_dir(user)
+    if not d or not path:
+        return False
+    # Сравниваем нормализованные строки: realpath на каждый кадр — лишние
+    # syscall'ы в ленте, а пути в базе и так абсолютные и без «..».
+    d = os.path.normpath(d)
+    p = os.path.normpath(path)
+    return p == d or p.startswith(d + "/")
+
+
+def media_rights(user, path):
+    """Что человек может сделать именно с этим файлом: (скрыть, удалить).
+
+    Право даётся галочками в карточке учётки, но в **своём личном каталоге**
+    оно есть всегда: иначе человек не смог бы убрать собственный случайный
+    снимок, а админ бегал бы за ним с галочкой.
+    """
+    if not user:
+        return False, False
+    if user.get("is_admin"):
+        return True, True
+    hide_ok = can_hide(user)
+    del_ok = can_delete(user)
+    if hide_ok and del_ok:
+        return True, True
+    if in_personal(path, user):
+        return True, True
+    return hide_ok, del_ok
+
+
+def media_allowed(user, pid, need):
+    """Разрешено ли скрыть/удалить фото с этим id (проверка по пути файла)."""
+    if not user:
+        return False
+    if user.get("is_admin"):
+        return True
+    with db() as conn:
+        row = conn.execute("SELECT path FROM photos WHERE id = ?",
+                           (int(pid),)).fetchone()
+    if row is None:
+        return False
+    hide_ok, del_ok = media_rights(user, row["path"])
+    return hide_ok if need == "hide" else del_ok
+
+
 def user_roots(user):
     """Корни, доступные пользователю. Админ видит всё.
 
@@ -3177,6 +3243,7 @@ class Handler(BaseHTTPRequestHandler):
         """
         real = row["path"]
         kind = row["kind"] if "kind" in row.keys() else "photo"
+        can_hide_file, can_delete_file = media_rights(user, real)
         return {
             "id": row["id"],
             "name": row["name"],
@@ -3204,6 +3271,10 @@ class Handler(BaseHTTPRequestHandler):
             "place": (row["place"] if "place" in row.keys() else None),
             "lat": (row["lat"] if "lat" in row.keys() else None),
             "lon": (row["lon"] if "lon" in row.keys() else None),
+            # что можно с этим файлом именно этому человеку: клиент рисует
+            # глазик и корзину, не спрашивая отдельно про каждый id
+            "can_hide": can_hide_file,
+            "can_delete": can_delete_file,
         }
 
     # ---- routes
@@ -3594,6 +3665,11 @@ class Handler(BaseHTTPRequestHandler):
         if need == "hide" and can_hide(user):
             return True
         if need == "delete" and can_delete(user):
+            return True
+        # Личный каталог есть у каждой учётки: там человек распоряжается своими
+        # файлами без галочек. Что именно ему можно — решает `media_allowed`
+        # на каждом id, здесь только «этот человек вообще вправе пробовать».
+        if personal_dir(user):
             return True
         self._json(403, {"error": "нет прав"})
         return False
@@ -4233,6 +4309,9 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             self._json(400, {"error": "нужен id"})
             return
+        if not media_allowed(user, pid, "hide"):
+            self._json(403, {"error": "нет прав на этот файл"})
+            return
         code, payload = hide_one(pid, data.get("on"))
         self._json(code, payload)
 
@@ -4321,6 +4400,9 @@ class Handler(BaseHTTPRequestHandler):
         want = None if on is None else bool(on)
         done, errors = [], []
         for pid in ids:
+            if not media_allowed(user, pid, "hide"):
+                errors.append({"id": pid, "error": "нет прав на этот файл"})
+                continue
             code, payload = hide_one(pid, want)
             if code == 200:
                 done.append(pid)
@@ -4351,6 +4433,9 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             self._json(400, {"error": "нужен id фотографии"})
             return
+        if not media_allowed(user, pid, "delete"):
+            self._json(403, {"error": "нет прав на этот файл"})
+            return
         code, payload = delete_one(pid)
         if code == 200:
             DUP_CACHE["stale"] = True
@@ -4368,6 +4453,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         done, errors = [], []
         for pid in ids:
+            if not media_allowed(user, pid, "delete"):
+                errors.append({"id": pid, "error": "нет прав на этот файл"})
+                continue
             code, payload = delete_one(pid)
             if code == 200:
                 done.append(pid)
@@ -4779,6 +4867,22 @@ class Handler(BaseHTTPRequestHandler):
                     roots = [r for r in (data.get("roots") or [])
                              if valid_root_path(r)]
                     auth.set_roots(conn, user["id"], roots)
+                    # Личный каталог создаётся вместе с учёткой: `<корень>/<логин>`
+                    # (загрузчик кладёт файлы в его подпапку `phone`). В нём
+                    # человек сам скрывает и удаляет свои файлы, а без корня он
+                    # не увидел бы даже их.
+                    try:
+                        base = uploads._base_dir(user) or ""
+                        if base:
+                            personal = os.path.dirname(base.rstrip("/")) or base
+                            os.makedirs(base, exist_ok=True)
+                            if personal not in roots:
+                                auth.add_root(conn, user["id"], personal)
+                    except OSError:
+                        pass
+                    if data.get("phone_upload") is not None:
+                        auth.update_user(conn, user["id"],
+                                         phone_upload=bool(data.get("phone_upload")))
                     deny = [r for r in (data.get("deny") or [])
                             if valid_root_path(r)]
                     auth.set_deny(conn, user["id"], deny)
@@ -4800,6 +4904,7 @@ class Handler(BaseHTTPRequestHandler):
                     if uid == self_user["id"] and albums_only:
                         raise ValueError("Себе «только альбомы» включить нельзя")
                     auth.update_user(conn, uid, password=pwd,
+                                     username=data.get("username"),
                                      is_admin=data.get("is_admin"),
                                      disabled=data.get("disabled"),
                                      search_mode=data.get("search_mode"),
