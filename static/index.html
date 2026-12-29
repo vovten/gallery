@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Фотографии</title>
-  <link rel="stylesheet" href="/styles.css?v=1.32.7">
+  <link rel="stylesheet" href="/styles.css?v=1.33.0">
 </head>
 <body class="folders-collapsed">
   <header class="topbar">
@@ -42,7 +42,8 @@
               <rect x="4" y="13" width="7" height="7" rx="1.4"/>
               <circle cx="16.5" cy="16.5" r="3.5"/>
             </svg>
-            <span>Всё</span>
+            <span>Фото и видео</span>
+            <span class="menu__item__n" data-count="all"></span>
           </button>
           <button class="menu__item" type="button" role="menuitem" data-kind="photo">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -51,6 +52,7 @@
               <circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 21"/>
             </svg>
             <span>Фото</span>
+            <span class="menu__item__n" data-count="photo"></span>
           </button>
           <button class="menu__item" type="button" role="menuitem" data-kind="video">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -59,6 +61,7 @@
               <rect x="2" y="6" width="14" height="12" rx="2"/>
             </svg>
             <span>Видео</span>
+            <span class="menu__item__n" data-count="video"></span>
           </button>
           <!-- скрытое видит и возвращает только админ -->
           <button class="menu__item" type="button" role="menuitem" data-kind="hidden"
@@ -70,6 +73,7 @@
               <path d="m3 21 18-18"/>
             </svg>
             <span>Скрытые</span>
+            <span class="menu__item__n" data-count="hidden"></span>
           </button>
           <button class="menu__item" type="button" role="menuitem" data-kind="fav">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -78,6 +82,7 @@
                        1.1-1.64 3.1-2.35 5-1.7 3.2 1.1 4.2 4.7 2.43 7.48C18.7 16.65 12 21 12 21z"/>
             </svg>
             <span>Избранное</span>
+            <span class="menu__item__n" data-count="fav"></span>
           </button>
         </div>
       </div>
@@ -464,6 +469,6 @@
     </form>
   </div>
 
-  <script src="/app.js?v=1.32.7"></script>
+  <script src="/app.js?v=1.33.0"></script>
 </body>
 </html>

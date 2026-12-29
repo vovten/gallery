@@ -1404,6 +1404,8 @@
       state.items = [];
       el.grid.textContent = "";
       tileNodes = {};
+      // цифры воронки меняются вместе с фильтрами, а не с подгрузкой страниц
+      loadKindCounts();
     }
     state.loading = true;
     el.status.textContent = "Загрузка…";
@@ -2774,6 +2776,43 @@
     loadTimeline();
     renderCrumbs();
     loadPhotos(true);
+  }
+
+  /**
+   * Цифры у пунктов воронки при текущих фильтрах.
+   *
+   * Смысл — проверяемость: «Фото и видео» должно быть ровно «Фото» + «Видео»
+   * без скрытых, а «Скрытые» — отдельная подборка. Раньше приходилось верить
+   * на слово, и любой спрятанный файл выглядел пропажей.
+   */
+  function loadKindCounts() {
+    var items0 = el.kindMenu ? el.kindMenu.querySelectorAll(".menu__item") : [];
+    // Во время поиска цифры воронки к результату не относятся: «Фото 26 958»
+    // рядом с «найдено 4» читалось бы как ошибка. Убираем, а не врём.
+    if (state.q) {
+      for (var z = 0; z < items0.length; z++) {
+        var sp0 = items0[z].querySelector(".menu__item__n");
+        if (sp0) { sp0.textContent = ""; }
+      }
+      return;
+    }
+    var qs = [];
+    if (state.dir) { qs.push("dir=" + encodeURIComponent(state.dir)); }
+    if (state.album) { qs.push("valbum=" + state.album); }
+    if (state.year) { qs.push("year=" + encodeURIComponent(state.year)); }
+    if (state.month) { qs.push("month=" + encodeURIComponent(state.month)); }
+    qs.push("tz=" + tzOffset());
+    api("/api/kind_counts?" + qs.join("&")).then(function (d) {
+      var c = (d && d.counts) || {};
+      var items = el.kindMenu ? el.kindMenu.querySelectorAll(".menu__item") : [];
+      for (var i = 0; i < items.length; i++) {
+        var code = funnelCode(items[i]) || "all";
+        var span = items[i].querySelector(".menu__item__n");
+        if (!span) { continue; }
+        var n = c[code];
+        span.textContent = (n == null) ? "" : fmtNum(n);
+      }
+    }).catch(function () {});
   }
 
   // Домик в шапке — как кнопка Home в мобильном приложении: сбрасывает всё

@@ -3018,6 +3018,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, self._folders_find(q, user))
             else:
                 self._json(200, self._folders(query.get("parent", [""])[0], user))
+        elif path == "/api/kind_counts":
+            self._json(200, self._kind_counts(query, user))
         elif path == "/api/timeline":
             self._json(200, self._timeline(query, user))
         elif path == "/api/photos":
@@ -5835,6 +5837,36 @@ class Handler(BaseHTTPRequestHandler):
                            for mm in range(1, 13)],
             })
         return {"years": out, "total": sum(e["count"] for e in out)}
+
+    def _kind_counts(self, query, user):
+        """Сколько файлов в каждом пункте воронки при текущих фильтрах.
+
+        Зачем: человек должен видеть, что «Фото и видео» — это ровно сумма
+        «Фото» + «Видео» без скрытых, а «Скрытые» живут отдельно. Без цифр
+        приходится верить на слово, и любой пропавший файл выглядит дефектом.
+        """
+        base = {k: list(v) for k, v in query.items()}
+        for k in ("kind", "hidden", "fav", "limit", "offset", "sem", "sort"):
+            base.pop(k, None)
+        out = {}
+        for code in ("all", "photo", "video", "fav", "hidden"):
+            q = {k: list(v) for k, v in base.items()}
+            if code in ("photo", "video"):
+                q["kind"] = [code]
+            elif code == "fav":
+                q["fav"] = ["1"]
+            elif code == "hidden":
+                q["hidden"] = ["1"]
+            where, params = self._filters(q, user)
+            if where is None:
+                out[code] = 0
+                continue
+            where, params = self._year_month_filters(where, params, q)
+            clause = (" WHERE " + " AND ".join(where)) if where else ""
+            with db() as conn:
+                out[code] = conn.execute(
+                    "SELECT COUNT(*) FROM photos" + clause, params).fetchone()[0]
+        return {"counts": out}
 
     def _photos(self, query, user):
         try:

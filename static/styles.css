@@ -280,6 +280,15 @@ body { display: flex; flex-direction: column; }
 .menu__item--off { color: var(--muted); }
 .menu__item--off .icon { opacity: .45; }
 .menu__item .icon { width: 18px; height: 18px; flex: 0 0 auto; }
+/* счётчик справа от подписи: сколько файлов даст этот пункт при текущих фильтрах */
+.menu__item__n {
+  margin-left: auto;
+  padding-left: 10px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.menu__item--on .menu__item__n { color: var(--accent); }
 /* галочка админа «видят ли обычные пользователи» */
 .menu__chk {
   width: 16px;
