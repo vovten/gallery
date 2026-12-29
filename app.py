@@ -3022,6 +3022,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self._kind_counts(query, user))
         elif path == "/api/timeline":
             self._json(200, self._timeline(query, user))
+        elif path == "/api/similar":
+            self._json(200, self._similar(query, user))
         elif path == "/api/memories":
             self._json(200, self._memories(query, user))
         elif path == "/api/photos":
@@ -5341,6 +5343,85 @@ class Handler(BaseHTTPRequestHandler):
         meta = {"top1": payload.get("top1"), "ms": payload.get("ms"),
                 "cos": cos}
         return [int(h["photo_id"]) for h in hits], scores, meta
+
+    def _similar_hits(self, photo_id, k):
+        """Похожие на фото: запрос к сервису с вектором этого кадра."""
+        body = {"id": int(photo_id), "k": k, "offset": 0}
+        try:
+            req = urllib.request.Request(
+                SEARCH_URL + "/similar",
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT) as r:
+                payload = json.loads(r.read().decode("utf-8"))
+        except Exception as e:  # noqa: BLE001
+            return None, None, {"error": "сервис поиска недоступен: %s" % type(e).__name__}
+        hits = payload.get("results") or []
+        scores = {int(h["photo_id"]): h.get("score", 0.0) for h in hits}
+        cos = {int(h["photo_id"]): h.get("cos") for h in hits}
+        meta = {"top1": payload.get("top1"), "ms": payload.get("ms"), "cos": cos}
+        return [int(h["photo_id"]) for h in hits], scores, meta
+
+    def _similar(self, query, user):
+        """Похожие на это фото: близость к его собственному вектору.
+
+        Права те же, что у ленты: соседи берутся только из видимого человеку.
+        Скрытое исключаем — «похожие» не должны вытаскивать спрятанное.
+        """
+        try:
+            pid = int(query.get("id", ["0"])[0] or 0)
+            limit = min(int(query.get("limit", ["120"])[0] or 120), 500)
+            offset = max(int(query.get("offset", ["0"])[0] or 0), 0)
+        except ValueError:
+            pid, limit, offset = 0, 120, 0
+        out = {"total": 0, "limit": limit, "offset": offset,
+               "items": [], "photos": [], "mode": "similar", "semantic": False}
+        if pid <= 0:
+            return out
+        vis, vparams = access_sql(user)
+        if vis is None:
+            return out
+        with db() as conn:
+            src = conn.execute(
+                "SELECT id, name FROM photos WHERE id = ? AND " + vis,
+                [pid] + vparams).fetchone()
+        if src is None:
+            return out
+        out["source"] = {"id": src["id"], "name": src["name"]}
+        if not SEARCH_URL or not self._search_alive():
+            return out
+        order, scores, meta = self._similar_hits(pid, SEARCH_MAX_K)
+        if order is None:
+            out["error"] = (meta or {}).get("error") or "сервис поиска недоступен"
+            return out
+        out["semantic"] = True
+        if not order:
+            return out
+        marks = ",".join("?" * len(order))
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT id, path, name, size, w, h, kind, dur, hidden, lat, lon,"
+                " place, COALESCE(taken, mtime) AS ts"
+                " FROM photos WHERE hidden = 0 AND " + vis +
+                " AND id IN (" + marks + ")", vparams + order).fetchall()
+        by_id = {r["id"]: r for r in rows}
+        ranked = [by_id[i] for i in order if i in by_id]
+        total = len(ranked)
+        page = ranked[offset:offset + limit]
+        # лица одним запросом на страницу, как в ленте
+        fc = self._face_counts([r["id"] for r in page])
+        items = []
+        for r in page:
+            it = self._photo_out(r, fc.get(r["id"], 0), user)
+            # похожесть и сырая близость: по cos клиент понимает, есть ли вообще соседи
+            it["score"] = scores.get(r["id"], 0.0)
+            it["cos"] = (meta.get("cos") or {}).get(r["id"])
+            items.append(it)
+        out["total"] = total
+        out["items"] = items
+        out["photos"] = items
+        out["truncated"] = len(order) >= SEARCH_MAX_K
+        return out
 
     def _adaptive_search(self, query, user):
         """Одно поле поиска: сам решает, человек это или описание кадра.

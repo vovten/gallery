@@ -56,6 +56,7 @@
     lbClose: document.getElementById("lbClose"),
     lbPrev: document.getElementById("lbPrev"),
     lbNext: document.getElementById("lbNext"),
+    lbSimilar: document.getElementById("lbSimilar"),
     lbShare: document.getElementById("lbShare"),
     lbNote: document.getElementById("lbNote"),
     lbNoteCount: document.getElementById("lbNoteCount"),
@@ -154,6 +155,10 @@
     // «В этот день»: MM-DD. Отдельно от года/месяца — это одно число
     // в разных годах, поэтому у него своя крошка и свой параметр day.
     day: "",
+    // Режим «похожие на это фото»: id исходного кадра и его имя для крошки.
+    // Живёт отдельно от поиска: тут нет текста, только вектор.
+    similar: "",
+    similarName: "",
     // Полка свёрнута в одну строку. Выбор запоминаем на устройстве: кто её
     // свернул, тот не хочет видеть её и завтра, но вернуть должен уметь.
     memsOpen: memsPref(),
@@ -1185,9 +1190,25 @@
       state.dir = "";
       state.album = null;
       state.albumTitle = "";
+      state.similar = "";
+      state.similarName = "";
       refreshAll();
     });
     el.crumbs.appendChild(root);
+
+    // «Похожие на …» — состояние, а не фильтр: крестик возвращает всю ленту
+    if (state.similar) {
+      var sSep = document.createElement("span");
+      sSep.textContent = "›";
+      el.crumbs.appendChild(sSep);
+      var sBtn = document.createElement("button");
+      sBtn.type = "button";
+      sBtn.className = "crumbs__cur";
+      sBtn.textContent = "Похожие на «" + (state.similarName || "фото") + "» ✕";
+      sBtn.title = "Показать всё";
+      sBtn.addEventListener("click", exitSimilar);
+      el.crumbs.appendChild(sBtn);
+    }
 
     // открытый альбом: имя в крошках и крестик, чтобы вернуться к общей ленте
     if (state.album) {
@@ -1315,7 +1336,7 @@
   // бы фильтру.
   function memsVisible() {
     return !state.dir && !state.q && !state.album && !state.year &&
-      !state.month && !state.day && !state.kind;
+      !state.month && !state.day && !state.kind && !state.similar;
   }
 
   function loadMemories() {
@@ -1584,9 +1605,20 @@
     // Один поиск на всё: /api/search сам определяет, имя это или описание.
     // Сортировку показываем всегда; «по умолчанию» не шлём — в поиске
     // порядок задаёт релевантность, остальные порядки сервер применяет.
-    var useSem = !!state.q;
+    // Смена любого фильтра выключает «похожие»: соседи считаются по всей
+    // библиотеке, и папка с годом лишь делали бы вид, что фильтруют выдачу.
+    if (state.similar && (state.dir || state.album || state.q || state.kind ||
+        state.year || state.month || state.day)) {
+      state.similar = "";
+      state.similarName = "";
+    }
+    var sim = state.similar;
+    var useSem = !sim && !!state.q;
     var url;
-    if (useSem) {
+    if (sim) {
+      url = "/api/similar?id=" + encodeURIComponent(sim) +
+        "&limit=" + state.limit + "&offset=" + state.offset;
+    } else if (useSem) {
       url = "/api/search?limit=" + state.limit +
         "&offset=" + state.offset +
         "&q=" + encodeURIComponent(state.q);
@@ -1617,6 +1649,10 @@
     // иконку порядка больше не прячем: сортировка работает и в поиске
     api(url).then(function (data) {
       state.total = data.total;
+      // пришли по ссылке #sim=… — имя исходного кадра берём из ответа
+      if (sim && !state.similarName && data.source) {
+        state.similarName = data.source.name || "фото";
+      }
       var added = data.photos || [];
       var base = state.items.length;
       state.items = state.items.concat(added);
@@ -1673,6 +1709,10 @@
                           : "По описанию · найдено " + n + " · показано " + shown)
             : "По описанию · " + (shown ? "показано " + shown : "ничего не нашлось");
         }
+      } else if (sim) {
+        el.status.textContent = state.total
+          ? "Похожие на «" + state.similarName + "» · " + state.total
+          : "Похожего не нашлось";
       } else if (state.q) {
         el.status.textContent = state.total
           ? "По названию · найдено " + state.total + " · показано " + state.items.length
@@ -1930,6 +1970,40 @@
     exitSelect();
     refreshAll();
     window.scrollTo(0, 0);
+  }
+
+  /**
+   * «Похожие»: соседи текущего кадра по смыслу.
+   *
+   * Фильтры сбрасываем — иначе папка или год молча вырежут половину соседей,
+   * а человек будет думать, что похожего нет. Возврат — по крестику в крошках.
+   */
+  function openSimilarFromLightbox() {
+    var item = currentItem();
+    if (!item) { return; }
+    var wasVideo = item.kind === "video";
+    closeLightbox();
+    state.dir = "";
+    state.album = null;
+    state.albumTitle = "";
+    state.q = "";
+    state.kind = "";
+    state.year = "";
+    state.month = "";
+    state.day = "";
+    el.search.value = "";
+    syncKindSeg();
+    exitSelect();
+    state.similar = String(item.id);
+    state.similarName = item.name || (wasVideo ? "видео" : "фото");
+    refreshAll();
+    window.scrollTo(0, 0);
+  }
+
+  function exitSimilar() {
+    state.similar = "";
+    state.similarName = "";
+    refreshAll();
   }
 
   function openLightbox(index) {
@@ -2822,6 +2896,7 @@
     });
   }
 
+  el.lbSimilar.addEventListener("click", openSimilarFromLightbox);
   el.lbShare.addEventListener("click", openShare);
   if (el.lbFav) { el.lbFav.addEventListener("click", toggleFav); }
   if (el.lbHide) { el.lbHide.addEventListener("click", toggleHide); }
@@ -2922,6 +2997,7 @@
     if (state.year) { parts.push("year=" + state.year); }
     if (state.month) { parts.push("month=" + state.month); }
     if (state.day) { parts.push("day=" + encodeURIComponent(state.day)); }
+    if (state.similar) { parts.push("sim=" + encodeURIComponent(state.similar)); }
     var next = parts.length ? "#" + parts.join("&") : "";
     if (location.hash !== next) {
       history.replaceState(null, "", location.pathname + location.search + next);
@@ -2940,6 +3016,10 @@
     state.year = h.year || "";
     state.month = h.month || "";
     state.day = h.day || "";
+    // имя исходного кадра живёт в ленте: в адресе хватает id, а подпись
+    // подтянется, когда сервер ответит (source.name)
+    state.similar = h.sim || "";
+    state.similarName = "";
     el.search.value = state.q;
   }
 
