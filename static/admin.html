@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Админка · Фото</title>
-<link rel="stylesheet" href="/styles.css">
-<link rel="stylesheet" href="/auth.css">
+<link rel="stylesheet" href="/styles.css?v=1.26.1">
+<link rel="stylesheet" href="/auth.css?v=1.28.0">
 </head>
 <body class="admin">
 <header class="admintop">
@@ -25,26 +25,41 @@
     <div class="sep"></div>
     <div class="userlist__title">Люди на фото</div>
     <button class="btn" id="facesBtn" style="width:100%">👤 Кластеры лиц и имена</button>
-    <div class="hint">Сгруппированные лица со всего архива. Имя, заданное здесь, станет
-      подписью человека.</div>
+    <div class="setrow">
+      <span class="setrow__name">Люди на фото</span>
+      <span class="infodot" role="button" tabindex="0"
+            data-i="Сгруппированные лица со всего архива. Имя, заданное здесь, станет подписью человека.">i</span>
+    </div>
     <div class="sep"></div>
-    <div class="userlist__title">Мусор и документы</div>
+    <div class="userlist__title">Мусор</div>
     <button class="btn" id="trashBtn" style="width:100%">🚫 Разметить мусор</button>
-    <div class="hint">Ткните фото, которое не должно быть в галерее. По вашим
-      отметкам алгоритм спрячет похожие.</div>
+    <div class="setrow">
+      <span class="setrow__name">Мусор</span>
+      <span class="infodot" role="button" tabindex="0"
+            data-i="Ткните фото, которое не должно быть в галерее. По вашим отметкам алгоритм спрячет похожие.">i</span>
+    </div>
     <div class="sep"></div>
-    <div class="userlist__title">Общие настройки</div>
+    <div class="userlist__title">Настройки</div>
+
+    <!-- Пояснения живут в пиктограммке «i»: абзацы серого текста превращали
+         панель в справку и выталкивали поля за экран. -->
+    <div class="setrow">
+      <span class="setrow__name">Поиск</span>
+      <span class="infodot" role="button" tabindex="0"
+            data-i="Сколько ждать после последней буквы, прежде чем начать поиск. Действует на всех.">i</span>
+    </div>
     <div class="formrow">
       <div class="field">
         <label class="field__label" for="delayInput">Поиск после паузы, мс</label>
         <input class="input" id="delayInput" type="number" min="300" max="5000" step="100" value="1200">
-        <div class="hint" id="delayHint">Сколько ждать после последней буквы. Действует на всех.</div>
       </div>
     </div>
-    <button class="btn" id="delaySave" style="width:100%">Сохранить задержку</button>
 
-    <div class="sep"></div>
-    <div class="userlist__title">Полное сканирование</div>
+    <div class="setrow">
+      <span class="setrow__name">Полное сканирование</span>
+      <span class="infodot" role="button" tabindex="0"
+            data-i="Скан обходит все фото-корни, подхватывает новые файлы и убирает записи удалённых. Идёт фоном, галерея в это время работает.">i</span>
+    </div>
     <div class="formrow">
       <div class="field">
         <label class="field__label" for="scanMode">Когда</label>
@@ -74,19 +89,66 @@
         <input class="input" id="scanAt" type="time" value="04:00">
       </div>
     </div>
-    <div class="hint" id="scanHint">Полный скан обходит все фото-корни, подхватывает
-      новые файлы и убирает записи удалённых. Идёт фоном, галерея в это время работает.</div>
     <button class="btn" id="scanNow" type="button" style="width:100%">🔍 Сканировать сейчас</button>
     <div class="hint" id="scanLast"></div>
 
-    <div class="sep"></div>
-    <div class="userlist__title">Скрывать документы</div>
+    <div class="setrow">
+      <span class="setrow__name">Документы</span>
+      <span class="infodot" role="button" tabindex="0"
+            data-i="Сканы, фото бумаг, квитанции, схемы. Галочка скрывает их у всех, порог задаёт, насколько уверенно модель должна распознать документ. Разметка мусора — на вкладке «Мусор».">i</span>
+    </div>
     <label class="switch" for="hideDocs">
       <input type="checkbox" id="hideDocs">
       <span class="switch__track"><span class="switch__thumb"></span></span>
-      <span class="switch__text">Не показывать документы и схемы</span>
+      <span class="switch__text">Документы</span>
     </label>
-    <div class="hint" id="hideDocsHint">Сканы, фото бумаг, квитанции, схемы. Действует на всех.</div>
+    <div class="formrow">
+      <div class="field">
+        <label class="field__label" for="docsThr">Порог</label>
+        <input class="input" id="docsThr" type="number" min="-1" max="1" step="0.01" value="0.90">
+      </div>
+    </div>
+    <div class="hint" id="docsStat"></div>
+
+    <div class="setrow">
+      <span class="setrow__name">Очистка корзины</span>
+      <span class="infodot" role="button" tabindex="0"
+            data-i="Удалённые фото лежат в корзине на сервере. Здесь задаётся, когда её чистить и сколько дней хранить файлы: старые удаляются безвозвратно, свежие остаются.">i</span>
+    </div>
+    <div class="formrow">
+      <div class="field">
+        <label class="field__label" for="trashMode">Когда</label>
+        <select class="input" id="trashMode">
+          <option value="off">не чистить</option>
+          <option value="interval">каждые несколько часов</option>
+          <option value="daily">раз в сутки в заданное время</option>
+        </select>
+      </div>
+    </div>
+    <div class="formrow" id="trashEveryRow" hidden>
+      <div class="field">
+        <label class="field__label" for="trashEvery">Частота</label>
+        <select class="input" id="trashEvery">
+          <option value="3600">каждый час</option>
+          <option value="10800">каждые 3 часа</option>
+          <option value="86400">раз в сутки</option>
+          <option value="604800">раз в неделю</option>
+        </select>
+      </div>
+    </div>
+    <div class="formrow" id="trashAtRow" hidden>
+      <div class="field">
+        <label class="field__label" for="trashAt">Время</label>
+        <input class="input" id="trashAt" type="time" value="05:00">
+      </div>
+    </div>
+    <div class="formrow">
+      <div class="field">
+        <label class="field__label" for="trashDays">Хранить, дней</label>
+        <input class="input" id="trashDays" type="number" min="1" max="3650" step="1" value="30">
+      </div>
+    </div>
+    <div class="hint" id="trashLast"></div>
   </aside>
 
   <section id="editor">
@@ -95,7 +157,7 @@
 
   <section id="trashpane" hidden>
     <div class="faces__head">
-      <div class="faces__title">Мусор и документы</div>
+      <div class="faces__title">Мусор</div>
       <div class="faces__stat" id="trashStat"></div>
     </div>
     <div class="faces__bar">
@@ -116,9 +178,10 @@
         <input class="input" id="trashThreshold" type="number"
                min="-1" max="1" step="0.01" value="0.5">
       </label>
+      <span class="infodot" role="button" tabindex="0"
+            data-i="Порог сохранения сам, через паузу после правки: чем выше значение, тем увереннее модель должна быть, чтобы спрятать фото. Обучение идёт по вашим меткам: отметьте несколько фото как мусор, и алгоритм найдёт похожие.">i</span>
       <button class="btn btn--primary" id="trashTrain">🧹 Убрать похожий мусор</button>
-      <button class="btn btn--mini" id="trashThrSave">Сохранить порог</button>
-      <span class="faces__hint" id="trashTrainHint">Отметьте несколько фото как мусор — по ним алгоритм найдёт похожие.</span>
+      <span class="faces__hint" id="trashTrainHint"></span>
     </div>
     <div class="faces__grid faces__grid--trash" id="trashGrid"></div>
     <div class="faces__more"><button class="btn" id="trashMore" hidden>Показать ещё</button></div>
@@ -153,6 +216,7 @@
   </section>
 </main>
 
-<script src="/admin.js?v=1.24.0"></script>
+<div class="infopop" id="infoPop" hidden></div>
+<script src="/admin.js?v=1.28.0"></script>
 </body>
 </html>

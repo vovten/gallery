@@ -83,6 +83,12 @@ def init_auth(conn):
            )"""
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)")
+    # Последняя активность сессии: по ней админка показывает «подключён».
+    # Пишем не на каждый запрос, а раз в пару минут — иначе телефоны, которые
+    # опрашивают ленту, заливали бы базу мелкими UPDATE.
+    cols_sess = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}
+    if "seen" not in cols_sess:
+        conn.execute("ALTER TABLE sessions ADD COLUMN seen REAL NOT NULL DEFAULT 0")
     conn.execute(
         """CREATE TABLE IF NOT EXISTS user_roots (
                user_id INTEGER NOT NULL,
@@ -350,10 +356,10 @@ def create_session(conn, user_id, remember=False, ua="", ip=""):
     ttl = SESSION_TTL_REMEMBER if remember else SESSION_TTL
     now = time.time()
     conn.execute(
-        "INSERT INTO sessions (token, user_id, created, expires, remember, ua, ip)"
-        " VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO sessions (token, user_id, created, expires, remember, ua, ip,"
+        " seen) VALUES (?,?,?,?,?,?,?,?)",
         (_token_hash(token), user_id, now, now + ttl,
-         1 if remember else 0, (ua or "")[:200], (ip or "")[:64]),
+         1 if remember else 0, (ua or "")[:200], (ip or "")[:64], now),
     )
     conn.commit()
     return token, ttl
@@ -371,6 +377,29 @@ def resolve_session(conn, token):
         conn.commit()
         return None
     return row
+
+
+SEEN_STEP = 120      # как часто обновлять «последняя активность», секунд
+ONLINE_WINDOW = 300  # сколько секунд тишины ещё считаем «подключён»
+
+
+def touch_session(conn, row, step=SEEN_STEP):
+    """Отметить активность сессии. Не чаще раза в step секунд."""
+    now = time.time()
+    if (row["seen"] or 0) > now - step:
+        return
+    conn.execute("UPDATE sessions SET seen = ? WHERE token = ?",
+                 (now, row["token"]))
+    conn.commit()
+
+
+def online_users(conn, window=ONLINE_WINDOW):
+    """Кто сейчас на связи: сессия живёт и была активна не позже window назад."""
+    now = time.time()
+    rows = conn.execute(
+        "SELECT user_id, MAX(MAX(seen, created)) AS last FROM sessions"
+        " WHERE expires > ? GROUP BY user_id", (now,)).fetchall()
+    return {r["user_id"] for r in rows if (r["last"] or 0) >= now - window}
 
 
 def delete_session(conn, token):

@@ -46,7 +46,9 @@
     lbDateCancel: document.getElementById("lbDateCancel"),
     lbMetaRest: document.getElementById("lbMetaRest"),
     lbFolder: document.getElementById("lbFolder"),
+    lbPlace: document.getElementById("lbPlace"),
     lbName: document.getElementById("lbName"),
+    lbNamePill: document.getElementById("lbNamePill"),
     lbClose: document.getElementById("lbClose"),
     lbPrev: document.getElementById("lbPrev"),
     lbNext: document.getElementById("lbNext"),
@@ -1731,12 +1733,29 @@
     }
     el.lbName.textContent = item.name;
     el.lbName.title = item.name;
+    // имя пустое — плашка под фото не нужна вовсе
+    if (el.lbNamePill) { el.lbNamePill.hidden = !item.name; }
     fillLbMeta(item);
     // каталог файла — отдельной кликабельной строкой (как в мобилке)
     var folder = folderOf(item);
     el.lbFolder.hidden = !folder;
     el.lbFolder.textContent = folder ? "📁 " + folder.label + "  ›" : "";
     el.lbFolder.title = folder ? "Показать папку: " + folder.path : "";
+    // Место съёмки: город из справочника (может быть пусто) и координаты.
+    // Города нет — показываем только координаты, они всё равно полезны.
+    if (el.lbPlace) {
+      var where = item.place || "";
+      var coords = (item.lat != null && item.lon != null)
+        ? Number(item.lat).toFixed(4) + ", " + Number(item.lon).toFixed(4) : "";
+      el.lbPlace.hidden = !where && !coords;
+      el.lbPlace.textContent = where
+        ? "📍 " + where + "  ›"
+        : "📍 " + coords;
+      el.lbPlace.title = where
+        ? "Показать всё из этого места: " + where
+        : "Координаты съёмки: " + coords;
+      el.lbPlace.dataset.place = where;
+    }
     syncLbActions(item);
     el.lbPrev.style.visibility = index > 0 ? "visible" : "hidden";
     el.lbNext.style.visibility = index < state.items.length - 1 ? "visible" : "hidden";
@@ -1861,6 +1880,21 @@
 
   // Остановить и отпустить видеофайл: иначе браузер продолжает тянуть поток
   // из сети и держать декодер, пока лайтбокс закрыт.
+  // Ролик не открылся: кодек не тот (MJPEG, DivX) или битрейт неподъёмный
+  // (4K на 50 Мбит/с не тянет ни телефон, ни слабый ноутбук). Просим сервер
+  // перекодировать файл — на тот же адрес он потом отдаст совместимую копию,
+  // и достаточно нажать play ещё раз.
+  if (el.lbVideo) {
+    el.lbVideo.addEventListener("error", function () {
+      var pid = parseInt(el.lbVideo.dataset.pid || "0", 10);
+      if (!pid) { return; }
+      fetch("/api/video/fix?id=" + pid, {
+        method: "POST",
+        credentials: "same-origin"
+      }).catch(function () {});
+    });
+  }
+
   function stopVideo() {
     if (!el.lbVideo) { return; }
     try { el.lbVideo.pause(); } catch (e) {}
@@ -2389,6 +2423,26 @@
 
   el.lbClose.addEventListener("click", closeLightbox);
   el.lbFolder.addEventListener("click", openFolderFromLightbox);
+
+  /* Место в подписи работает как ссылка: тап ищет все снимки оттуда.
+     Координаты без города не кликаем — искать «54.98, 73.37» бессмысленно. */
+  el.lbPlace.addEventListener("click", function () {
+    var where = el.lbPlace.dataset.place || "";
+    if (!where) { return; }
+    closeLightbox();
+    state.dir = "";
+    state.album = null;
+    state.albumTitle = "";
+    state.kind = "";
+    state.year = "";
+    state.month = "";
+    el.search.value = where;
+    state.q = where;
+    syncKindSeg();
+    exitSelect();
+    refreshAll();
+    window.scrollTo(0, 0);
+  });
   if (el.lbDate) { el.lbDate.addEventListener("click", openDateFromLightbox); }
   if (el.lbDateEdit) { el.lbDateEdit.addEventListener("click", openDateEditor); }
   if (el.lbDateSave) { el.lbDateSave.addEventListener("click", saveDateEditor); }

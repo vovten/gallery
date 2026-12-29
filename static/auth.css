@@ -163,6 +163,44 @@ body.admin { display: block; padding: 0; }
 .userrow:hover { background: var(--panel-2); }
 .userrow--active { background: rgba(91, 141, 255, .16); color: #bcd0ff; }
 .userrow__name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+/* Мини-фото владельца учётки: кроп лица из «Людей» либо буква */
+.userrow__ava {
+  flex: 0 0 auto;
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--panel-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.userrow__ava img {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.userrow__ini {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* Точка связи: зелёная — сессия активна, серая — нет */
+.userrow__dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #3c4354;
+}
+.userrow__dot--on { background: #4cc46a; }
 .badge {
   font-size: 10px;
   padding: 1px 6px;
@@ -578,3 +616,50 @@ body.admin { display: block; padding: 0; }
 
 /* Кнопка «Скопировать» внутри плашки с временным паролем */
 .notice__copy { margin-left: 10px; vertical-align: middle; }
+
+/* --- админка: заголовок раздела с пиктограммкой «i» и всплывающее пояснение.
+   Абзацы серого текста в панели настроек занимали больше места, чем сами
+   настройки, поэтому пояснения спрятаны за «i». */
+.setrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.setrow__name {
+  font-size: 13px;
+  color: #cfd6e4;
+  font-weight: 600;
+}
+.infodot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border-radius: 50%;
+  border: 1px solid rgba(91, 141, 255, .55);
+  background: rgba(91, 141, 255, .18);
+  color: #e6eeff;
+  font-size: 12px;
+  line-height: 1;
+  font-style: italic;
+  cursor: pointer;
+  user-select: none;
+}
+.infodot:hover { background: rgba(91, 141, 255, .3); }
+.infopop {
+  position: absolute;
+  z-index: 400;
+  max-width: 320px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid #2a2f3a;
+  background: #171b23;
+  color: #cfd6e4;
+  font-size: 12px;
+  line-height: 1.45;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .5);
+}

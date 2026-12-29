@@ -6,6 +6,7 @@ import hashlib
 import html as html_mod
 import io
 import json
+import math
 import os
 import re
 import secrets
@@ -212,6 +213,27 @@ def init_db():
         if "taken_fixed" not in cols:
             conn.execute("ALTER TABLE photos ADD COLUMN taken_fixed INTEGER NOT NULL DEFAULT 0")
             cols.append("taken_fixed")
+        # Место съёмки: координаты из EXIF и ближайший город из справочника
+        # (data/cities_ru.tsv). place_fold — свёрнутое имя города, по нему ищет
+        # строка поиска; lat/lon отдаём клиенту, он показывает их в просмотре.
+        if "lat" not in cols:
+            conn.execute("ALTER TABLE photos ADD COLUMN lat REAL")
+            cols.append("lat")
+        if "lon" not in cols:
+            conn.execute("ALTER TABLE photos ADD COLUMN lon REAL")
+            cols.append("lon")
+        if "place" not in cols:
+            conn.execute("ALTER TABLE photos ADD COLUMN place TEXT")
+            cols.append("place")
+        if "place_fold" not in cols:
+            conn.execute("ALTER TABLE photos ADD COLUMN place_fold TEXT")
+            cols.append("place_fold")
+        # geo_tried: файл уже смотрели на предмет координат. Нужен, чтобы
+        # досчёт после обновления не перечитывал 28 тысяч файлов при каждом
+        # старте — у большинства снимков GPS нет вовсе.
+        if "geo_tried" not in cols:
+            conn.execute("ALTER TABLE photos ADD COLUMN geo_tried INTEGER NOT NULL DEFAULT 0")
+            cols.append("geo_tried")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_hidden ON photos(hidden)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_kind ON photos(kind)")
         # Кэш перекодированных копий: path → состояние (done/fail/skip/gone).
@@ -517,6 +539,32 @@ def doc_threshold():
     return val
 
 
+DOCS_THR = {"val": None, "ts": 0.0}
+
+
+def docs_threshold():
+    """Порог распознавания документов (модель doc_flags), из настроек.
+
+    Раньше это была константа DOC_THRESHOLD, а настройка doc_threshold
+    управляла только мусором. Пороги — разные вещи: документы и «мусор»
+    (обученный на метках админа фильтр) настраиваются отдельно, поэтому
+    у документов теперь своя настройка docs_threshold.
+    """
+    now = time.time()
+    if DOCS_THR["val"] is not None and now - DOCS_THR["ts"] < 30:
+        return DOCS_THR["val"]
+    try:
+        with db() as conn:
+            raw = get_setting(conn, "docs_threshold", DOC_THRESHOLD)
+        val = float(raw)
+    except (TypeError, ValueError, sqlite3.Error):
+        val = DOC_THRESHOLD
+    val = max(DOC_THRESHOLD_MIN, min(DOC_THRESHOLD_MAX, val))
+    DOCS_THR["val"] = val
+    DOCS_THR["ts"] = now
+    return val
+
+
 def docs_hidden():
     """Включена ли настройка «скрывать документы» (кэш 30 с, чтобы не лезть в БД)."""
     now = time.time()
@@ -548,7 +596,7 @@ def hide_cond(prefix="id"):
             " OR %s IN (SELECT photo_id FROM trash_flags WHERE score >= ?))"
             " AND %s NOT IN (SELECT photo_id FROM doc_label WHERE label = 0))"
             % (prefix, prefix, prefix))
-        params.append(DOC_THRESHOLD)
+        params.append(docs_threshold())
         params.append(doc_threshold())
     return "(" + " OR ".join(parts) + ")", params
 
@@ -609,7 +657,7 @@ def doc_hidden_path(real):
                 " p.id IN (SELECT photo_id FROM doc_flags WHERE score >= ?)"
                 " OR p.id IN (SELECT photo_id FROM trash_flags WHERE score >= ?))"
                 " LIMIT 1",
-                (real, DOC_THRESHOLD, doc_threshold())).fetchone()
+                (real, docs_threshold(), doc_threshold())).fetchone()
         return row is not None
     except sqlite3.Error:
         return False
@@ -998,6 +1046,113 @@ def probe_video(path):
     return {"w": w, "h": h, "dur": dur, "taken": taken, "err": None}
 
 
+# ------------------------------------------------------------------ место съёмки
+# Справочник городов (geonames cities15000, имена по-русски) лежит в /data.
+# Обратного геокодера в интернете не спрашиваем: один раз загрузили в память
+# и ищем ближайший город по сетке 1°. Файла нет — фича тихо выключается.
+CITIES_FILE = os.environ.get("CITIES_FILE", "/data/cities_ru.tsv")
+CITY_MAX_KM = 30.0        # дальше города не называем, только координаты
+CITY_BIG = 50000          # крупный город перебивает ближний посёлок
+CITY_BIG_BONUS = 8.0      # …если он не дальше чем на столько км
+
+_CITIES = None
+
+
+def _dist_km(lat1, lon1, lat2, lon2):
+    """Расстояние по большому кругу — для «какой город ближе» хватает."""
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = (math.sin(dlat / 2) ** 2
+         + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2))
+         * math.sin(dlon / 2) ** 2)
+    return 6371.0 * 2 * math.asin(min(1.0, math.sqrt(a)))
+
+
+def cities():
+    """(список (широта, долгота, имя, население), сетка 1° → индексы)."""
+    global _CITIES
+    if _CITIES is not None:
+        return _CITIES
+    arr, grid = [], {}
+    try:
+        with io.open(CITIES_FILE, encoding="utf-8") as fh:
+            for line in fh:
+                f = line.rstrip("\n").split("\t")
+                if len(f) < 5:
+                    continue
+                try:
+                    la, lo = float(f[1]), float(f[2])
+                    pop = int(f[4] or 0)
+                except ValueError:
+                    continue
+                idx = len(arr)
+                arr.append((la, lo, f[0], pop))
+                grid.setdefault((int(math.floor(la)), int(math.floor(lo))),
+                                []).append(idx)
+        print("cities: %d из %s" % (len(arr), CITIES_FILE), flush=True)
+    except OSError as exc:
+        print("cities: нет справочника (%s)" % exc, flush=True)
+    _CITIES = (arr, grid)
+    return _CITIES
+
+
+def nearest_city(lat, lon, max_km=CITY_MAX_KM):
+    """Название ближайшего города или пустая строка, если вокруг пусто."""
+    if lat is None or lon is None:
+        return ""
+    arr, grid = cities()
+    if not arr:
+        return ""
+    key = (int(math.floor(lat)), int(math.floor(lon)))
+    best = None
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            for idx in grid.get((key[0] + dy, key[1] + dx), ()):
+                la, lo, name, pop = arr[idx]
+                d = _dist_km(lat, lon, la, lo)
+                if d > max_km:
+                    continue
+                # Крупный город чуть в стороне важнее деревни под ногами:
+                # снимок в пригороде Омска должен называться Омском.
+                score = d - (CITY_BIG_BONUS if pop >= CITY_BIG else 0.0)
+                if best is None or score < best[0]:
+                    best = (score, name)
+    return best[1] if best else ""
+
+
+def _exif_gps(ex):
+    """GPS из EXIF. Возвращает (широта, долгота) или (None, None).
+
+    Внимание: числа приходят в градусах-минутах-секундах и с буквой полушария
+    отдельно (S/W — минус). Ноль-ноль тоже считаем «нет координат»: так пишут
+    телефоны, у которых геометка включена, но спутники не поймались.
+    """
+    try:
+        raw = ex.get_ifd(0x8825) if hasattr(ex, "get_ifd") else None
+        if not raw:
+            return None, None
+
+        def dms(v):
+            try:
+                d, m, sec = v
+                return float(d) + float(m) / 60.0 + float(sec) / 3600.0
+            except (TypeError, ValueError):
+                return None
+
+        lat, lon = dms(raw.get(2)), dms(raw.get(4))
+        if lat is None or lon is None:
+            return None, None
+        if str(raw.get(1, "N")).upper().startswith("S"):
+            lat = -lat
+        if str(raw.get(3, "E")).upper().startswith("W"):
+            lon = -lon
+        if abs(lat) < 0.01 and abs(lon) < 0.01:
+            return None, None
+        return round(lat, 6), round(lon, 6)
+    except Exception:
+        return None, None
+
+
 def read_meta(path):
     if is_video(path):
         return probe_video(path)
@@ -1007,17 +1162,21 @@ def read_meta(path):
         with Image.open(path) as im:
             w, h = im.size
             taken = None
+            lat = lon = None
             try:
                 ex = im.getexif()
                 raw = ex.get(36867) or ex.get(306)
                 if raw:
                     taken = datetime.strptime(str(raw).strip()[:19],
                                               "%Y:%m:%d %H:%M:%S").timestamp()
+                lat, lon = _exif_gps(ex)
             except Exception:
                 pass
-            return {"w": w, "h": h, "taken": taken, "dur": None, "err": None}
+            return {"w": w, "h": h, "taken": taken, "dur": None, "err": None,
+                    "lat": lat, "lon": lon}
     except Exception as exc:
-        return {"w": None, "h": None, "taken": None, "dur": None, "err": str(exc)[:200]}
+        return {"w": None, "h": None, "taken": None, "dur": None,
+                "err": str(exc)[:200], "lat": None, "lon": None}
 
 
 def upsert_photo(conn, path):
@@ -1031,21 +1190,27 @@ def upsert_photo(conn, path):
     rel = os.path.relpath(os.path.dirname(path), root) if root else ""
     meta = read_meta(path)
     kind = "video" if is_video(path) else "photo"
+    place = nearest_city(meta.get("lat"), meta.get("lon"))
     conn.execute(
         """INSERT INTO photos (path, root, rel, name, ext, size, mtime,
-                               taken, w, h, err, name_fold, kind, dur)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                               taken, w, h, err, name_fold, kind, dur,
+                               lat, lon, place, place_fold, geo_tried)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
            ON CONFLICT(path) DO UPDATE SET
                size=excluded.size, mtime=excluded.mtime,
                taken=CASE WHEN photos.taken_fixed = 1
                           THEN photos.taken ELSE excluded.taken END,
                w=excluded.w, h=excluded.h, err=excluded.err,
                name_fold=excluded.name_fold, kind=excluded.kind,
-               dur=excluded.dur""",
+               dur=excluded.dur, lat=excluded.lat, lon=excluded.lon,
+               place=excluded.place, place_fold=excluded.place_fold,
+               geo_tried=1""",
         (path, root, rel, os.path.basename(path),
          os.path.splitext(path)[1].lower(), st.st_size, st.st_mtime,
          meta.get("taken"), meta.get("w"), meta.get("h"), meta.get("err"),
-         fold(os.path.basename(path)), kind, meta.get("dur")),
+         fold(os.path.basename(path)), kind, meta.get("dur"),
+         meta.get("lat"), meta.get("lon"), place,
+         fold(place) if place else None),
     )
     conn.commit()
     row = conn.execute("SELECT id FROM photos WHERE path = ?", (path,)).fetchone()
@@ -1098,22 +1263,28 @@ def scan():
             if meta.get("err"):
                 SCAN["errors"] += 1
             kind = "video" if is_video(path) else "photo"
+            place = nearest_city(meta.get("lat"), meta.get("lon"))
             try:
                 conn.execute(
                     """INSERT INTO photos (path, root, rel, name, ext, size, mtime,
-                                           taken, w, h, err, name_fold, kind, dur)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                                           taken, w, h, err, name_fold, kind, dur,
+                                           lat, lon, place, place_fold, geo_tried)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
                        ON CONFLICT(path) DO UPDATE SET
                            size=excluded.size, mtime=excluded.mtime,
                            taken=CASE WHEN photos.taken_fixed = 1
                                       THEN photos.taken ELSE excluded.taken END,
                            w=excluded.w, h=excluded.h, err=excluded.err,
                            name_fold=excluded.name_fold, kind=excluded.kind,
-                           dur=excluded.dur""",
+                           dur=excluded.dur, lat=excluded.lat, lon=excluded.lon,
+                           place=excluded.place, place_fold=excluded.place_fold,
+                           geo_tried=1""",
                     (path, root, rel, os.path.basename(path),
                      os.path.splitext(path)[1].lower(), st.st_size, st.st_mtime,
                      meta.get("taken"), meta.get("w"), meta.get("h"), meta.get("err"),
-                     fold(os.path.basename(path)), kind, meta.get("dur")),
+                     fold(os.path.basename(path)), kind, meta.get("dur"),
+                     meta.get("lat"), meta.get("lon"), place,
+                     fold(place) if place else None),
                 )
                 if prev:
                     SCAN["updated"] += 1
@@ -1137,6 +1308,51 @@ def scan():
             SCAN.update(running=False, finished=time.time(), current="")
             drop_caches()
     return True
+
+
+# Досчёт места съёмки для строк, которые появились до этой фичи. Идёт фоном
+# и не мешает никому: EXIF читается по одному файлу, потом пауза. Статус виден
+# в админке рядом с расписанием скана.
+GEO = {"running": False, "done": 0, "left": 0, "places": 0}
+
+
+def geo_loop():
+    if not os.path.isfile(CITIES_FILE):
+        print("geo: справочника городов нет, место съёмки отключено", flush=True)
+        return
+    with db() as conn:
+        GEO["left"] = conn.execute(
+            "SELECT COUNT(*) FROM photos WHERE geo_tried = 0"
+            " AND kind = 'photo'").fetchone()[0]
+    if not GEO["left"]:
+        return
+    GEO["running"] = True
+    print("geo: досчитываю координаты у %d файлов" % GEO["left"], flush=True)
+    while True:
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT id, path FROM photos WHERE geo_tried = 0"
+                " AND kind = 'photo' LIMIT 40").fetchall()
+        if not rows:
+            break
+        for row in rows:
+            meta = read_meta(row["path"])
+            lat, lon = meta.get("lat"), meta.get("lon")
+            place = nearest_city(lat, lon)
+            with db() as conn:
+                conn.execute(
+                    "UPDATE photos SET lat = ?, lon = ?, place = ?,"
+                    " place_fold = ?, geo_tried = 1 WHERE id = ?",
+                    (lat, lon, place or None, fold(place) if place else None,
+                     row["id"]))
+                conn.commit()
+            GEO["done"] += 1
+            GEO["left"] -= 1
+            if place:
+                GEO["places"] += 1
+        time.sleep(1.0)
+    GEO["running"] = False
+    print("geo: готово, с местом %d файлов" % GEO["places"], flush=True)
 
 
 def forget_paths(conn, paths):
@@ -1230,11 +1446,162 @@ def scan_due(cfg, now=None):
     return False
 
 
+# ---------------------------------------------------- очистка корзины по времени
+# Корзина — папка TRASH_DIR (по умолчанию /data/trash), куда админское удаление
+# переносит файлы. Она растёт молча, поэтому чистка тоже по расписанию: интервал
+# или раз в сутки в заданное время. Удаляются только файлы старше N дней.
+TRASH_MODES = ("off", "interval", "daily")
+TRASH_EVERY_MIN = 3600        # чаще раза в час смысла нет
+TRASH_EVERY_DEFAULT = 604800  # раз в неделю
+TRASH_AT_DEFAULT = "05:00"
+TRASH_DAYS_DEFAULT = 30
+TRASH_DAYS_MAX = 3650
+TRASH_ST = {"running": False, "files": 0, "bytes": 0, "finished": 0,
+            "last_error": ""}
+
+
+def trash_config(conn):
+    """Расписание очистки корзины: mode/every/at/tz/days/last."""
+    mode = str(get_setting(conn, "trash_mode", "") or "").strip()
+    if mode not in TRASH_MODES:
+        mode = "off"          # удаление файлов само не включается
+    try:
+        every = int(get_setting(conn, "trash_every", TRASH_EVERY_DEFAULT) or 0)
+    except (TypeError, ValueError):
+        every = TRASH_EVERY_DEFAULT
+    every = max(TRASH_EVERY_MIN, every) if every > 0 else 0
+    at = str(get_setting(conn, "trash_at", TRASH_AT_DEFAULT) or "").strip()
+    if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", at):
+        at = TRASH_AT_DEFAULT
+    try:
+        days = int(get_setting(conn, "trash_days", TRASH_DAYS_DEFAULT) or 0)
+    except (TypeError, ValueError):
+        days = TRASH_DAYS_DEFAULT
+    days = max(1, min(TRASH_DAYS_MAX, days))
+    try:
+        tz = int(get_setting(conn, "trash_tz", SCAN_TZ_DEFAULT) or 0)
+    except (TypeError, ValueError):
+        tz = SCAN_TZ_DEFAULT
+    tz = max(-720, min(840, tz))
+    try:
+        last = float(get_setting(conn, "trash_last", 0) or 0)
+    except (TypeError, ValueError):
+        last = 0.0
+    return {"mode": mode, "every": every, "at": at, "tz": tz,
+            "days": days, "last": last}
+
+
+def purge_trash(days):
+    """Удалить из корзины файлы старше `days` дней. Возвращает (файлов, байт).
+
+    Предохранители: корзина должна существовать и НЕ лежать внутри фото-корней,
+    иначе один неверный PHOTO_TRASH выкосит архив. Симлинки не трогаем.
+    """
+    root = os.path.realpath(TRASH_DIR)
+    if not os.path.isdir(root):
+        return 0, 0
+    for r in ROOTS:
+        rr = os.path.realpath(r)
+        if root == rr or root.startswith(rr + os.sep) or rr.startswith(root + os.sep):
+            print("purge_trash: %s пересекается с корнем %s — не трогаю"
+                  % (root, rr), flush=True)
+            return 0, 0
+    cutoff = time.time() - max(1, int(days)) * 86400
+    files = 0
+    total = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            try:
+                if os.path.islink(full):
+                    continue
+                st = os.stat(full)
+                if st.st_mtime > cutoff:
+                    continue
+                os.unlink(full)
+                files += 1
+                total += st.st_size
+            except OSError as exc:
+                print("purge_trash: %s: %s" % (full, exc), flush=True)
+    # пустые папки дней — за файлами
+    for dirpath, dirnames, filenames in os.walk(root, topdown=False):
+        if os.path.realpath(dirpath) == root:
+            continue
+        try:
+            os.rmdir(dirpath)
+        except OSError:
+            pass
+    return files, total
+
+
+def trash_loop():
+    """Тик раз в 30 с: перечитывает настройки, поэтому контейнер не перезапускают."""
+    time.sleep(180)
+    while True:
+        try:
+            with db() as conn:
+                cfg = trash_config(conn)
+            if trash_due(cfg) and not TRASH_ST["running"]:
+                TRASH_ST["running"] = True
+                try:
+                    files, total = purge_trash(cfg["days"])
+                    TRASH_ST.update(files=files, bytes=total,
+                                    finished=time.time(), last_error="")
+                    with db() as conn:
+                        set_setting(conn, "trash_last", "%.0f" % time.time())
+                        set_setting(conn, "trash_last_files", files)
+                        set_setting(conn, "trash_last_bytes", total)
+                    print("trash: очистка корзины — %d файлов, %d байт"
+                          % (files, total), flush=True)
+                except Exception as exc:  # pragma: no cover
+                    TRASH_ST["last_error"] = str(exc)[:200]
+                    print("trash: %s" % exc, flush=True)
+                finally:
+                    TRASH_ST["running"] = False
+        except Exception as exc:  # pragma: no cover
+            print("trash_loop: %s" % exc, flush=True)
+        time.sleep(SCAN_TICK)
+
+
+def trash_due(cfg, now=None):
+    """Пора ли чистить корзину — та же арифметика, что у расписания скана."""
+    now = time.time() if now is None else now
+    if cfg["mode"] == "interval":
+        return cfg["every"] > 0 and now - cfg["last"] >= cfg["every"]
+    if cfg["mode"] == "daily":
+        hh, mm = (int(x) for x in cfg["at"].split(":"))
+        off = cfg["tz"] * 60
+        local_midnight = now + off - ((now + off) % 86400)
+        target = local_midnight - off + hh * 3600 + mm * 60
+        return now >= target and cfg["last"] < target
+    return False
+
+
 def scan_config_public(cfg):
     """То, что отдаём в админку: без служебного last."""
     out = {"mode": cfg["mode"], "every": cfg["every"], "at": cfg["at"],
            "tz": cfg["tz"], "last": cfg["last"],
            "every_min": SCAN_EVERY_MIN}
+    # досчёт координат: сколько уже посмотрели и сколько осталось
+    out["geo"] = {k: GEO.get(k) for k in ("running", "done", "left", "places")}
+    # очистка корзины: расписание + что было в прошлый раз
+    with db() as conn:
+        tc = trash_config(conn)
+        try:
+            last_files = int(get_setting(conn, "trash_last_files", 0) or 0)
+        except (TypeError, ValueError):
+            last_files = 0
+        try:
+            last_bytes = int(get_setting(conn, "trash_last_bytes", 0) or 0)
+        except (TypeError, ValueError):
+            last_bytes = 0
+    out["trash"] = {"mode": tc["mode"], "every": tc["every"], "at": tc["at"],
+                    "tz": tc["tz"], "days": tc["days"], "last": tc["last"],
+                    "last_files": last_files, "last_bytes": last_bytes,
+                    "every_min": TRASH_EVERY_MIN, "days_max": TRASH_DAYS_MAX,
+                    "state": {k: TRASH_ST.get(k) for k in
+                              ("running", "files", "bytes", "finished",
+                               "last_error")}}
     out["scan"] = {k: SCAN.get(k) for k in
                    ("running", "seen", "added", "updated", "removed", "errors",
                     "started", "finished", "last_error")}
@@ -1526,6 +1893,58 @@ def _rm(path):
         os.unlink(path)
     except OSError:
         pass
+
+
+# ------------------------------------------- перекодировка по запросу клиента ---
+# Бывает, что кодек телефону по силам, а конкретный файл — нет: 4K на 50 Мбит/с
+# не тянет ни декодер, ни Wi-Fi, и ExoPlayer падает. Раньше надпись «сервер
+# готовит копию» была враньём: копию никто не готовил, и «Повторить» не могло
+# ничего изменить. Теперь клиент сам просит перекодировать файл, а мы честно
+# говорим, что сервер его перекодирует.
+FIX = {}
+FIX_LOCK = threading.Lock()
+# Один ffmpeg на всю машину: на J3355 два одновременных 4K-декода роняют
+# и галерею, и сам ffmpeg. Остальные запросы ждут в очереди и честно
+# показывают «перекодирую» — их время придёт.
+FIX_SEM = threading.Semaphore(1)
+
+
+def video_fix_state(path):
+    """done — копия есть, running — делается, fail — не вышло, none — не начинали."""
+    if proxy_ready(path):
+        return "done"
+    with FIX_LOCK:
+        return FIX.get(path, "none")
+
+
+def video_fix_start(path):
+    """Поставить файл в перекодировку. Повторный вызов не плодит потоки."""
+    if proxy_ready(path):
+        return "done"
+    with FIX_LOCK:
+        if FIX.get(path) == "running":
+            return "running"
+        FIX[path] = "running"
+
+    def work():
+        with FIX_SEM:
+            ok = make_proxy(path)
+        with FIX_LOCK:
+            FIX[path] = "done" if ok else "fail"
+        try:
+            with db() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO proxy(path, state, ts, codec)"
+                    " VALUES (?,?,?,?)",
+                    (path, "done" if ok else "fail", time.time(), "on-demand"))
+                conn.commit()
+        except Exception:  # noqa: BLE001
+            pass
+        print("прокси: по запросу %s — %s"
+              % (os.path.basename(path), "готов" if ok else "ошибка"), flush=True)
+
+    threading.Thread(target=work, daemon=True).start()
+    return "running"
 
 
 def warm_proxies():
@@ -2216,6 +2635,8 @@ class Handler(BaseHTTPRequestHandler):
             row = auth.resolve_session(conn, token)
             if not row:
                 return None
+            # живая сессия = человек «на связи»; админка показывает это точкой
+            auth.touch_session(conn, row)
             user = auth.get_user(conn, row["user_id"])
             if not user or user["disabled"]:
                 return None
@@ -2356,6 +2777,11 @@ class Handler(BaseHTTPRequestHandler):
             "fav": row["id"] in self._fav_ids(user),
             # скрытый файл видит только админ — у него и глазик зачёркнут
             "hidden": bool(row["hidden"]) if "hidden" in row.keys() else False,
+            # место съёмки: город из справочника (может быть пусто) и координаты.
+            # Поля добавляются, а не заменяют что-то: старые клиенты их игнорируют.
+            "place": (row["place"] if "place" in row.keys() else None),
+            "lat": (row["lat"] if "lat" in row.keys() else None),
+            "lon": (row["lon"] if "lon" in row.keys() else None),
         }
 
     # ---- routes
@@ -2363,6 +2789,8 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         query = parse_qs(parsed.query)
+        # обработчики вроде перекодировки по запросу читают id прямо отсюда
+        self.query = query
 
         # Публичные маршруты
         if path == "/health":
@@ -2509,6 +2937,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._json(200, self._admin_trash(query, user))
+        elif path == "/api/video/fix":
+            self._video_fix_state(user)
         elif path.startswith("/api/face/cover/"):
             self._face_cover(path, user)
         elif path == "/api/admin/users":
@@ -2517,10 +2947,7 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 # kin — роли родни: без них редактор учётки открывается с пустыми полями,
                 # хотя в базе они есть (нашёл баг 27.12)
-                users = auth.list_users(conn)
-                for u in users:
-                    u["kin"] = self._kin_for(conn, u["id"])
-                self._json(200, {"users": users, "all_roots": ROOTS})
+                self._json(200, {"users": self._users_out(conn), "all_roots": ROOTS})
         elif path == "/api/admin/tree":
             if not self._admin_guard(user):
                 return
@@ -2536,7 +2963,9 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_POST(self):
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
+        self.query = parse_qs(parsed.query)
 
         if path == "/api/login":
             self._login()
@@ -2581,6 +3010,8 @@ class Handler(BaseHTTPRequestHandler):
             self._share_create(user)
         elif path == "/api/favorite":
             self._favorite_toggle(user)
+        elif path == "/api/video/fix":
+            self._video_fix_start(user)
         elif path.startswith("/api/upload/"):
             with db() as conn:
                 uploads.handle(self, conn, user, path)
@@ -2817,7 +3248,10 @@ class Handler(BaseHTTPRequestHandler):
                     "min": SEARCH_DELAY_MIN,
                     "max": SEARCH_DELAY_MAX,
                     "hide_documents": docs_hidden(),
-                    "docs_threshold": doc_threshold(),
+                    # Два разных порога: документы (своя настройка) и мусор
+                    # (обученный фильтр). Клиенты раньше видели один.
+                    "docs_threshold": docs_threshold(),
+                    "trash_threshold": doc_threshold(),
                     "docs_flagged": self._docs_flagged(conn),
                     "funnel_kinds": funnel_kinds(conn),
                 })
@@ -2853,6 +3287,29 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 set_setting(conn, "funnel_kinds", ",".join(codes))
             self._json(200, {"ok": True, "funnel_kinds": codes})
+            return
+
+        # Порог документов — своя настройка (вкладка «Документы»).
+        raw_docs_thr = data.get("docs_threshold")
+        if raw_docs_thr is not None:
+            try:
+                dt = float(raw_docs_thr)
+            except (TypeError, ValueError):
+                self._json(400, {"error": "docs_threshold: нужно число"})
+                return
+            if not (DOC_THRESHOLD_MIN <= dt <= DOC_THRESHOLD_MAX):
+                self._json(400, {"error": "docs_threshold: допустимо %.2f..%.2f"
+                                         % (DOC_THRESHOLD_MIN, DOC_THRESHOLD_MAX)})
+                return
+            with db() as conn:
+                set_setting(conn, "docs_threshold", "%.4f" % dt)
+            DOCS_THR["val"] = None
+            DOCS_THR["ts"] = 0.0
+            drop_caches()
+            with db() as conn:
+                flagged = self._docs_flagged(conn)
+            self._json(200, {"ok": True, "docs_threshold": dt,
+                             "docs_flagged": flagged})
             return
 
         # Порог скрытия мусора — отдельно от флагов и задержки.
@@ -2954,6 +3411,47 @@ class Handler(BaseHTTPRequestHandler):
             set_setting(conn, "scan_at", at)
             set_setting(conn, "scan_tz", tz)
             cfg = scan_config(conn)
+
+            # Расписание очистки корзины приходит отдельным блоком: у него свои
+            # mode/every/at и срок хранения. Нет блока — не трогаем.
+            tdata = data.get("trash")
+            if isinstance(tdata, dict):
+                tc = trash_config(conn)
+                tmode = tdata.get("mode", tc["mode"])
+                if tmode not in TRASH_MODES:
+                    self._json(400, {"error": "trash.mode: off, interval или daily"})
+                    return
+                tevery = tc["every"] or TRASH_EVERY_DEFAULT
+                if "every" in tdata:
+                    try:
+                        tevery = int(tdata["every"])
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "trash.every: нужно число секунд"})
+                        return
+                if tevery and tevery < TRASH_EVERY_MIN:
+                    self._json(400, {"error": "trash.every: не чаще раза в %d минут"
+                                              % (TRASH_EVERY_MIN // 60)})
+                    return
+                tat = str(tdata.get("at") or tc["at"]).strip()
+                if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", tat):
+                    self._json(400, {"error": "trash.at: нужно время ЧЧ:ММ"})
+                    return
+                tdays = tc["days"]
+                if "days" in tdata:
+                    try:
+                        tdays = int(tdata["days"])
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "trash.days: нужно число дней"})
+                        return
+                if not (1 <= tdays <= TRASH_DAYS_MAX):
+                    self._json(400, {"error": "trash.days: допустимо 1..%d"
+                                              % TRASH_DAYS_MAX})
+                    return
+                set_setting(conn, "trash_mode", tmode)
+                set_setting(conn, "trash_every", tevery)
+                set_setting(conn, "trash_at", tat)
+                set_setting(conn, "trash_days", tdays)
+                set_setting(conn, "trash_tz", tz)
         drop_caches()
         self._json(200, scan_config_public(cfg))
 
@@ -2968,15 +3466,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             docs = conn.execute(
                 "SELECT COUNT(*) FROM doc_flags WHERE score >= ?",
-                (DOC_THRESHOLD,)).fetchone()[0]
+                (docs_threshold(),)).fetchone()[0]
             trash = conn.execute(
                 "SELECT COUNT(*) FROM trash_flags WHERE score >= ?",
                 (thr,)).fetchone()[0]
         except sqlite3.Error:
             return {"hidden": 0, "threshold": thr, "docs": 0, "trash": 0,
-                    "docs_threshold": DOC_THRESHOLD}
+                    "docs_threshold": docs_threshold()}
         return {"hidden": max(docs, trash), "threshold": thr, "docs": docs,
-                "trash": trash, "docs_threshold": DOC_THRESHOLD}
+                "trash": trash, "docs_threshold": docs_threshold()}
 
     # --------------------------------------------------- мусор/документы ---
     def _admin_trash_train(self, user):
@@ -3095,7 +3593,7 @@ class Handler(BaseHTTPRequestHandler):
             hidden = (r["label"] == 1) or (
                 hide_on and r["label"] != 0 and sc is not None
                 and ((r["tscore"] is not None and r["tscore"] >= thr)
-                     or (r["score"] is not None and r["score"] >= DOC_THRESHOLD)))
+                     or (r["score"] is not None and r["score"] >= docs_threshold())))
             photos.append({
                 "id": r["id"], "name": r["name"], "path": r["path"],
                 "w": r["w"], "h": r["h"], "size": r["size"], "ts": r["ts"],
@@ -3120,7 +3618,7 @@ class Handler(BaseHTTPRequestHandler):
                     " OR ((p.id IN (SELECT photo_id FROM doc_flags WHERE score >= %s)"
                     " OR p.id IN (SELECT photo_id FROM trash_flags WHERE score >= %s))"
                     " AND p.id NOT IN (SELECT photo_id FROM doc_label WHERE label = 0))"
-                    % (float(DOC_THRESHOLD), float(doc_threshold())))
+                    % (float(docs_threshold()), float(doc_threshold())))
         return "p.id IN (SELECT photo_id FROM doc_label WHERE label = 1)"
 
     def _admin_trash_label(self, user):
@@ -3625,6 +4123,74 @@ class Handler(BaseHTTPRequestHandler):
                     " VALUES (?, ?, ?, ?)", (user_id, term, key, cid))
         return dropped
 
+    def _users_out(self, conn):
+        """Список учёток с тем, что нужно админке: роли родни, мини-фото и
+        признак «на связи»."""
+        users = auth.list_users(conn)
+        online = auth.online_users(conn)
+        avatars = self._user_avatars(conn, users)
+        for u in users:
+            u["kin"] = self._kin_for(conn, u["id"])
+            # Аватар — обложка лица из «Людей» с тем же именем, что в учётке.
+            # Не нашли человека — клиент нарисует кружок с инициалами.
+            u["avatar"] = avatars.get(u["id"])
+            u["online"] = u["id"] in online
+        return users
+
+    def _user_avatars(self, conn, users):
+        """Учётка → мини-фото человека. Имя в учётке и имя в «Людях» — одно
+        слово, поэтому связь не храним, а ищем по имени, фамилии и псевдонимам.
+
+        Сначала пробуем полное совпадение («Владимир Алешков»), потом отдельные
+        слова: «Галина» находит человека «Галина Николаевна», фамилия — того,
+        у кого она записана в имени.
+        """
+        exact, words = {}, {}
+
+        def add_exact(text, cid):
+            key = fold2(text)
+            if key and key not in exact:
+                exact[key] = cid
+
+        def add_words(text, cid):
+            for word in fold2(text).split():
+                if len(word) >= 3 and word not in words:
+                    words[word] = cid
+
+        # Крупные кластеры первыми: при равном имени берём того, у кого больше фото.
+        for r in conn.execute(
+                "SELECT id, name FROM face_cluster"
+                " WHERE name IS NOT NULL AND name != '' ORDER BY size DESC"):
+            add_exact(r["name"], r["id"])
+            add_words(r["name"], r["id"])
+        for a in conn.execute("SELECT cluster_id, alias FROM face_alias"):
+            add_exact(a["alias"], a["cluster_id"])
+            add_words(a["alias"], a["cluster_id"])
+        out = {}
+        for u in users:
+            full = (u.get("full_name") or "").strip()
+            first = (u.get("first_name") or "").strip()
+            last = (u.get("last_name") or "").strip()
+            # Полные варианты — по ним совпадение точнее, чем по одному слову.
+            wholes = [x for x in (full,
+                                  (first + " " + last).strip(),
+                                  (last + " " + first).strip()) if x]
+            parts = [x for x in (first, last) if x]
+            cid = None
+            for cand in wholes:
+                cid = exact.get(fold2(cand))
+                if cid:
+                    break
+            if not cid:
+                for cand in parts:
+                    key = fold2(cand)
+                    cid = exact.get(key) or words.get(key)
+                    if cid:
+                        break
+            if cid:
+                out[u["id"]] = "/api/face/cover/%d" % cid
+        return out
+
     def _admin_users(self, path, self_user):
         data = self._read_json() or {}
         action = data.get("action") or ""
@@ -3706,9 +4272,7 @@ class Handler(BaseHTTPRequestHandler):
                     conn.commit()
                 else:
                     raise ValueError("Неизвестное действие")
-                users = auth.list_users(conn)
-                for u in users:
-                    u["kin"] = self._kin_for(conn, u["id"])
+                users = self._users_out(conn)
             except (ValueError, sqlite3.Error) as exc:
                 self._json(400, {"error": str(exc)})
                 return
@@ -4338,11 +4902,15 @@ class Handler(BaseHTTPRequestHandler):
             needle = fold(text)
             if needle:
                 pat = "%" + like_prefix(needle) + "%"
+                # Третье условие — место съёмки: «Омск», «Адлер» находят
+                # снимки оттуда, даже если в имени файла города нет вовсе.
                 where.append(
-                    "(name_fold LIKE ? ESCAPE '\\' OR id IN ("
+                    "(name_fold LIKE ? ESCAPE '\\' OR place_fold LIKE ? ESCAPE '\\'"
+                    " OR id IN ("
                     "SELECT fm.photo_id FROM face_member fm"
                     " JOIN face_alias fa ON fa.cluster_id = fm.cluster_id"
                     " WHERE fa.alias_fold LIKE ? ESCAPE '\\'))")
+                params.append(pat)
                 params.append(pat)
                 params.append(pat)
         return where, params
@@ -4804,13 +5372,17 @@ class Handler(BaseHTTPRequestHandler):
         # 1) совпадения по имени файла, сильные — вперёд
         pat = "%" + like_prefix(needle) + "%"
         head = like_prefix(needle) + "%"
+        # Место съёмки ищем наравне с именем файла: «Адлер» — это и папка
+        # «Адлер 2017», и город в EXIF. Порядок: имя файла с начала, имя файла,
+        # место съёмки — так точное совпадение названия остаётся выше.
         sql = ("SELECT id FROM photos WHERE " + base_where +
-               " AND name_fold LIKE ? ESCAPE '\\' ORDER BY"
-               " CASE WHEN name_fold LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END,"
+               " AND (name_fold LIKE ? ESCAPE '\\' OR place_fold LIKE ? ESCAPE '\\')"
+               " ORDER BY CASE WHEN name_fold LIKE ? ESCAPE '\\' THEN 0"
+               " WHEN name_fold LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END,"
                " COALESCE(taken, mtime) DESC LIMIT ?")
         with db() as conn:
             file_ids = [r[0] for r in conn.execute(
-                sql, params + [pat, head, SEARCH_MAX_K])]
+                sql, params + [pat, pat, head, pat, SEARCH_MAX_K])]
 
         # 2) смысловые
         # 2) смысловые. В составном запросе текст описания приходит отдельно:
@@ -4837,8 +5409,8 @@ class Handler(BaseHTTPRequestHandler):
         marks = ",".join("?" * len(pool))
         with db() as conn:
             rows = conn.execute(
-                "SELECT id, path, name, size, w, h, kind, dur, hidden,"
-                " COALESCE(taken, mtime) AS ts"
+                "SELECT id, path, name, size, w, h, kind, dur, hidden, lat, lon,"
+                " place, COALESCE(taken, mtime) AS ts"
                 " FROM photos WHERE " + base_where +
                 " AND id IN (" + marks + ")", params + pool).fetchall()
         by_id = {r["id"]: r for r in rows}
@@ -5074,8 +5646,8 @@ class Handler(BaseHTTPRequestHandler):
         with db() as conn:
             total = conn.execute("SELECT COUNT(*) FROM photos" + clause, params).fetchone()[0]
             rows = conn.execute(
-                "SELECT id, path, name, size, w, h, kind, dur, hidden,"
-                " COALESCE(taken, mtime) AS ts"
+                "SELECT id, path, name, size, w, h, kind, dur, hidden, lat, lon,"
+                " place, COALESCE(taken, mtime) AS ts"
                 " FROM photos" + clause + " ORDER BY " + order + " LIMIT ? OFFSET ?",
                 params + [limit, offset],
             ).fetchall()
@@ -5109,8 +5681,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         with db() as conn:
             row = conn.execute(
-                "SELECT id, path, name, size, w, h, kind, dur, hidden,"
-                " COALESCE(taken, mtime) AS ts"
+                "SELECT id, path, name, size, w, h, kind, dur, hidden, lat, lon,"
+                " place, COALESCE(taken, mtime) AS ts"
                 " FROM photos WHERE id = ? AND " + vis, [pid] + list(vparams)
             ).fetchone()
         if row is None:
@@ -5118,6 +5690,43 @@ class Handler(BaseHTTPRequestHandler):
             return
         faces = self._face_counts([row["id"]]).get(row["id"], 0)
         self._json(200, self._photo_out(row, faces, user))
+
+    def _video_fix_row(self, user):
+        """id из запроса → путь ролика, с проверкой прав. None — уже ответили."""
+        raw = self.query.get("id", [""])[0]
+        if not raw.isdigit():
+            self._json(400, {"error": "bad id"})
+            return None
+        vis, vparams = access_sql(user)
+        if vis is None:
+            self._json(404, {"error": "not found"})
+            return None
+        with db() as conn:
+            row = conn.execute(
+                "SELECT path, kind FROM photos WHERE id = ? AND " + vis,
+                [int(raw)] + list(vparams)).fetchone()
+        if row is None:
+            self._json(404, {"error": "not found"})
+            return None
+        if row["kind"] != "video":
+            self._json(400, {"error": "not a video"})
+            return None
+        return row["path"]
+
+    def _video_fix_state(self, user):
+        real = self._video_fix_row(user)
+        if real is None:
+            return
+        self._json(200, {"state": video_fix_state(real)})
+
+    def _video_fix_start(self, user):
+        real = self._video_fix_row(user)
+        if real is None:
+            return
+        if not os.path.isfile(real):
+            self._json(404, {"error": "file gone"})
+            return
+        self._json(200, {"state": video_fix_start(real)})
 
     def _image(self, path, query, user):
         raw = query.get("p", [""])[0]
@@ -5675,6 +6284,8 @@ def main():
         threading.Thread(target=warm_proxies, daemon=True).start()
     if PRUNE_EVERY > 0:
         threading.Thread(target=prune_loop, daemon=True).start()
+    threading.Thread(target=geo_loop, daemon=True).start()
+    threading.Thread(target=trash_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print("gallery listening on :%d, roots=%s" % (PORT, ROOTS), flush=True)
     srv.serve_forever()

@@ -1622,3 +1622,18 @@ body.no-scroll { overflow: hidden; }
   opacity: .5;
   transform: translateX(-50%) translateY(0);
 }
+
+/* Имя файла — отдельной плашкой под фотографией и под каталогом:
+   в одной строке с кнопками оно спорило за место и обрезалось. */
+.lb__namepill {
+  display: flex;
+  max-width: 100%;
+  background: rgba(0, 0, 0, .5);
+  padding: 4px 12px;
+  border-radius: 14px;
+}
+.lb__namepill:empty,
+.lb__namepill .lb__name:empty { display: none; }
+.lb__row { justify-content: center; }
+/* display:flex перебивает [hidden] — правило нужно с !important */
+.lb__namepill[hidden] { display: none !important; }

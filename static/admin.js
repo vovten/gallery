@@ -9,10 +9,16 @@
     logout: document.getElementById("logout"),
     newuser: document.getElementById("newuser"),
     delayInput: document.getElementById("delayInput"),
-    delaySave: document.getElementById("delaySave"),
-    delayHint: document.getElementById("delayHint"),
     hideDocs: document.getElementById("hideDocs"),
-    hideDocsHint: document.getElementById("hideDocsHint"),
+    docsThr: document.getElementById("docsThr"),
+    docsStat: document.getElementById("docsStat"),
+    trashMode: document.getElementById("trashMode"),
+    trashEvery: document.getElementById("trashEvery"),
+    trashEveryRow: document.getElementById("trashEveryRow"),
+    trashAt: document.getElementById("trashAt"),
+    trashAtRow: document.getElementById("trashAtRow"),
+    trashDays: document.getElementById("trashDays"),
+    trashLast: document.getElementById("trashLast"),
     scanMode: document.getElementById("scanMode"),
     scanEvery: document.getElementById("scanEvery"),
     scanEveryRow: document.getElementById("scanEveryRow"),
@@ -45,8 +51,7 @@
     trashMore: document.getElementById("trashMore"),
     trashTrain: document.getElementById("trashTrain"),
     trashTrainHint: document.getElementById("trashTrainHint"),
-    trashThreshold: document.getElementById("trashThreshold"),
-    trashThrSave: document.getElementById("trashThrSave")
+    trashThreshold: document.getElementById("trashThreshold")
   };
 
   var state = {
@@ -182,16 +187,38 @@
       el.delayInput.value = d.search_delay_ms;
       el.delayInput.min = d.min;
       el.delayInput.max = d.max;
-      el.delayHint.textContent =
-        "Сколько ждать после последней буквы. Допустимо " + d.min + "–" + d.max +
-        " мс. Действует на всех.";
+      el.delaySaveMin = d.min;
+      el.delaySaveMax = d.max;
       el.hideDocs.checked = !!d.hide_documents;
-      var hidden = (d.docs_flagged && d.docs_flagged.hidden) || 0;
-      el.hideDocsHint.textContent = hidden
-        ? "Сканы, фото бумаг, квитанции, схемы. Сейчас распознано " + hidden +
-          " фото. Действует на всех."
-        : "Сканы, фото бумаг, квитанции, схемы. Действует на всех.";
+      if (d.docs_threshold !== undefined) {
+        el.docsThr.value = Number(d.docs_threshold).toFixed(2);
+      }
+      renderDocsStat(d.docs_flagged);
     }).catch(function (e) { toast(e.message, "err"); });
+  }
+
+  /* Счётчик распознанного — мелкой строкой под полем порога: это не
+     пояснение, а факт, и он меняется после каждого обучения. */
+  function renderDocsStat(flagged) {
+    var f = flagged || {};
+    var docs = f.docs || 0;
+    var trash = f.trash || 0;
+    el.docsStat.textContent = docs || trash
+      ? "документов " + docs + " · мусора " + trash
+      : "";
+  }
+
+  /* Автосохранение числового поля: 900 мс после последней правки, как в
+     мобилке. Кнопки «Сохранить» рядом с числами больше нет. */
+  function autoSave(input, handler) {
+    var timer = null;
+    input.addEventListener("input", function () {
+      if (timer) { clearTimeout(timer); }
+      timer = setTimeout(function () { timer = null; handler(); }, 900);
+    });
+    input.addEventListener("blur", function () {
+      if (timer) { clearTimeout(timer); timer = null; handler(); }
+    });
   }
 
   /* -------------------------------------------------- полное сканирование */
@@ -254,6 +281,71 @@
     el.scanEveryRow.hidden = d.mode !== "interval";
     el.scanAtRow.hidden = d.mode !== "daily";
     el.scanLast.textContent = scanLastText(d);
+    renderTrashCfg(d.trash);
+  }
+
+  /* ------------------------------------------------ очистка корзины */
+  function trashWhenText(t) {
+    if (!t) { return ""; }
+    if (t.mode === "off") { return "Очистка выключена."; }
+    if (t.mode === "daily") { return "Каждый день в " + t.at + "."; }
+    var m = Math.round(t.every / 60);
+    if (m % 60 === 0) { return "Каждые " + (m / 60) + " ч."; }
+    return "Каждые " + m + " мин.";
+  }
+
+  function stampOf(epoch) {
+    var d = new Date(epoch * 1000);
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    return pad(d.getDate()) + "." + pad(d.getMonth() + 1) + " " +
+           pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  function renderTrashCfg(t) {
+    if (!t) { return; }
+    el.trashMode.value = t.mode;
+    var want = String(t.every || 3600);
+    var has = false;
+    for (var i = 0; i < el.trashEvery.options.length; i++) {
+      if (el.trashEvery.options[i].value === want) { has = true; }
+    }
+    if (!has) {
+      var opt = document.createElement("option");
+      opt.value = want;
+      opt.textContent = "каждые " + Math.round(t.every / 60) + " мин";
+      el.trashEvery.appendChild(opt);
+    }
+    el.trashEvery.value = want;
+    el.trashAt.value = t.at;
+    el.trashDays.value = t.days;
+    el.trashEveryRow.hidden = t.mode !== "interval";
+    el.trashAtRow.hidden = t.mode !== "daily";
+    var st = t.state || {};
+    if (st.running) {
+      el.trashLast.textContent = "Корзина чистится прямо сейчас…";
+    } else if (t.last) {
+      el.trashLast.textContent = "Последняя очистка: " + stampOf(t.last) +
+        (t.last_files ? ", файлов " + t.last_files : "") +
+        (st.last_error ? " · ошибка: " + st.last_error : "");
+    } else {
+      el.trashLast.textContent = "Ещё ни разу не чистили.";
+    }
+  }
+
+  function saveTrashCfg(patch) {
+    var cur = (scanCfg && scanCfg.trash) || {};
+    var t = {
+      mode: patch.mode || cur.mode || "off",
+      every: patch.every || cur.every || 3600,
+      at: patch.at || cur.at || "05:00",
+      days: patch.days || cur.days || 30
+    };
+    post("/api/admin/scan_config", { trash: t, tz: localTz() })
+      .then(function (d) {
+        renderScanCfg(d);
+        savedFlash(trashWhenText(d.trash));
+      })
+      .catch(function (e) { toast(e.message, "err"); loadScanCfg(); });
   }
 
   function saveScanCfg(patch) {
@@ -285,13 +377,60 @@
     });
   });
 
+  el.trashMode.addEventListener("change", function () {
+    saveTrashCfg({ mode: el.trashMode.value });
+  });
+  el.trashEvery.addEventListener("change", function () {
+    saveTrashCfg({ every: parseInt(el.trashEvery.value, 10) });
+  });
+  el.trashAt.addEventListener("change", function () {
+    if (el.trashAt.value) { saveTrashCfg({ at: el.trashAt.value }); }
+  });
+  autoSave(el.trashDays, function () {
+    var v = parseInt(el.trashDays.value, 10);
+    if (!isFinite(v) || v < 1) { return; }
+    saveTrashCfg({ days: v });
+  });
+
+  /* Пояснение по нажатию на «i»: одна всплывашка на страницу, ставим рядом
+     с пиктограммкой. Текст берём из data-i. */
+  (function () {
+    var pop = document.getElementById("infoPop");
+    if (!pop) { return; }
+    document.addEventListener("click", function (e) {
+      var dot = e.target && e.target.closest ? e.target.closest(".infodot") : null;
+      if (dot) {
+        var txt = dot.getAttribute("data-i") || "";
+        if (!pop.hidden && pop.dataset.for === txt) { pop.hidden = true; return; }
+        pop.textContent = txt;
+        pop.dataset.for = txt;
+        pop.hidden = false;
+        var r = dot.getBoundingClientRect();
+        var w = Math.min(320, window.innerWidth - 16);
+        pop.style.width = w + "px";
+        var left = r.right - w;
+        if (left < 8) { left = 8; }
+        if (left + w > window.innerWidth - 8) { left = window.innerWidth - w - 8; }
+        pop.style.left = left + "px";
+        pop.style.top = (r.bottom + window.scrollY + 6) + "px";
+        return;
+      }
+      if (!pop.hidden && (!e.target.closest || !e.target.closest("#infoPop"))) {
+        pop.hidden = true;
+      }
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { pop.hidden = true; }
+    });
+  })();
+
   el.hideDocs.addEventListener("change", function () {
     var on = el.hideDocs.checked;
     el.hideDocs.disabled = true;
     post("/api/admin/settings", { hide_documents: on })
       .then(function (d) {
         el.hideDocs.checked = !!d.hide_documents;
-        toast(d.hide_documents ? "Документы скрыты" : "Документы показываются");
+        savedFlash(d.hide_documents ? "Документы скрыты" : "Документы показываются");
       })
       .catch(function (e) {
         el.hideDocs.checked = !on;
@@ -300,17 +439,28 @@
       .then(function () { el.hideDocs.disabled = false; });
   });
 
-  el.delaySave.addEventListener("click", function () {
+  autoSave(el.delayInput, function () {
     var v = parseInt(el.delayInput.value, 10);
-    if (!isFinite(v)) { toast("Нужно число", "err"); return; }
-    el.delaySave.disabled = true;
+    if (!isFinite(v)) { return; }
+    if (v < (el.delaySaveMin || 300) || v > (el.delaySaveMax || 5000)) { return; }
     post("/api/admin/settings", { search_delay_ms: v })
       .then(function (d) {
         el.delayInput.value = d.search_delay_ms;
-        toast("Задержка: " + d.search_delay_ms + " мс");
+        savedFlash("Задержка: " + d.search_delay_ms + " мс");
       })
-      .catch(function (e) { toast(e.message, "err"); })
-      .then(function () { el.delaySave.disabled = false; });
+      .catch(function (e) { toast(e.message, "err"); });
+  });
+
+  autoSave(el.docsThr, function () {
+    var v = parseFloat(el.docsThr.value);
+    if (!isFinite(v) || v < -1 || v > 1) { return; }
+    post("/api/admin/settings", { docs_threshold: v })
+      .then(function (d) {
+        el.docsThr.value = Number(d.docs_threshold).toFixed(2);
+        renderDocsStat(d.docs_flagged);
+        savedFlash("Порог документов: " + el.docsThr.value);
+      })
+      .catch(function (e) { toast(e.message, "err"); });
   });
 
   el.logout.addEventListener("click", function () {
@@ -604,8 +754,10 @@
         c.name = d.name || "";
         c.aliases = d.aliases || [];
         card.setAttribute("data-name", (c.aliases || []).join(" ") || c.name);
-        nm.value = c.aliases && c.aliases.length ? c.aliases.join(", ") : c.name;
-        orig = nm.value;
+        var fresh = c.aliases && c.aliases.length ? c.aliases.join(", ") : c.name;
+        // не затираем то, что человек успел набрать за время запроса
+        if (nm.value.trim() === val) { nm.value = fresh; }
+        orig = fresh;
         card.classList.toggle("facecard--named", !!c.name);
         stat.textContent = "сохранено";
         // Фильтр «без имени» убирает карточку только когда из неё ушли:
@@ -620,11 +772,16 @@
       });
     }
 
+    // Пока поле в фокусе — не сохраняем вообще: на паузе 900 мс посреди
+    // набора приходил ответ и подменял текст, буквы «исчезали».
     nm.addEventListener("input", function () {
       if (timer) { clearTimeout(timer); timer = null; }
       if (nm.value.trim() === orig.trim()) { stat.textContent = ""; return; }
       stat.textContent = "…";
-      timer = setTimeout(pushName, 900);
+    });
+    nm.addEventListener("blur", function () {
+      if (timer) { clearTimeout(timer); timer = null; }
+      pushName();
     });
     // Enter — не ждать паузы.
     nm.addEventListener("keydown", function (ev) {
@@ -835,17 +992,15 @@
     });
   });
 
-  el.trashThrSave.addEventListener("click", function () {
+  // Порог мусора — значение, а не действие: сохраняется сам, кнопки нет.
+  autoSave(el.trashThreshold, function () {
     var v = parseFloat(el.trashThreshold.value);
-    if (isNaN(v)) { toast("Порог: нужно число", "err"); return; }
-    el.trashThrSave.disabled = true;
+    if (isNaN(v)) { return; }
     post("/api/admin/settings", { doc_threshold: v }).then(function (d) {
-      toast("Порог сохранён: " + d.docs_threshold);
+      savedFlash("Порог мусора: " + Number(d.docs_threshold).toFixed(2));
       loadTrash(true);
     }).catch(function (e) {
       toast("Ошибка: " + e.message, "err");
-    }).then(function () {
-      el.trashThrSave.disabled = false;
     });
   });
 
@@ -909,6 +1064,24 @@
       var b = document.createElement("button");
       b.type = "button";
       b.className = "userrow" + (u.id === state.selected ? " userrow--active" : "");
+      // Мини-фото владельца: сервер ищет в «Людях» человека с тем же именем.
+      // Не нашёл — кружок с первой буквой имени, чтобы строка не прыгала.
+      var ava = document.createElement("span");
+      ava.className = "userrow__ava";
+      if (u.avatar) {
+        var img = document.createElement("img");
+        img.src = u.avatar;
+        img.alt = "";
+        // обложка могла не отдаться — тогда остаётся буква
+        img.addEventListener("error", function () { img.hidden = true; });
+        ava.appendChild(img);
+      }
+      var ini = document.createElement("span");
+      ini.className = "userrow__ini";
+      ini.textContent = (u.first_name || u.username || "?").trim().charAt(0).toUpperCase();
+      ava.appendChild(ini);
+      b.appendChild(ava);
+
       var name = document.createElement("span");
       name.className = "userrow__name";
       name.textContent = u.full_name ? (u.full_name + " · " + u.username)
@@ -933,13 +1106,11 @@
         off.textContent = "выкл";
         b.appendChild(off);
       }
-      if (u.albums_only) {
-        var alb = document.createElement("span");
-        alb.className = "badge";
-        alb.textContent = "альбомы";
-        alb.title = "Видит только выданные ему альбомы";
-        b.appendChild(alb);
-      }
+      var dot = document.createElement("span");
+      dot.className = "userrow__dot" + (u.online ? " userrow__dot--on" : "");
+      dot.title = u.online ? "На связи" : "Не в сети";
+      b.appendChild(dot);
+
       b.addEventListener("click", function () {
         state.faces = false;
         state.trash = false;
