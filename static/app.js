@@ -1335,7 +1335,9 @@
     el.crumbs.textContent = "";
     var root = document.createElement("button");
     root.type = "button";
-    root.textContent = "Все фото";
+    // «Галерея» — имя всего собрания; «Все фото» обещало видео тоже, но
+    // словом «фото» их и исключало.
+    root.textContent = "Галерея";
     root.addEventListener("click", function () {
       state.dir = "";
       state.album = null;
@@ -3561,13 +3563,14 @@
   // Фильтр «что показывать» — воронка в шапке. Раньше это была группа
   // подписанных кнопок, но три слова в узкой шапке теснили поиск.
   var KIND_LABELS = {
-    "": "всё", photo: "только фото", video: "только видео",
+    // Подсказка повторяет название пункта: «Галерея», а не «всё»
+    "": "галерея", photo: "только фото", video: "только видео",
     fav: "избранное", hidden: "скрытые"
   };
 
   function syncKindSeg() {
     if (!el.kindMenu) { return; }
-    var label = KIND_LABELS[state.kind] || "всё";
+    var label = KIND_LABELS[state.kind] || "галерея";
     el.kindBtn.title = "Что показывать: " + label;
     // Воронка подсвечена, когда включён не «всё»: видно, что лента отфильтрована.
     el.kindBtn.classList.toggle("is-filtered", !!state.kind);
@@ -3618,12 +3621,12 @@
         item.hidden = !state.isAdmin;
         continue;
       }
-      // Первый пункт у админа зовётся «Фото и видео», у остальных — «Всё»:
-      // для обычного пользователя это одно и то же (скрытое ему не выдаётся).
+      // Первый пункт у всех зовётся «Галерея»: у админа это «всё, кроме
+      // спрятанного», у обычного человека — всё, что ему видно. Разные слова
+      // для одного состояния путали; значок по-прежнему разный.
       var labelEl = item.querySelector(".menu__item__label");
       if (labelEl && item.getAttribute("data-label-admin")) {
-        labelEl.textContent = state.isAdmin
-          ? item.getAttribute("data-label-admin") : "Всё";
+        labelEl.textContent = item.getAttribute("data-label-admin");
         item.classList.toggle("menu__item--grid", !state.isAdmin);
       }
       item.classList.toggle("menu__item--off", state.isAdmin && !on && code !== "hidden");
