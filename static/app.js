@@ -170,6 +170,8 @@
     total: 0,
     items: [],
     loading: false,
+    // номер поколения запроса ленты: по нему отбрасываем устаревшие ответы
+    gen: 0,
     pendingReset: null,
     timeline: null,
     // Поиск теперь один: сервер сам различает имя человека и описание кадра.
@@ -1608,13 +1610,16 @@
   }
 
   function loadPhotos(reset) {
-    // Раньше быстрый клик по фильтру (год → месяц) молча терялся:
-    // запрос ещё летел, второй клик отбрасывался. Теперь запомним
-    // последнюю просьбу и выполним её сразу после текущего ответа.
-    if (state.loading) {
-      state.pendingReset = state.pendingReset || reset;
+    // «Последний тап побеждает». Смену фильтра не ставим в очередь: раньше тап
+    // во время загрузки молча откладывался, и экран выглядел мёртвым — человек
+    // видел старую подборку, пока не перезагрузит страницу. Теперь новый запрос
+    // стартует сразу, а ответ устаревшего отбрасываем по номеру поколения.
+    // В очередь — только «показать ещё» (reset = false): для него важен offset.
+    if (state.loading && !reset) {
+      state.pendingReset = reset;
       return;
     }
+    var gen = ++state.gen;
     if (reset) {
       state.offset = 0;
       state.items = [];
@@ -1672,6 +1677,8 @@
 
     // иконку порядка больше не прячем: сортировка работает и в поиске
     api(url).then(function (data) {
+      // ответ устаревшего запроса: его фильтры уже не те, что на экране
+      if (gen !== state.gen) { return; }
       state.total = data.total;
       // полоса «похожих» живёт только в этом режиме
       if (el.simbar) { el.simbar.hidden = true; }
@@ -1756,6 +1763,7 @@
       el.more.hidden = state.items.length >= state.total;
       if (reset) { el.grid.scrollIntoView({ block: "nearest" }); }
     }).catch(function (err) {
+      if (gen !== state.gen) { return; }
       state.loading = false;
       var msg = (err && err.message) || "сервер не ответил";
       if (useSem && /50[03]/.test(msg)) {
@@ -1769,6 +1777,8 @@
       el.status.textContent = "Ошибка загрузки: " +
         msg + " — попробуйте ещё раз";
     }).then(function () {
+      // чужой ответ не имеет права снимать флаг загрузки у нового запроса
+      if (gen !== state.gen) { return; }
       state.loading = false;
       if (state.pendingReset !== null) {
         var again = state.pendingReset;
