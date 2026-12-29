@@ -2096,6 +2096,19 @@ body.no-scroll { overflow: hidden; }
   color: #dfe6f2;
 }
 
+/* уже скрыто раньше: файл на месте, из галереи пропал */
+.dupitem--off { opacity: .55; }
+.dupitem__off {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(80, 120, 200, .85);
+  font-size: 10.5px;
+  color: #fff;
+}
+
 /* отмеченное к удалению: рамка + затемнение, видно без наведения */
 .dupitem--sel { border-color: #d9483a; }
 .dupitem--sel::after {

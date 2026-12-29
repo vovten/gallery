@@ -4330,6 +4330,10 @@ class Handler(BaseHTTPRequestHandler):
                 errors.append({"id": pid, "error": payload.get("error")})
         self._json(200, {"ids": done, "count": len(done), "errors": errors,
                          "hidden": bool(want)})
+        if done:
+            # в кэше дублей лежит снимок колонки hidden: после скрытия/возврата
+            # его надо пересчитать, иначе экран покажет старые метки
+            DUP_CACHE["stale"] = True
 
     def _admin_photo_delete(self, user):
         """Удалить фотографию с сервера.
@@ -6387,7 +6391,8 @@ class Handler(BaseHTTPRequestHandler):
         marks = ",".join("?" * len(ids))
         with db() as conn:
             rows = conn.execute(
-                "SELECT id, path, name, size, w, h, kind, COALESCE(taken, mtime) AS ts"
+                "SELECT id, path, name, size, w, h, kind, hidden,"
+                " COALESCE(taken, mtime) AS ts"
                 " FROM photos WHERE id IN (" + marks + ")", ids).fetchall()
         by_id = {r["id"]: r for r in rows}
 
@@ -6410,6 +6415,9 @@ class Handler(BaseHTTPRequestHandler):
                     "w": m["w"],
                     "h": m["h"],
                     "kind": m["kind"],
+                    # скрытые тоже в группе: их нечего удалять повторно,
+                    # но админ должен видеть, что эта копия уже спрятана
+                    "hidden": bool(m["hidden"]),
                     "ts": m["ts"],
                 } for m in members],
             })
@@ -6443,6 +6451,7 @@ class Handler(BaseHTTPRequestHandler):
                 row["items"].append({
                     "id": m["id"], "name": m["name"], "size": m["size"],
                     "w": m["w"], "h": m["h"], "kind": m["kind"],
+                    "hidden": bool(m.get("hidden")),
                     "ts": m["ts"], "thumb": thumb,
                 })
             items.append(row)

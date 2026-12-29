@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Фотографии</title>
-  <link rel="stylesheet" href="/styles.css?v=1.38.0">
+  <link rel="stylesheet" href="/styles.css?v=1.38.1">
 </head>
 <body class="folders-collapsed">
   <header class="topbar">
@@ -481,6 +481,7 @@
       <div class="dups__bar">
         <span class="dups__picked" id="dupsPicked">Ничего не отмечено</span>
         <button class="btn btn--ghost" id="dupsAuto" type="button" title="Отметить лишние файлы во всех группах, а не только на этой странице">Отметить все дубли</button>
+        <button class="btn btn--ghost" id="dupsHide" type="button" disabled title="Спрятать отмеченные: файлы остаются на NAS, но пропадают из галереи">Скрыть отмеченные</button>
         <button class="btn btn--danger" id="dupsDel" type="button" disabled>Удалить отмеченные</button>
       </div>
       <div class="dups__list" id="dupsList"></div>
@@ -548,6 +549,6 @@
     </form>
   </div>
 
-  <script src="/app.js?v=1.38.0"></script>
+  <script src="/app.js?v=1.38.1"></script>
 </body>
 </html>

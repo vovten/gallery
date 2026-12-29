@@ -30,6 +30,7 @@
     dupsList: document.getElementById("dupsList"),
     dupsPicked: document.getElementById("dupsPicked"),
     dupsAuto: document.getElementById("dupsAuto"),
+    dupsHide: document.getElementById("dupsHide"),
     dupsDel: document.getElementById("dupsDel"),
     dupsMore: document.getElementById("dupsMore"),
     sort: document.getElementById("sort"),
@@ -3421,6 +3422,14 @@
     tag.className = "dupitem__tag";
     tag.textContent = fmtSize(it.size);
     b.appendChild(tag);
+    if (it.hidden) {
+      // уже спрятано раньше: файл на месте, из галереи пропал
+      b.className += " dupitem--off";
+      var off = document.createElement("span");
+      off.className = "dupitem__off";
+      off.textContent = "скрыто";
+      b.appendChild(off);
+    }
     b.addEventListener("click", function () {
       if (dupsState.sel[it.id]) { delete dupsState.sel[it.id]; }
       else { dupsState.sel[it.id] = true; }
@@ -3430,7 +3439,7 @@
     return b;
   }
 
-  // перекрасить отметки после «оставить по одному»: узлы уже нарисованы
+  // Перекрасить отметки после «оставить по одному»: узлы уже нарисованы
   function paintDupSel() {
     var nodes = el.dupsList.querySelectorAll(".dupitem");
     for (var i = 0; i < nodes.length; i++) {
@@ -3462,6 +3471,10 @@
       : "Ничего не отмечено";
     el.dupsDel.disabled = n === 0;
     el.dupsDel.textContent = n ? ("Удалить отмеченные (" + n + ")") : "Удалить отмеченные";
+    if (el.dupsHide) {
+      el.dupsHide.disabled = n === 0;
+      el.dupsHide.textContent = n ? ("Скрыть отмеченные (" + n + ")") : "Скрыть отмеченные";
+    }
   }
 
   // Групп тысячи, а на экране — 40: набор для уборки считает сервер по всему
@@ -3541,6 +3554,52 @@
     });
   }
 
+  // Скрыть вместо удаления: файл остаётся на NAS, но пропадает из галереи.
+  // Для дублей это безопаснее — ошибочный клик лечится галочкой «скрытые».
+  function dupsHide() {
+    var ids = [];
+    for (var k in dupsState.sel) {
+      if (dupsState.sel.hasOwnProperty(k)) { ids.push(Number(k)); }
+    }
+    if (!ids.length) { return; }
+    askConfirm({
+      title: "Скрыть отмеченные фото?",
+      text: "Выбрано " + ids.length + " шт. Файлы останутся на NAS и в корзину не поедут — просто пропадут из галереи.",
+      yes: "Скрыть",
+      danger: false,
+      onYes: function () {
+        el.dupsHide.disabled = true;
+        var CHUNK = 200;
+        var done = 0;
+        var bad = 0;
+        var at = 0;
+        function step() {
+          var part = ids.slice(at, at + CHUNK);
+          if (!part.length) {
+            el.dupsSub.textContent = "Скрыто " + done + (bad ? (", ошибок " + bad) : "") +
+              " · обновляю группы";
+            dupsState.sel = {};
+            dupsState.sizes = {};
+            loadDups(true);
+            return;
+          }
+          el.dupsSub.textContent = "Скрываю… " + at + " из " + ids.length;
+          postJson("/api/admin/photos/hide", { ids: part, on: true }).then(function (d) {
+            done += (d.ids || []).length;
+            bad += (d.errors || []).length;
+            at += part.length;
+            step();
+          }).catch(function (e) {
+            el.dupsSub.textContent = "Не получилось скрыть: " + e.message +
+              " (успело " + done + ")";
+            el.dupsHide.disabled = false;
+          });
+        }
+        step();
+      }
+    });
+  }
+
   function openPrefs() {
     if (!el.prefsDlg) { return; }
     (state.searchMode === "button" ? el.prefsButton : el.prefsAuto).checked = true;
@@ -3561,6 +3620,7 @@
     el.dupsMore.addEventListener("click", function () { loadDups(false); });
   }
   if (el.dupsAuto) { el.dupsAuto.addEventListener("click", dupsAutoPick); }
+  if (el.dupsHide) { el.dupsHide.addEventListener("click", dupsHide); }
   if (el.dupsDel) { el.dupsDel.addEventListener("click", dupsDelete); }
   if (el.dupsDlg) {
     el.dupsDlg.addEventListener("click", function (e) {
