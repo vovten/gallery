@@ -324,6 +324,21 @@ def init_db():
                )"""
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_favorites_user ON favorites(user_id, ts DESC)")
+        # Заметки к фото и видео: общие на всю семью, с автором. Отдельная
+        # таблица, а не колонка в photos: строки фото перезаписывает скан,
+        # а заметки должны выжить. Видны всем, кому видно само фото.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS photo_notes (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   photo_id INTEGER NOT NULL,
+                   user_id INTEGER NOT NULL,
+                   text TEXT NOT NULL,
+                   created REAL NOT NULL,
+                   updated REAL
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_photo_notes_photo"
+                     " ON photo_notes(photo_id, created)")
         # Виртуальные альбомы: не папки на диске, а списки фото в базе.
         # owner_id IS NULL — общий альбом (создаёт только админ), иначе личный.
         conn.execute(
@@ -897,7 +912,8 @@ def delete_one(pid):
                          "id": pid}
     with db() as conn:
         conn.execute("DELETE FROM photos WHERE id = ?", (pid,))
-        for table in ("doc_flags", "trash_flags", "doc_label", "album_photos"):
+        for table in ("doc_flags", "trash_flags", "doc_label", "album_photos",
+                      "photo_notes"):
             conn.execute("DELETE FROM %s WHERE photo_id = ?" % table, (pid,))
     drop_caches()
     return 200, {"ok": True, "id": pid, "name": row["name"],
@@ -1450,7 +1466,7 @@ def forget_ids(conn, ids):
         chunk = ids[i:i + 400]
         marks = ",".join("?" * len(chunk))
         for table in ("doc_flags", "trash_flags", "doc_label", "album_photos",
-                      "favorites", "face_member"):
+                      "favorites", "face_member", "photo_notes"):
             try:
                 conn.execute("DELETE FROM %s WHERE photo_id IN (%s)" % (table, marks),
                              chunk)
@@ -3041,6 +3057,8 @@ class Handler(BaseHTTPRequestHandler):
             self._client_log_read(query)
         elif path.startswith("/img/"):
             self._image(path, query, user)
+        elif path == "/api/notes":
+            self._notes_list(user)
         elif path == "/api/share":
             self._share_info(query.get("p", [""])[0], user)
         else:
@@ -3097,6 +3115,8 @@ class Handler(BaseHTTPRequestHandler):
             self._share_create(user)
         elif path == "/api/favorite":
             self._favorite_toggle(user)
+        elif path == "/api/notes":
+            self._notes_save(user)
         elif path == "/api/video/fix":
             self._video_fix_start(user)
         elif path.startswith("/api/upload/"):
@@ -6034,6 +6054,114 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, data, "image/jpeg", cache=False)
             return
         self._send(200, data, "image/jpeg", cache=True)
+
+    # ------------------------------------------------------------------ заметки
+    #
+    # Заметка — короткий текст к конкретному фото или видео («дачные каникулы,
+    # 2019, бабушкин дом»). Заметки общие: архив семейный, и подпись одного
+    # нужна остальным. Автора показываем, иначе непонятно, чья это версия.
+
+    NOTE_MAX = 2000
+
+    def _photo_visible(self, user, pid):
+        """Есть ли у человека право видеть это фото. None — нет."""
+        vis, vparams = access_sql(user)
+        if vis is None:
+            return None
+        with db() as conn:
+            row = conn.execute("SELECT id, kind FROM photos WHERE id = ? AND " + vis,
+                               [pid] + list(vparams)).fetchone()
+        return row
+
+    def _notes_list(self, user):
+        raw = (self.query.get("id", [""])[0] or "").strip()
+        try:
+            pid = int(raw)
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужен id"})
+            return
+        if self._photo_visible(user, pid) is None:
+            self._json(404, {"error": "not found"})
+            return
+        self._json(200, self._notes_out(user, pid))
+
+    def _notes_out(self, user, pid):
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT n.id, n.text, n.created, n.updated, n.user_id,"
+                " u.username, u.full_name, u.first_name"
+                " FROM photo_notes n LEFT JOIN users u ON u.id = n.user_id"
+                " WHERE n.photo_id = ? ORDER BY n.created",
+                (pid,)).fetchall()
+        out = []
+        for r in rows:
+            # Подпись автора: имя, если задано, иначе логин. Логин показываем
+            # как есть — это внутренний архив, скрывать его незачем.
+            author = (r["first_name"] or r["full_name"] or r["username"] or "").strip()
+            mine = r["user_id"] == user["id"]
+            out.append({
+                "id": r["id"], "text": r["text"], "created": r["created"],
+                "updated": r["updated"], "user_id": r["user_id"],
+                "author": author or "—", "mine": mine,
+                "can_delete": mine or bool(user.get("is_admin")),
+            })
+        return {"id": pid, "notes": out, "max": self.NOTE_MAX}
+
+    def _notes_save(self, user):
+        """Создать, изменить или удалить заметку.
+
+        Тело: {"id": фото, "text": "…"} — новая заметка;
+        {"id": фото, "note": N, "text": "…"} — правка своей;
+        {"id": фото, "note": N, "delete": true} — удаление (своей или админ).
+        """
+        data = self._read_json() or {}
+        try:
+            pid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужен id"})
+            return
+        if self._photo_visible(user, pid) is None:
+            self._json(404, {"error": "not found"})
+            return
+        note_id = data.get("note")
+        try:
+            note_id = int(note_id) if note_id not in (None, "", 0) else None
+        except (TypeError, ValueError):
+            note_id = None
+        text = (data.get("text") or "").strip()
+        if len(text) > self.NOTE_MAX:
+            self._json(400, {"error": "заметка длиннее %d символов" % self.NOTE_MAX})
+            return
+        now = time.time()
+        with db() as conn:
+            if note_id is not None:
+                row = conn.execute(
+                    "SELECT id, user_id FROM photo_notes WHERE id = ? AND photo_id = ?",
+                    (note_id, pid)).fetchone()
+                if row is None:
+                    self._json(404, {"error": "заметка не найдена"})
+                    return
+                if row["user_id"] != user["id"] and not user.get("is_admin"):
+                    self._json(403, {"error": "чужая заметка"})
+                    return
+                if data.get("delete"):
+                    conn.execute("DELETE FROM photo_notes WHERE id = ?", (note_id,))
+                elif not text:
+                    self._json(400, {"error": "пустая заметка"})
+                    return
+                else:
+                    conn.execute("UPDATE photo_notes SET text = ?, updated = ?"
+                                 " WHERE id = ?", (text, now, note_id))
+            else:
+                if not text:
+                    self._json(400, {"error": "пустая заметка"})
+                    return
+                cur = conn.execute(
+                    "INSERT INTO photo_notes (photo_id, user_id, text, created)"
+                    " VALUES (?, ?, ?, ?)", (pid, user["id"], text, now))
+                note_id = cur.lastrowid
+            conn.commit()
+        self._json(200, self._notes_out(user, pid))
 
     def _favorite_toggle(self, user):
         """Сердечко: добавить файл в избранное или убрать оттуда.

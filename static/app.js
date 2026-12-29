@@ -53,6 +53,15 @@
     lbPrev: document.getElementById("lbPrev"),
     lbNext: document.getElementById("lbNext"),
     lbShare: document.getElementById("lbShare"),
+    lbNote: document.getElementById("lbNote"),
+    lbNoteCount: document.getElementById("lbNoteCount"),
+    notes: document.getElementById("notes"),
+    notesCard: document.querySelector(".notes__card"),
+    notesClose: document.getElementById("notesClose"),
+    notesList: document.getElementById("notesList"),
+    notesHint: document.getElementById("notesHint"),
+    noteInput: document.getElementById("noteInput"),
+    noteAdd: document.getElementById("noteAdd"),
     lbFav: document.getElementById("lbFav"),
     lbHide: document.getElementById("lbHide"),
     lbHideSlash: document.getElementById("lbHideSlash"),
@@ -1738,6 +1747,9 @@
     // имя пустое — плашка под фото не нужна вовсе
     if (el.lbNamePill) { el.lbNamePill.hidden = !item.name; }
     fillLbMeta(item);
+    // Заметки грузим на каждое открытое фото: отдельный счётчик в ленте стоил
+    // бы лишнего запроса на каждую плитку, а тут их всего один.
+    loadNotes(item.id);
     // каталог файла — отдельной кликабельной строкой (как в мобилке)
     var folder = folderOf(item);
     el.lbFolder.hidden = !folder;
@@ -2457,6 +2469,117 @@
   }
   el.lbPrev.addEventListener("click", function () { step(-1); });
   el.lbNext.addEventListener("click", function () { step(1); });
+  /* ---------------------- заметки к фото и видео ---------------------- */
+  // Заметка — общая подпись к снимку или ролику: «дачные каникулы, 2019».
+  // Видят все, кому видно само фото; свою правит автор, чужую — админ.
+  // Хранится отдельно от строки photos, потому что скан перезаписывает её.
+  var notesFor = null;   // id фото, к которому относятся последние данные
+
+  function setNoteBadge(n) {
+    if (!el.lbNoteCount) { return; }
+    el.lbNoteCount.textContent = n > 99 ? "99+" : String(n);
+    el.lbNoteCount.hidden = !n;
+  }
+
+  function renderNotes(d) {
+    var list = (d && d.notes) || [];
+    setNoteBadge(list.length);
+    el.notesList.textContent = "";
+    if (!list.length) {
+      var empty = document.createElement("div");
+      empty.className = "notes__empty";
+      empty.textContent = "Пока пусто. Напишите первую заметку.";
+      el.notesList.appendChild(empty);
+      return;
+    }
+    list.forEach(function (n) {
+      var item = document.createElement("div");
+      item.className = "notes__item";
+      var who = document.createElement("div");
+      who.className = "notes__who";
+      var meta = document.createElement("span");
+      meta.textContent = (n.author || "") + " · " + fmtWhen(n.created);
+      who.appendChild(meta);
+      if (n.can_delete) {
+        var del = document.createElement("button");
+        del.type = "button";
+        del.className = "notes__del";
+        del.textContent = "✕";
+        del.title = "Удалить заметку";
+        del.addEventListener("click", function () { removeNote(n.id); });
+        who.appendChild(del);
+      }
+      var txt = document.createElement("div");
+      txt.textContent = n.text;
+      item.appendChild(who);
+      item.appendChild(txt);
+      el.notesList.appendChild(item);
+    });
+  }
+
+  function loadNotes(pid) {
+    notesFor = pid;
+    api("/api/notes?id=" + encodeURIComponent(pid)).then(function (d) {
+      // Пока грузили, человек мог уйти на соседнее фото — чужие данные не рисуем.
+      if (notesFor !== pid) { return; }
+      renderNotes(d);
+    }).catch(function () { setNoteBadge(0); });
+  }
+
+  function openNotes() {
+    var item = currentItem();
+    if (!item) { return; }
+    el.notes.hidden = false;
+    el.notesHint.textContent = "";
+    el.noteInput.value = "";
+    loadNotes(item.id);
+    if (el.noteInput && el.noteInput.focus) { el.noteInput.focus(); }
+  }
+
+  function closeNotes() {
+    el.notes.hidden = true;
+    el.noteInput.value = "";
+  }
+
+  function addNote() {
+    var item = currentItem();
+    var text = (el.noteInput.value || "").trim();
+    if (!item) { return; }
+    if (!text) { el.noteInput.focus(); return; }
+    el.noteAdd.disabled = true;
+    el.notesHint.textContent = "Сохраняю…";
+    postJson("/api/notes", { id: item.id, text: text }).then(function (d) {
+      el.notesHint.textContent = "";
+      el.noteInput.value = "";
+      renderNotes(d);
+    }).catch(function (e) {
+      el.notesHint.textContent = "Не сохранилось: " + (e && e.message ? e.message : "ошибка");
+    }).then(function () { el.noteAdd.disabled = false; });
+  }
+
+  function removeNote(noteId) {
+    var item = currentItem();
+    if (!item) { return; }
+    postJson("/api/notes", { id: item.id, note: noteId, delete: true }).then(function (d) {
+      renderNotes(d);
+    }).catch(function () { el.notesHint.textContent = "Не удалилось"; });
+  }
+
+  if (el.lbNote) { el.lbNote.addEventListener("click", openNotes); }
+  if (el.notesClose) { el.notesClose.addEventListener("click", closeNotes); }
+  if (el.noteAdd) { el.noteAdd.addEventListener("click", addNote); }
+  if (el.notes) {
+    el.notes.addEventListener("click", function (e) {
+      if (e.target === el.notes) { closeNotes(); }
+    });
+  }
+  if (el.noteInput) {
+    el.noteInput.addEventListener("keydown", function (e) {
+      // Enter отправляет, Shift+Enter — перенос строки: как в мессенджерах.
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); addNote(); }
+    });
+  }
+
   el.lbShare.addEventListener("click", openShare);
   if (el.lbFav) { el.lbFav.addEventListener("click", toggleFav); }
   if (el.lbHide) { el.lbHide.addEventListener("click", toggleHide); }
@@ -2497,6 +2620,12 @@
       if (e.key === "Escape") { closeConfirm(); }
       return;
     }
+    if (el.notes && !el.notes.hidden) {
+      // Пока открыта карточка заметок, клавиши ленты не работают: Enter и
+      // стрелки нужны полю ввода, иначе набор текста листал бы фотографии.
+      if (e.key === "Escape") { closeNotes(); }
+      return;
+    }
     if (!el.share.hidden) {
       if (e.key === "Escape") { closeShare(); }
       return;
@@ -2527,6 +2656,7 @@
     if (e.key === "ArrowRight") { step(1); }
     if (e.key === "s" || e.key === "S" || e.key === "ы" || e.key === "Ы") { openShare(); }
     if (e.key === "f" || e.key === "F" || e.key === "а" || e.key === "А") { toggleFav(); }
+    if (e.key === "n" || e.key === "N" || e.key === "т" || e.key === "Т") { openNotes(); }
   });
 
   /* ------------------------------------------------------------ hash sync */

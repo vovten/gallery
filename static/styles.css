@@ -628,6 +628,25 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 
 .gridactions { display: flex; justify-content: center; padding: 24px 0 0; }
 
+/* Счётчик заметок на кнопке: без него непонятно, есть ли там что читать. */
+.lb__badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #8fb6ff;
+  color: #0b0d12;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
 /* -------------------------------------------------------------- lightbox */
 .lightbox {
   position: fixed;
@@ -711,6 +730,7 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 }
 
 .lb__icon {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -830,6 +850,108 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 }
 
 /* ---------------------------------------------------------------- share --- */
+/* Заметки к фото: своя карточка, поверх лайтбокса и под окном «Поделиться». */
+.notes {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, .72);
+  z-index: 125;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  box-sizing: border-box;
+}
+.notes[hidden] { display: none; }
+.notes__card {
+  position: relative;
+  width: 100%;
+  max-width: 430px;
+  max-height: calc(100vh - 36px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #171b25;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 14px;
+  padding: 18px;
+  box-sizing: border-box;
+  color: #e7ecf5;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .7);
+}
+.notes__close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .08);
+  color: #cfd6e4;
+  font-size: 14px;
+  cursor: pointer;
+}
+.notes__title { font-size: 15px; font-weight: 600; padding-right: 34px; }
+.notes__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 46vh;
+  min-height: 28px;
+}
+.notes__item {
+  background: rgba(255, 255, 255, .05);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.35;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+.notes__who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 3px;
+  font-size: 11px;
+  color: #93a0b8;
+}
+.notes__del {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  color: #93a0b8;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.notes__del:hover { color: #ff8a8a; }
+.notes__empty { font-size: 12px; color: #93a0b8; }
+.notes__input {
+  width: 100%;
+  resize: vertical;
+  min-height: 46px;
+  max-height: 140px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid #262b36;
+  background: #1a1d25;
+  color: #e7ecf5;
+  font: inherit;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+.notes__foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.notes__hint { font-size: 11px; color: #93a0b8; }
+
 .share {
   position: fixed;
   inset: 0;
