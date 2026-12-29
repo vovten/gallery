@@ -6160,10 +6160,13 @@ class Handler(BaseHTTPRequestHandler):
         media = ("<video src=\"%s\" controls playsinline preload=\"metadata\""
                  " poster=\"/share/%s/poster\"></video>" % (img, html_mod.escape(row["token"]))
                  if is_vid else "<img src=\"%s\" alt=\"%s\">" % (img, name))
-        css_media = ("video{max-width:100%%;max-height:calc(100vh - 130px);"
+        # Проценты одиночные: эта строка подставляется как значение, а не как
+        # шаблон, и «100%%» доезжало до браузера буквально — картинка теряла
+        # ограничение по высоте и разъезжалась на весь экран.
+        css_media = ("video{max-width:100%;max-height:calc(100vh - 130px);"
                      "border-radius:8px;box-shadow:0 20px 60px rgba(0,0,0,.6)}"
                      if is_vid else
-                     "img{max-width:100%%;max-height:calc(100vh - 130px);object-fit:contain;"
+                     "img{max-width:100%;max-height:calc(100vh - 130px);object-fit:contain;"
                      "border-radius:8px;box-shadow:0 20px 60px rgba(0,0,0,.6)}")
         page = """<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8">
@@ -6189,8 +6192,23 @@ class Handler(BaseHTTPRequestHandler):
 <div class="cap">%(name)s</div>
 <div class="row">
   <a class="btn" href="/share/%(token)s/download">Скачать</a>
-  <a class="ghost" href="/login">Открыть галерею</a>
+  <a class="ghost" id="openApp" href="/login">Открыть галерею</a>
 </div>
+<script>
+// «Открыть галерею» на Android сначала пробует приложение: intent://
+// понимает Chrome и большинство андроид-браузеров, а browser_fallback_url
+// вернёт на веб, если приложения нет. На остальных платформах — обычная ссылка.
+document.getElementById('openApp').addEventListener('click', function (e) {
+  if (!/android/i.test(navigator.userAgent)) { return; }
+  e.preventDefault();
+  var fallback = location.origin + '/login';
+  var intent = 'intent://open#Intent;scheme=gallerymobile;package=ru.volk.gallerymobile'
+    + ';S.browser_fallback_url=' + encodeURIComponent(fallback) + ';end';
+  var timer = setTimeout(function () { location.href = fallback; }, 1200);
+  document.addEventListener('visibilitychange', function () { clearTimeout(timer); });
+  location.href = intent;
+});
+</script>
 </body></html>""" % {"title": title, "name": name, "img": img, "media": media,
                 "css_media": css_media, "token": html_mod.escape(row["token"])}
         self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
