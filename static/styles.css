@@ -1879,3 +1879,100 @@ body.no-scroll { overflow: hidden; }
 /* display:flex перебивает [hidden] — правило нужно с !important */
 .lb__namepill[hidden] { display: none !important; }
 
+
+/* Гостевая ссылка в настройках альбома: блок живёт ниже галочки «Доступен
+   всем» и не должен с ней сливаться — отдельная линия сверху. */
+.guestlink {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.guestlink__head {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+.guestlink__note {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.guestlink__form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.guestlink__days,
+.guestlink__pwd {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: #1a1d25;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.guestlink__days { flex: 0 0 auto; }
+.guestlink__pwd { flex: 1 1 140px; min-width: 0; }
+.guestlink__up {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.guestlink__make {
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+.guestlink__list { margin-top: 10px; }
+.guestlink__none {
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 6px 0;
+}
+.guestlink__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.guestlink__row:first-child { border-top: 0; }
+.guestlink__main { flex: 1 1 auto; min-width: 0; }
+.guestlink__url {
+  font-size: 12.5px;
+  color: #8fb4ff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guestlink__meta {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guestlink__act {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #1a1d25;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.guestlink__act:hover { background: #222734; }
+.guestlink__act--del { color: #ff9a9a; }
+.guestlink__act:disabled { opacity: .5; cursor: default; }

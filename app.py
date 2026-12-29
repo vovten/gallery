@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import auth
 import uploads
-from urllib.parse import parse_qs, quote as urlquote, urlparse
+from urllib.parse import parse_qs, quote as urlquote, unquote, urlparse
 
 try:
     from PIL import Image, ImageFile, ImageOps
@@ -58,6 +58,10 @@ TRASH_DIR = os.environ.get("PHOTO_TRASH", "/data/trash")
 APP_DIR = os.environ.get("APP_DIR", "/data/mobile")
 APP_APK = "gallery-mobile.apk"
 APP_META = "gallery-mobile.json"
+# Гостевая ссылка на альбом: предел одного файла и папка для недопринятых
+# кусков. Куски лежат на томе /data — там же, где сама база.
+GUEST_MAX_FILE = int(os.environ.get("GUEST_MAX_FILE", str(1024 * 1024 * 1024)))
+GUEST_TMP = os.environ.get("GUEST_TMP", "/data/guest_tmp")
 
 # --- семантический поиск -----------------------------------------------------
 # Отдельный сервис на хосте считает текстовый вектор (SigLIP 2). Здесь его
@@ -372,6 +376,23 @@ def init_db():
                    PRIMARY KEY (album_id, user_id)
                )"""
         )
+        # Гостевые ссылки на альбом: /g/<токен> без входа. Пароль (если задан)
+        # лежит хешем, expires = NULL — бессрочно, can_upload — можно ли досылать.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS album_links (
+                   token TEXT PRIMARY KEY,
+                   album_id INTEGER NOT NULL,
+                   created REAL NOT NULL,
+                   expires REAL,
+                   password TEXT,
+                   can_upload INTEGER NOT NULL DEFAULT 1,
+                   created_by INTEGER,
+                   views INTEGER NOT NULL DEFAULT 0,
+                   uploads INTEGER NOT NULL DEFAULT 0
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_album_links_album"
+                     " ON album_links(album_id)")
         # Кластеры лиц. Считаются офлайн на хосте (InsightFace + greedy centroid),
         # сюда импортируются. Имя кластера задаёт админ, оно же — метка человека.
         conn.execute(
@@ -2713,6 +2734,267 @@ def dir_size(path):
     return total
 
 
+GUEST_PAGE = """<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>{{TITLE}} — общий альбом</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #0b0d12; color: #e7ecf5;
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased; padding-bottom: env(safe-area-inset-bottom);
+  }
+  header {
+    position: sticky; top: 0; z-index: 5; display: flex; align-items: center;
+    gap: 10px; padding: 12px 14px calc(12px + env(safe-area-inset-top));
+    background: rgba(11,13,18,.92); backdrop-filter: blur(8px);
+    border-bottom: 1px solid #1d2230;
+  }
+  h1 { font-size: 16px; font-weight: 600; margin: 0; flex: 1; min-width: 0;
+       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cnt { color: #8a93a6; font-size: 13px; white-space: nowrap; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 7px; border: 0;
+    background: #2c6ef2; color: #fff; font: inherit; font-weight: 600;
+    padding: 9px 14px; border-radius: 10px; cursor: pointer;
+  }
+  .btn:active { transform: scale(.98); }
+  .btn:disabled { opacity: .55; }
+  .btn--ghost { background: #1a1f2b; color: #cfd6e6; font-weight: 500; }
+  main { padding: 10px 12px 40px; }
+  .grid {
+    display: grid; gap: 4px; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+  }
+  .cell {
+    position: relative; padding-top: 100%; border-radius: 8px; overflow: hidden;
+    background: #141924; cursor: pointer;
+  }
+  .cell img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cell .play {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 26px; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.7); pointer-events: none;
+  }
+  .hint { color: #8a93a6; text-align: center; padding: 30px 10px; }
+  .lock { max-width: 340px; margin: 60px auto; padding: 0 16px; text-align: center; }
+  .lock h2 { font-size: 17px; margin: 0 0 8px; }
+  .lock p { color: #8a93a6; margin: 0 0 16px; }
+  input[type=password] {
+    width: 100%; padding: 11px 13px; border-radius: 10px; border: 1px solid #2a3244;
+    background: #11151f; color: inherit; font: inherit; margin-bottom: 10px;
+  }
+  .err { color: #ff8d8d; font-size: 13px; min-height: 18px; margin-top: 8px; }
+  #prog { margin: 0 0 10px; font-size: 13px; color: #9fb0cc; min-height: 18px; }
+  .bar { height: 4px; background: #1b2130; border-radius: 3px; overflow: hidden; margin-top: 6px; }
+  .bar > i { display: block; height: 100%; width: 0; background: #2c6ef2; transition: width .15s; }
+  #log { font-size: 12.5px; color: #8a93a6; margin-top: 6px; }
+  #log div { padding: 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #log .bad { color: #ff8d8d; }
+  #view {
+    position: fixed; inset: 0; z-index: 20; display: none; background: #05070b;
+    align-items: center; justify-content: center;
+  }
+  #view.on { display: flex; }
+  #view img, #view video { max-width: 100%; max-height: 100%; }
+  #view .close {
+    position: absolute; top: calc(10px + env(safe-area-inset-top)); right: 12px;
+    width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(255,255,255,.14);
+    color: #fff; font-size: 20px; line-height: 1; cursor: pointer;
+  }
+  .foot { color: #5f687a; font-size: 12px; text-align: center; margin-top: 22px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{TITLE}}</h1>
+  <span class="cnt" id="cnt">{{COUNT}}</span>
+  <button class="btn" id="add" style="display:none">Загрузить</button>
+</header>
+<main>
+  <div id="lock" class="lock" style="display:none">
+    <h2>Альбом под паролем</h2>
+    <p>Введите пароль, который прислали вместе со ссылкой.</p>
+    <input type="password" id="pwd" autocomplete="current-password" placeholder="Пароль">
+    <button class="btn" id="unlock" style="width:100%">Открыть</button>
+    <div class="err" id="lockerr"></div>
+  </div>
+  <div id="prog"></div>
+  <div class="bar" id="bar" style="display:none"><i></i></div>
+  <div id="log"></div>
+  <div class="grid" id="grid"></div>
+  <div class="hint" id="empty" style="display:none">Пока пусто</div>
+  <div class="foot">Общий альбом галереи</div>
+</main>
+<div id="view"><button class="close" id="vclose">✕</button><div id="vinner"></div></div>
+<input type="file" id="file" accept="image/*,video/*" multiple style="display:none">
+<script>
+(function () {
+  var TOKEN = "{{TOKEN}}";
+  var CAN_UPLOAD = "{{UPLOAD}}" === "1";
+  var LOCKED = "{{LOCK}}" === "1";
+  var base = "/g/" + TOKEN;
+  var grid = document.getElementById("grid");
+  var cnt = document.getElementById("cnt");
+  var empty = document.getElementById("empty");
+  var prog = document.getElementById("prog");
+  var bar = document.getElementById("bar");
+  var log = document.getElementById("log");
+  var addBtn = document.getElementById("add");
+  var fileInput = document.getElementById("file");
+  var view = document.getElementById("view");
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function say(text, bad) {
+    var d = el("div", bad ? "bad" : "", text);
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function tile(p) {
+    var cell = el("div", "cell");
+    var img = el("img");
+    img.loading = "lazy";
+    img.src = p.kind === "video" ? (p.poster || p.thumb) : p.thumb;
+    img.alt = p.name || "";
+    cell.appendChild(img);
+    if (p.kind === "video") cell.appendChild(el("div", "play", "▶"));
+    cell.addEventListener("click", function () { open(p); });
+    return cell;
+  }
+
+  function open(p) {
+    var inner = document.getElementById("vinner");
+    inner.textContent = "";
+    if (p.kind === "video") {
+      var v = document.createElement("video");
+      v.src = p.full; v.controls = true; v.autoplay = true;
+      v.setAttribute("playsinline", "");
+      if (p.poster) v.poster = p.poster;
+      inner.appendChild(v);
+    } else {
+      var i = el("img");
+      i.src = p.full;
+      inner.appendChild(i);
+    }
+    view.className = "on";
+  }
+  document.getElementById("vclose").addEventListener("click", function () {
+    view.className = "";
+    document.getElementById("vinner").textContent = "";
+  });
+
+  function render(items) {
+    grid.textContent = "";
+    for (var i = 0; i < items.length; i++) grid.appendChild(tile(items[i]));
+    empty.style.display = items.length ? "none" : "";
+  }
+
+  function patchCount(n) {
+    cnt.textContent = n ? String(n) : "";
+  }
+
+  function load() {
+    return fetch("/api/guest/" + encodeURIComponent(TOKEN) + "/list?limit=200", { credentials: "same-origin" })
+      .then(function (r) { return r.json().then(function (d) { return { s: r.status, d: d }; }); })
+      .then(function (o) {
+        if (o.s === 401 && o.d && o.d.lock) { showLock(); return; }
+        if (o.s !== 200) { say(o.d && o.d.error ? o.d.error : ("ошибка " + o.s), true); return; }
+        patchCount(o.d.total);
+        render(o.d.items || []);
+        if (o.d.upload && CAN_UPLOAD) addBtn.style.display = "";
+      })
+      .catch(function () { say("нет связи с сервером", true); });
+  }
+
+  function showLock() {
+    document.getElementById("lock").style.display = "";
+  }
+
+  document.getElementById("unlock").addEventListener("click", function () {
+    var pwd = document.getElementById("pwd").value;
+    var err = document.getElementById("lockerr");
+    err.textContent = "";
+    fetch("/api/guest/" + encodeURIComponent(TOKEN) + "/unlock", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: pwd })
+    }).then(function (r) { return r.json().then(function (d) { return { s: r.status, d: d }; }); })
+      .then(function (o) {
+        if (o.s === 200) { document.getElementById("lock").style.display = "none"; load(); }
+        else err.textContent = (o.d && o.d.error) || "не пустило";
+      })
+      .catch(function () { err.textContent = "нет связи"; });
+  });
+
+  addBtn.addEventListener("click", function () { fileInput.click(); });
+  fileInput.addEventListener("change", function () {
+    var files = Array.prototype.slice.call(fileInput.files || []);
+    fileInput.value = "";
+    if (files.length) run(files);
+  });
+
+  function send(file) {
+    return new Promise(function (res, rej) {
+      var x = new XMLHttpRequest();
+      x.open("POST", "/api/guest/" + encodeURIComponent(TOKEN) + "/upload");
+      x.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+      x.setRequestHeader("Content-Type", "application/octet-stream");
+      x.upload.onprogress = function (e) {
+        if (e.lengthComputable) bar.firstChild.style.width = (e.loaded / e.total * 100) + "%";
+      };
+      x.onload = function () {
+        var d = null;
+        try { d = JSON.parse(x.responseText); } catch (e) {}
+        if (x.status >= 200 && x.status < 300) res(d || {});
+        else rej(new Error((d && d.error) || ("HTTP " + x.status)));
+      };
+      x.onerror = function () { rej(new Error("нет связи")); };
+      x.send(file);
+    });
+  }
+
+  function run(files) {
+    addBtn.disabled = true;
+    bar.style.display = "";
+    var i = 0, ok = 0, bad = 0;
+    function next() {
+      if (i >= files.length) {
+        bar.style.display = "none";
+        prog.textContent = "Готово: " + ok + (bad ? ", с ошибкой " + bad : "");
+        addBtn.disabled = false;
+        load();
+        return;
+      }
+      var f = files[i++];
+      prog.textContent = "Загружаю " + i + " из " + files.length + ": " + f.name;
+      bar.firstChild.style.width = "0";
+      send(f).then(function () {
+        ok++; say("✓ " + f.name);
+        next();
+      }).catch(function (e) {
+        bad++; say("✕ " + f.name + " — " + e.message, true);
+        next();
+      });
+    }
+    next();
+  }
+
+  if (LOCKED) showLock(); else load();
+})();
+</script>
+</body>
+</html>
+"""
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Gallery/1.0"
     protocol_version = "HTTP/1.1"
@@ -2949,6 +3231,32 @@ class Handler(BaseHTTPRequestHandler):
             self._static_file("login.html", "text/html; charset=utf-8")
             return
         # Публичная страница расшаренного фото — без входа, только по токену.
+        if path.startswith("/g/"):
+            # Гостевая ссылка на альбом: страница и картинки без входа.
+            rest = path[len("/g/"):]
+            token, _, sub = rest.partition("/")
+            token = unquote(token)
+            if not sub:
+                self._guest_page(token)
+            elif sub.startswith("t/"):
+                self._guest_image(token, sub[2:], False)
+            elif sub.startswith("f/"):
+                self._guest_image(token, sub[2:], True)
+            elif sub.startswith("p/"):
+                self._guest_poster(token, sub[2:])
+            else:
+                self._json(404, {"error": "not found"})
+            return
+        # Список фотографий по гостевой ссылке — тоже без входа.
+        if path.startswith("/api/guest/"):
+            rest = path[len("/api/guest/"):]
+            token, _, tail = rest.partition("/")
+            token = unquote(token)
+            if tail == "list":
+                self._guest_list(token, parse_qs(parsed.query))
+            else:
+                self._json(404, {"error": "not found"})
+            return
         if path.startswith("/share/"):
             rest = path[len("/share/"):].strip("/")
             token, _, sub = rest.partition("/")
@@ -3059,6 +3367,8 @@ class Handler(BaseHTTPRequestHandler):
             # один маршрут для любого запроса: сервер сам решает, это имя
             # человека или описание кадра. Ручной режим больше не нужен.
             self._json(200, self._adaptive_search(query, user))
+        elif path == "/api/admin/album/link":
+            self._guest_link_list(user, query)
         elif path == "/api/admin/settings":
             if not self._admin_guard(user):
                 return
@@ -3133,6 +3443,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
+            return
+
+        if path.startswith("/api/guest/"):
+            # Гость: загрузка и разблокировка по паролю. Сессии у него нет,
+            # поэтому маршрут стоит до проверки входа.
+            rest = path[len("/api/guest/"):]
+            token, _, tail = rest.partition("/")
+            token = unquote(token)
+            if tail == "upload":
+                self._guest_upload(token)
+            elif tail == "unlock":
+                self._guest_unlock(token)
+            else:
+                self._json(404, {"error": "not found"})
             return
 
         user = self._current_user()
@@ -3225,6 +3549,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._media_guard(user, "delete"):
                 return
             self._admin_photos_delete(user)
+        elif path == "/api/admin/album/link":
+            self._guest_link_create(user)
+        elif path == "/api/admin/album/link/revoke":
+            self._guest_link_revoke(user)
         elif path == "/api/valbums/create":
             self._valbums_create(user)
         elif path == "/api/valbums/add":
@@ -6495,6 +6823,509 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"shares": [{"token": r["token"], "url": self._abs("/share/" + r["token"]),
                                      "created": r["created"], "expires": r["expires"],
                                      "views": r["views"]} for r in rows]})
+
+    # ---- гостевые ссылки на альбом ----------------------------------------
+    # Замысел: админ (или владелец альбома) делает ссылку вида /g/<токен>.
+    # Человек без учётной записи открывает её, смотрит альбом и может дослать
+    # свои снимки — они падают в папку «Гости» владельца и сразу в альбом.
+    # Токен — единственный ключ: отозвали строку в базе, ссылка мертва.
+
+    def _guest_new_token(self):
+        """Токен ссылки: 22 символа без «-» и «_», чтобы жил в адресе как есть."""
+        return secrets.token_urlsafe(24).replace("-", "").replace("_", "")[:22]
+
+    def _guest_link_out(self, row):
+        base = self._abs("/g/" + row["token"])
+        return {
+            "token": row["token"],
+            "album_id": row["album_id"],
+            "album": row["album_title"] if "album_title" in row.keys() else "",
+            "url": base,
+            "created": row["created"],
+            "expires": row["expires"],
+            "upload": bool(row["can_upload"]),
+            "password": bool(row["password"]),
+            "views": row["views"],
+            "uploads": row["uploads"],
+        }
+
+    def _guest_lookup(self, token):
+        """Строка ссылки или None: нет, отозвана, просрочена."""
+        token = (token or "").strip()
+        if not token or len(token) > 64:
+            return None
+        with db() as conn:
+            row = conn.execute(
+                "SELECT l.*, a.title AS album_title FROM album_links l"
+                " JOIN albums a ON a.id = l.album_id"
+                " WHERE l.token = ?", (token,)).fetchone()
+        if row is None:
+            return None
+        if row["expires"] and float(row["expires"]) < time.time():
+            return None
+        return row
+
+    def _guest_cookie_val(self, row):
+        """Значение куки «пароль введён»: зависит от токена и хеша пароля.
+
+        Отдельного секрета не нужно: хеш пароля и так никому не известен,
+        а при смене пароля старая кука сама перестаёт подходить.
+        """
+        raw = (row["token"] + "|" + (row["password"] or "")).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()[:40]
+
+    def _guest_allowed(self, row):
+        """Пускать ли к содержимому: без пароля — всегда, с паролем — по куке."""
+        if not row["password"]:
+            return True
+        return secrets.compare_digest(self._cookie("gal_guest") or "",
+                                      self._guest_cookie_val(row))
+
+    def _guest_can_edit_album(self, user, album_id):
+        """Право делать ссылку: админ или владелец альбома."""
+        with db() as conn:
+            row = conn.execute("SELECT owner_id FROM albums WHERE id = ?",
+                               (album_id,)).fetchone()
+        if row is None:
+            return None
+        if user["is_admin"] or (row["owner_id"] is not None and
+                                int(row["owner_id"]) == int(user["id"])):
+            return row
+        return False
+
+    def _guest_link_create(self, user):
+        """POST /api/admin/album/link — новая ссылка на альбом."""
+        data = self._read_json() or {}
+        try:
+            album_id = int(data.get("album_id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужен album_id"})
+            return
+        own = self._guest_can_edit_album(user, album_id)
+        if own is None:
+            self._json(404, {"error": "альбом не найден"})
+            return
+        if own is False:
+            self._json(403, {"error": "это не ваш альбом"})
+            return
+        days = data.get("days")
+        expires = None
+        if days is not None and str(days).strip() != "":
+            try:
+                days = int(days)
+            except (TypeError, ValueError):
+                self._json(400, {"error": "срок — целое число дней"})
+                return
+            if days < 0 or days > 3650:
+                self._json(400, {"error": "срок от 0 до 3650 дней"})
+                return
+            if days > 0:
+                expires = time.time() + days * 86400
+        pwd = data.get("password")
+        pwd = str(pwd).strip() if pwd is not None else ""
+        hashed = auth.hash_password(pwd) if pwd else None
+        can_upload = 1 if data.get("upload") in (None, True, 1, "1", "true") else 0
+        token = self._guest_new_token()
+        with db() as conn:
+            conn.execute(
+                "INSERT INTO album_links (token, album_id, created, expires, password,"
+                " can_upload, created_by) VALUES (?,?,?,?,?,?,?)",
+                (token, album_id, time.time(), expires, hashed, can_upload,
+                 int(user["id"])))
+            conn.commit()
+            row = conn.execute(
+                "SELECT l.*, a.title AS album_title FROM album_links l"
+                " JOIN albums a ON a.id = l.album_id WHERE l.token = ?",
+                (token,)).fetchone()
+        out = self._guest_link_out(row)
+        out["ok"] = True
+        self._json(200, out)
+
+    def _guest_link_list(self, user, query):
+        """GET /api/admin/album/link?album_id=N — ссылки одного альбома."""
+        try:
+            album_id = int((query.get("album_id", ["0"])[0] or "0"))
+        except ValueError:
+            album_id = 0
+        if not album_id:
+            self._json(400, {"error": "нужен album_id"})
+            return
+        own = self._guest_can_edit_album(user, album_id)
+        if own is None:
+            self._json(404, {"error": "альбом не найден"})
+            return
+        if own is False:
+            self._json(403, {"error": "это не ваш альбом"})
+            return
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT l.*, a.title AS album_title FROM album_links l"
+                " JOIN albums a ON a.id = l.album_id"
+                " WHERE l.album_id = ? ORDER BY l.created DESC",
+                (album_id,)).fetchall()
+        items = [self._guest_link_out(r) for r in rows]
+        self._json(200, {"ok": True, "album_id": album_id, "items": items,
+                         "links": items})
+
+    def _guest_link_revoke(self, user):
+        """POST /api/admin/album/link/revoke — ссылка перестаёт работать."""
+        data = self._read_json() or {}
+        token = str(data.get("token") or "").strip()
+        if not token:
+            self._json(400, {"error": "нужен token"})
+            return
+        with db() as conn:
+            row = conn.execute("SELECT album_id FROM album_links WHERE token = ?",
+                               (token,)).fetchone()
+            if row is None:
+                self._json(404, {"error": "ссылка не найдена"})
+                return
+            own = self._guest_can_edit_album(user, int(row["album_id"]))
+            if own is False:
+                self._json(403, {"error": "это не ваш альбом"})
+                return
+            conn.execute("DELETE FROM album_links WHERE token = ?", (token,))
+            conn.commit()
+        self._json(200, {"ok": True, "token": token})
+
+    def _guest_photos(self, album_id, limit, offset):
+        with db() as conn:
+            total = conn.execute(
+                "SELECT COUNT(*) FROM album_photos WHERE album_id = ?",
+                (album_id,)).fetchone()[0]
+            rows = conn.execute(
+                "SELECT p.* FROM album_photos ap JOIN photos p ON p.id = ap.photo_id"
+                " WHERE ap.album_id = ?"
+                " ORDER BY COALESCE(p.taken, p.mtime) DESC LIMIT ? OFFSET ?",
+                (album_id, limit, offset)).fetchall()
+        return total, rows
+
+    def _guest_item(self, token, row):
+        pid = int(row["id"])
+        kind = row["kind"] if "kind" in row.keys() else "photo"
+        item = {
+            "id": pid,
+            "name": row["name"],
+            "kind": kind or "photo",
+            "ts": row["ts"] if "ts" in row.keys() else None,
+            "thumb": "/g/%s/t/%d" % (token, pid),
+            "full": "/g/%s/f/%d" % (token, pid),
+            "date": self._iso(row["taken"] if "taken" in row.keys() else None),
+        }
+        if (kind or "photo") == "video":
+            item["poster"] = "/g/%s/p/%d" % (token, pid)
+        return item
+
+    def _guest_json_lock(self, token):
+        """Ответ «нужен пароль» — страница покажет форму."""
+        self._json(401, {"error": "нужен пароль", "lock": True, "token": token})
+
+    def _guest_list(self, token, query):
+        """GET /api/guest/<токен>/list — фотографии альбома без входа."""
+        row = self._guest_lookup(token)
+        if row is None:
+            self._json(404, {"error": "ссылка недействительна"})
+            return
+        if not self._guest_allowed(row):
+            self._guest_json_lock(token)
+            return
+        try:
+            limit = int((query.get("limit", ["120"])[0] or "120"))
+        except ValueError:
+            limit = 120
+        limit = max(1, min(limit, 200))
+        try:
+            offset = int((query.get("offset", ["0"])[0] or "0"))
+        except ValueError:
+            offset = 0
+        offset = max(0, offset)
+        total, rows = self._guest_photos(int(row["album_id"]), limit, offset)
+        items = [self._guest_item(token, r) for r in rows]
+        self._json(200, {
+            "ok": True,
+            "album": {"id": row["album_id"], "title": row["album_title"]},
+            "total": total, "limit": limit, "offset": offset,
+            "items": items, "photos": items,
+            "upload": bool(row["can_upload"]),
+        })
+
+    def _guest_unlock(self, token):
+        """POST /api/guest/<токен>/unlock — проверка пароля ссылки."""
+        row = self._guest_lookup(token)
+        if row is None:
+            self._json(404, {"error": "ссылка недействительна"})
+            return
+        data = self._read_json() or {}
+        pwd = str(data.get("password") or "")
+        if row["password"] and not auth.verify_password(pwd, row["password"]):
+            self._json(403, {"error": "неверный пароль"})
+            return
+        val = self._guest_cookie_val(row)
+        body = json.dumps({"ok": True}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Set-Cookie",
+                         "gal_guest=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=%d"
+                         % (val, 30 * 86400))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _guest_photo_for(self, token, pid):
+        """(ссылка, фото) с проверкой, что фото действительно в этом альбоме."""
+        row = self._guest_lookup(token)
+        if row is None:
+            return None, None
+        if not self._guest_allowed(row):
+            return row, None
+        try:
+            pid = int(pid)
+        except (TypeError, ValueError):
+            return row, None
+        with db() as conn:
+            photo = conn.execute(
+                "SELECT p.* FROM album_photos ap JOIN photos p ON p.id = ap.photo_id"
+                " WHERE ap.album_id = ? AND p.id = ?",
+                (int(row["album_id"]), pid)).fetchone()
+        return row, photo
+
+    def _guest_image(self, token, pid, full=False):
+        """Картинка для гостевой страницы: превью или полный кадр."""
+        row, photo = self._guest_photo_for(token, pid)
+        if row is None:
+            self._json(404, {"error": "ссылка недействительна"})
+            return
+        if photo is None:
+            self._json(403 if not self._guest_allowed(row) else 404,
+                       {"error": "нет доступа"})
+            return
+        real = photo["path"]
+        if not os.path.isfile(real):
+            self._json(404, {"error": "not found"})
+            return
+        if is_video(real):
+            if full:
+                # Видео отдаём целиком: браузер сам играет его потоком.
+                self._serve_file(real)
+                return
+            data = render_poster(real, TV_THUMB_SIZE)
+            if not data:
+                # Бывает, что ffmpeg не смог снять кадр: пусть в сетке будет
+                # заглушка, а не битая картинка.
+                data = placeholder(TV_THUMB_SIZE)
+            if data:
+                self._send(200, data, "image/jpeg", cache=True)
+                return
+            self._json(404, {"error": "no poster"})
+            return
+        data = render(real, TV_FULL_SIZE if full else TV_THUMB_SIZE)
+        if data is None:
+            placeholder_img = placeholder(TV_THUMB_SIZE)
+            if placeholder_img:
+                self._send(200, placeholder_img, "image/jpeg", cache=False)
+            else:
+                self._json(500, {"error": "cannot render"})
+            return
+        self._send(200, data, "image/jpeg", cache=True)
+
+    def _guest_poster(self, token, pid):
+        """Обложка видео для сетки гостевой страницы."""
+        row, photo = self._guest_photo_for(token, pid)
+        if row is None or photo is None:
+            self._json(404 if row is not None else 403, {"error": "нет доступа"})
+            return
+        data = render_poster(photo["path"], TV_FULL_SIZE)
+        if not data:
+            data = placeholder(TV_THUMB_SIZE)
+        if not data:
+            self._json(404, {"error": "no poster"})
+            return
+        self._send(200, data, "image/jpeg", cache=True)
+
+    def _guest_target_dir(self, row):
+        """Куда складывать гостевые файлы: <корень владельца>/Гости/<альбом>.
+
+        Специально внутри личного корня владельца: он сразу видит их в папках,
+        и никаких новых прав никому выдавать не нужно.
+        """
+        owner_id = row["created_by"]
+        album_owner = None
+        with db() as conn:
+            a = conn.execute("SELECT owner_id, title FROM albums WHERE id = ?",
+                             (int(row["album_id"]),)).fetchone()
+            if a is not None:
+                album_owner = a["owner_id"]
+                title = a["title"] or "Альбом"
+            else:
+                title = "Альбом"
+            if album_owner is not None:
+                owner_id = album_owner
+            owner = auth.get_user(conn, int(owner_id)) if owner_id else None
+        if owner is None:
+            return ""
+        base = uploads._base_dir(owner)
+        if not base:
+            return ""
+        home = os.path.dirname(base.rstrip("/")) or base
+        safe = re.sub(r"[^\w .\-]+", "_", title, flags=re.UNICODE).strip(" .")[:60]
+        return os.path.join(home, "Гости", safe or "Альбом")
+
+    def _guest_upload(self, token):
+        """POST /api/guest/<токен>/upload — файл целиком в теле запроса.
+
+        Не multipart: у гостя браузер, а разбор multipart руками — это лишний
+        источник ошибок на ровном месте. Имя файла приходит в X-File-Name.
+        """
+        row = self._guest_lookup(token)
+        if row is None:
+            self._json(404, {"error": "ссылка недействительна"})
+            return
+        if not row["can_upload"]:
+            self._json(403, {"error": "по этой ссылке загружать нельзя"})
+            return
+        if not self._guest_allowed(row):
+            self._guest_json_lock(token)
+            return
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            size = 0
+        if size <= 0:
+            self._json(400, {"error": "пустой файл"})
+            return
+        if size > GUEST_MAX_FILE:
+            self._json(413, {"error": "файл больше %d МБ"
+                                      % (GUEST_MAX_FILE // (1024 * 1024))})
+            return
+        name = uploads._safe_name(unquote(self.headers.get("X-File-Name") or ""))
+        target = self._guest_target_dir(row)
+        if not target:
+            self._json(500, {"error": "некуда сохранять"})
+            return
+        try:
+            os.makedirs(GUEST_TMP, exist_ok=True)
+        except OSError as exc:
+            self._json(500, {"error": "нет временной папки: %s" % exc})
+            return
+        tmp = os.path.join(GUEST_TMP, secrets.token_hex(8) + ".part")
+        got = 0
+        try:
+            with open(tmp, "wb") as fh:
+                while got < size:
+                    chunk = self.rfile.read(min(1024 * 1024, size - got))
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    got += len(chunk)
+        except OSError as exc:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            self._json(500, {"error": "не принялось: %s" % exc})
+            return
+        if got != size:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            self._json(400, {"error": "файл пришёл не целиком",
+                             "received": got, "size": size})
+            return
+        taken = None
+        if uploads.TAKEN:
+            try:
+                taken = uploads.TAKEN(tmp)
+            except Exception:
+                taken = None
+        if not taken:
+            taken = time.time()
+        day = time.localtime(float(taken))
+        dir_path = os.path.join(target, time.strftime("%Y", day),
+                                time.strftime("%m", day))
+        try:
+            os.makedirs(dir_path, exist_ok=True)
+            final = uploads._unique_path(dir_path, name)
+            shutil.move(tmp, final)
+        except OSError as exc:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            self._json(500, {"error": "не смог положить файл: %s" % exc})
+            return
+        try:
+            os.utime(final, (float(taken), float(taken)))
+        except OSError:
+            pass
+        photo_id = 0
+        try:
+            with db() as conn:
+                photo_id = uploads.UPSERT(conn, final)
+                if photo_id:
+                    exif_taken = None
+                    if uploads.TAKEN:
+                        try:
+                            exif_taken = uploads.TAKEN(final)
+                        except Exception:
+                            exif_taken = None
+                    if not exif_taken:
+                        conn.execute(
+                            "UPDATE photos SET taken = ?, taken_fixed = 1 WHERE id = ?",
+                            (float(taken), int(photo_id)))
+                    conn.execute(
+                        "INSERT OR IGNORE INTO album_photos (album_id, photo_id, ts)"
+                        " VALUES (?,?,?)",
+                        (int(row["album_id"]), int(photo_id), time.time()))
+                    conn.execute(
+                        "UPDATE album_links SET uploads = uploads + 1 WHERE token = ?",
+                        (row["token"],))
+                conn.commit()
+        except sqlite3.Error as exc:
+            self._json(500, {"error": "файл лёг, но база не обновилась: %s" % exc})
+            return
+        FOLDER_CACHE["ts"] = 0.0
+        FOLDER_CACHE["data"].clear()
+        ALBUMS_CACHE["ts"] = 0.0
+        ALBUMS_CACHE["data"].clear()
+        photo = None
+        if photo_id:
+            with db() as conn:
+                photo = conn.execute("SELECT * FROM photos WHERE id = ?",
+                                     (int(photo_id),)).fetchone()
+        out = {"ok": True, "id": photo_id, "name": name,
+               "photo": self._guest_item(token, photo) if photo is not None else None}
+        self._json(200, out)
+
+    def _guest_page(self, token):
+        """Публичная страница альбома: без входа, только по токену."""
+        row = self._guest_lookup(token)
+        if row is None:
+            page = ("<!DOCTYPE html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+                    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                    "<title>Ссылка недоступна</title></head>"
+                    "<body style=\"font-family:-apple-system,Segoe UI,Roboto,sans-serif;"
+                    "background:#0b0d12;color:#e7ecf5;padding:40px;text-align:center\">"
+                    "<h1>Ссылка недоступна</h1><p>Её отозвали или истёк срок действия.</p>"
+                    "</body></html>")
+            self._send(404, page, "text/html; charset=utf-8")
+            return
+        with db() as conn:
+            conn.execute("UPDATE album_links SET views = views + 1 WHERE token = ?",
+                         (row["token"],))
+            conn.commit()
+        title = html_mod.escape(row["album_title"] or "Альбом")
+        locked = not self._guest_allowed(row)
+        total = 0 if locked else self._guest_photos(int(row["album_id"]), 1, 0)[0]
+        page = GUEST_PAGE
+        page = page.replace("{{TITLE}}", title)
+        page = page.replace("{{TOKEN}}", html_mod.escape(row["token"]))
+        page = page.replace("{{COUNT}}", str(total))
+        page = page.replace("{{UPLOAD}}", "1" if row["can_upload"] else "0")
+        page = page.replace("{{LOCK}}", "1" if locked else "0")
+        self._send(200, page, "text/html; charset=utf-8")
 
     def _share_page(self, token):
         row = self._share_lookup(token)

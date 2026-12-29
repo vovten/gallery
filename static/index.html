@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Фотографии</title>
-  <link rel="stylesheet" href="/styles.css?v=1.35.7">
+  <link rel="stylesheet" href="/styles.css?v=1.36.1">
 </head>
 <body class="folders-collapsed">
   <header class="topbar">
@@ -427,6 +427,30 @@
       <p class="share__note" id="albumSetNote" hidden>По умолчанию альбом виден только вам.
         Отметьте галочку — и остальные увидят его в своей полке альбомов и смогут
         смотреть файлы. Менять состав по-прежнему сможете только вы.</p>
+      <!-- Гостевая ссылка: открывается без входа, только по токену. -->
+      <div class="guestlink" id="albumGuest">
+        <div class="guestlink__head">Ссылка для гостей</div>
+        <p class="guestlink__note">Открывается без входа и пароля от галереи.
+          Гость увидит только этот альбом.</p>
+        <div class="guestlink__form">
+          <select class="guestlink__days" id="albumGuestDays">
+            <option value="7">7 дней</option>
+            <option value="30">30 дней</option>
+            <option value="90">90 дней</option>
+            <option value="0">бессрочно</option>
+          </select>
+          <input class="guestlink__pwd" id="albumGuestPwd" type="text"
+                 autocomplete="off" placeholder="Пароль (необязательно)" maxlength="40">
+          <label class="guestlink__up">
+            <input type="checkbox" id="albumGuestUp" checked>
+            <span>Разрешить загрузку</span>
+          </label>
+          <button class="btn btn--primary guestlink__make" id="albumGuestMake"
+                  type="button">Создать ссылку</button>
+        </div>
+        <div class="guestlink__list" id="albumGuestList"></div>
+        <div class="share__hint" id="albumGuestHint"></div>
+      </div>
       <div class="share__hint" id="albumSetHint"></div>
       <button class="share__del" id="albumSetDel" type="button">Удалить альбом</button>
     </div>
@@ -502,6 +526,6 @@
     </form>
   </div>
 
-  <script src="/app.js?v=1.35.7"></script>
+  <script src="/app.js?v=1.36.1"></script>
 </body>
 </html>

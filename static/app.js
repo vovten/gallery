@@ -121,6 +121,13 @@
     albumSetTitle: document.getElementById("albumSetTitle"),
     albumSetAll: document.getElementById("albumSetAll"),
     albumSetHint: document.getElementById("albumSetHint"),
+    // гостевая ссылка на альбом
+    albumGuestList: document.getElementById("albumGuestList"),
+    albumGuestHint: document.getElementById("albumGuestHint"),
+    albumGuestMake: document.getElementById("albumGuestMake"),
+    albumGuestDays: document.getElementById("albumGuestDays"),
+    albumGuestPwd: document.getElementById("albumGuestPwd"),
+    albumGuestUp: document.getElementById("albumGuestUp"),
     // доступ к альбому (админ)
     accessDlg: document.getElementById("accessDlg"),
     accessClose: document.getElementById("accessClose"),
@@ -359,6 +366,9 @@
     }
     if (el.albumSetDel) {
       el.albumSetDel.addEventListener("click", deleteFromSettings);
+    }
+    if (el.albumGuestMake) {
+      el.albumGuestMake.addEventListener("click", createGuestLink);
     }
     // ширина панели меняется (сворачивание, окно) — пересчитываем бегущие строки
     var marqueeResize = null;
@@ -905,9 +915,138 @@
     if (el.albumSetNote) { el.albumSetNote.hidden = true; }
     if (el.albumSetInfo) { el.albumSetInfo.setAttribute("aria-expanded", "false"); }
     albumSetHint("");
+    loadGuestLinks(a);
     el.albumSetDlg.hidden = false;
     // мерить можно только когда диалог уже видим
     requestAnimationFrame(function () { startMarquee(el.albumSetTitle); });
+  }
+
+
+  /* ------------------------------------------- гостевая ссылка на альбом */
+  // Ссылка живёт только в базе: строку удалили — ссылка мертва.
+  // Срок и пароль выбираются один раз, чужую ссылку поменять нельзя.
+  function guestHint(text, kind) {
+    if (!el.albumGuestHint) { return; }
+    el.albumGuestHint.textContent = text || "";
+    el.albumGuestHint.className = "share__hint" +
+      (kind ? " share__hint--" + kind : "");
+  }
+
+  function guestDaysText(exp) {
+    if (!exp) { return "бессрочно"; }
+    var left = exp - Date.now() / 1000;
+    if (left <= 0) { return "истекла"; }
+    var days = Math.round(left / 86400);
+    if (days < 1) { return "меньше суток"; }
+    if (days === 1) { return "ещё сутки"; }
+    return "ещё " + days + " дн.";
+  }
+
+  function guestRow(link) {
+    var row = document.createElement("div");
+    row.className = "guestlink__row";
+
+    var main = document.createElement("div");
+    main.className = "guestlink__main";
+    var url = document.createElement("div");
+    url.className = "guestlink__url";
+    url.textContent = link.url;
+    url.title = link.url;
+    var meta = document.createElement("div");
+    meta.className = "guestlink__meta";
+    var bits = [guestDaysText(link.expires)];
+    if (link.password) { bits.push("с паролем"); }
+    bits.push(link.upload ? "можно загружать" : "только просмотр");
+    if (link.views) { bits.push("открыли " + link.views + " раз"); }
+    if (link.uploads) { bits.push("загружено " + link.uploads); }
+    meta.textContent = bits.join(" · ");
+    main.appendChild(url);
+    main.appendChild(meta);
+
+    var copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "guestlink__act";
+    copy.textContent = "Копировать";
+    copy.addEventListener("click", function () {
+      copyText(link.url).then(function (ok) {
+        guestHint(ok ? "Ссылка скопирована" : "Не удалось скопировать", ok ? "" : "err");
+      });
+    });
+
+    var kill = document.createElement("button");
+    kill.type = "button";
+    kill.className = "guestlink__act guestlink__act--del";
+    kill.textContent = "Отозвать";
+    kill.addEventListener("click", function () {
+      kill.disabled = true;
+      postJson("/api/admin/album/link/revoke", { token: link.token })
+        .then(function () {
+          row.parentNode && row.parentNode.removeChild(row);
+          guestHint("Ссылка отозвана");
+        })
+        .catch(function (e) {
+          kill.disabled = false;
+          guestHint("Не удалось: " + e.message, "err");
+        });
+    });
+
+    row.appendChild(main);
+    row.appendChild(copy);
+    row.appendChild(kill);
+    return row;
+  }
+
+  function renderGuestLinks(items) {
+    if (!el.albumGuestList) { return; }
+    el.albumGuestList.textContent = "";
+    if (!items || !items.length) {
+      var none = document.createElement("div");
+      none.className = "guestlink__none";
+      none.textContent = "Ссылок пока нет";
+      el.albumGuestList.appendChild(none);
+      return;
+    }
+    for (var i = 0; i < items.length; i++) {
+      el.albumGuestList.appendChild(guestRow(items[i]));
+    }
+  }
+
+  function loadGuestLinks(a) {
+    if (!el.albumGuestList) { return; }
+    el.albumGuestList.textContent = "Загрузка…";
+    guestHint("");
+    api("/api/admin/album/link?album_id=" + encodeURIComponent(a.id))
+      .then(function (d) { renderGuestLinks((d && d.items) || []); })
+      .catch(function (e) {
+        el.albumGuestList.textContent = "";
+        guestHint("Не удалось загрузить ссылки: " + e.message, "err");
+      });
+  }
+
+  function createGuestLink() {
+    var a = state.albumSet;
+    if (!a) { return; }
+    var body = {
+      album_id: a.id,
+      days: parseInt((el.albumGuestDays && el.albumGuestDays.value) || "7", 10),
+      upload: !!(el.albumGuestUp && el.albumGuestUp.checked)
+    };
+    var pwd = (el.albumGuestPwd && el.albumGuestPwd.value || "").trim();
+    if (pwd) { body.password = pwd; }
+    if (el.albumGuestMake) { el.albumGuestMake.disabled = true; }
+    guestHint("Создаю…");
+    postJson("/api/admin/album/link", body).then(function (d) {
+      if (el.albumGuestMake) { el.albumGuestMake.disabled = false; }
+      if (el.albumGuestPwd) { el.albumGuestPwd.value = ""; }
+      // список перерисовывается и сам гасит подсказку — пишем её после
+      loadGuestLinks(a);
+      guestHint("Ссылка готова — её можно отправлять");
+      // сразу в буфер: почти всегда её тут же кому-то пересылают
+      if (d && d.url) { copyText(d.url); }
+    }).catch(function (e) {
+      if (el.albumGuestMake) { el.albumGuestMake.disabled = false; }
+      guestHint("Не удалось: " + e.message, "err");
+    });
   }
 
   function closeAlbumSet() {
