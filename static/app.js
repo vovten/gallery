@@ -165,7 +165,7 @@
     albumQuery: "",
     sort: "taken_desc",
     // "" — всё, "photo" — снимки, "video" — ролики,
-    // "fav" — избранное, "hidden" — скрытые (только у админа)
+    // "fav" — избранное, "notes" — с заметками, "hidden" — скрытые (только у админа)
     kind: "",
     year: "",
     month: "",
@@ -1487,6 +1487,7 @@
   function kindQuery() {
     if (state.kind === "fav") { return "fav=1"; }
     if (state.kind === "hidden") { return "hidden=1"; }
+    if (state.kind === "notes") { return "notes=1"; }
     if (state.kind === "photo" || state.kind === "video") {
       return "kind=" + encodeURIComponent(state.kind);
     }
@@ -3216,7 +3217,8 @@
     state.albumTitle = "";
     state.q = h.q || "";
     state.kind = (h.kind === "video" || h.kind === "photo" ||
-      h.kind === "fav" || h.kind === "hidden") ? h.kind : "";
+      h.kind === "fav" || h.kind === "hidden" ||
+      h.kind === "notes") ? h.kind : "";
     syncKindSeg();
     state.year = h.year || "";
     state.month = h.month || "";
@@ -3687,7 +3689,7 @@
   var KIND_LABELS = {
     // Подсказка повторяет название пункта: «Галерея», а не «всё»
     "": "галерея", photo: "только фото", video: "только видео",
-    fav: "избранное", hidden: "скрытые"
+    fav: "избранное", notes: "с заметками", hidden: "скрытые"
   };
 
   function syncKindSeg() {

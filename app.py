@@ -349,6 +349,22 @@ def init_db():
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photo_notes_photo"
                      " ON photo_notes(photo_id, created)")
+        # Нормализованный текст заметки: по нему идёт поиск, иначе «Ёлка»
+        # не находится запросом «елка», а «ПОЕЗДКА» — запросом «поездка».
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(photo_notes)")]
+        if "text_fold" not in cols:
+            conn.execute("ALTER TABLE photo_notes"
+                         " ADD COLUMN text_fold TEXT NOT NULL DEFAULT ''")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_photo_notes_fold"
+                     " ON photo_notes(text_fold)")
+        # Бэкфилл: заметки, написанные до появления колонки, иначе поиск их
+        # не увидит. Один раз, по пустому text_fold.
+        if conn.execute("SELECT COUNT(*) FROM photo_notes WHERE text_fold = ''"
+                        ).fetchone()[0]:
+            conn.executemany(
+                "UPDATE photo_notes SET text_fold = ? WHERE id = ?",
+                [(fold2(r[1]), r[0]) for r in conn.execute(
+                    "SELECT id, text FROM photo_notes WHERE text_fold = ''")])
         # Виртуальные альбомы: не папки на диске, а списки фото в базе.
         # owner_id IS NULL — общий альбом (создаёт только админ), иначе личный.
         conn.execute(
@@ -508,7 +524,7 @@ SEARCH_DELAY_MAX = 5000
 
 # Пункты воронки. "" (всё) в настройке зовётся "all": пустую строку в CSV не запишешь.
 # "all" в списке = включено всé и поштучно менять нельзя (остальные галочки серые).
-FUNNEL_CODES = ("all", "photo", "video", "fav", "hidden")
+FUNNEL_CODES = ("all", "photo", "video", "fav", "notes", "hidden")
 
 
 def get_setting(conn, key, default=None):
@@ -2514,6 +2530,33 @@ def fold2(value):
     return fold(value).replace("ё", "е")
 
 
+def notes_match_sql(text):
+    """Условие «в заметке есть все слова запроса» + параметры.
+
+    Нужно отдельно от LIKE по name_fold: заметки — свободный текст, там есть
+    пробелы, падежи и «ё». Поэтому слова режем сами, слова короче трёх букв
+    игнорируем (предлоги «на», «в» только шумят), а для длинных слов пробуем
+    основу без последней буквы: «даче» находит «дача», «елке» — «ёлка»
+    (fold2 уже свёл ё к е). Возвращает (sql, params) или (None, []).
+    """
+    words = [fold2(w) for w in re.split(r"[^0-9A-Za-z\u0410-\u044f\u0401\u0451]+",
+                                        str(text or "")) if w]
+    words = [w for w in words if len(w) >= 3]
+    if not words:
+        return None, []
+    parts, params = [], []
+    for w in words:
+        opts = ["%" + like_prefix(w) + "%"]
+        if len(w) >= 5:
+            opts.append("%" + like_prefix(w[:-1]) + "%")
+        parts.append("(" + " OR ".join(
+            ["text_fold LIKE ? ESCAPE '\\'"] * len(opts)) + ")")
+        params.extend(opts)
+    sql = ("id IN (SELECT photo_id FROM photo_notes WHERE "
+           + " AND ".join(parts) + ")")
+    return sql, params
+
+
 def parse_birth(raw):
     """Дата рождения → ISO. Год можно не указывать: «14.05» → «--05-14».
 
@@ -3235,7 +3278,7 @@ class Handler(BaseHTTPRequestHandler):
         self._fav_cache = (user["id"], ids)
         return ids
 
-    def _photo_out(self, row, faces=None, user=None):
+    def _photo_out(self, row, faces=None, user=None, note=None):
         """Объект Photo: id/thumb/full — обязательные, остальное по возможности.
 
         Старые поля (name/size/w/h/ts/path) остаются на месте: на них держится
@@ -3275,6 +3318,11 @@ class Handler(BaseHTTPRequestHandler):
             # глазик и корзину, не спрашивая отдельно про каждый id
             "can_hide": can_hide_file,
             "can_delete": can_delete_file,
+            # заметка: has_notes — «есть хоть одна», note_hit — короткий
+            # фрагмент (в поиске он ещё и подсвечивается). Поля аддитивные:
+            # клиенты, которые их не знают, просто не рисуют значок.
+            "has_notes": note is not None,
+            "note_hit": note,
         }
 
     # ---- routes
@@ -5568,6 +5616,9 @@ class Handler(BaseHTTPRequestHandler):
         if (query.get("fav", [""])[0] or "").strip().lower() in ("1", "true", "yes"):
             where.append("id IN (SELECT photo_id FROM favorites WHERE user_id = ?)")
             params.append(user["id"])
+        # ?notes=1 — только файлы с заметками (пункт воронки «С заметками»).
+        if (query.get("notes", [""])[0] or "").strip().lower() in ("1", "true", "yes"):
+            where.append("id IN (SELECT photo_id FROM photo_notes)")
         # ?hidden=1 — только скрытые. Пункт «Скрытые» в воронке — отдельная
         # галочка, а не «показывать всё». Раньше у админа без этой галочки
         # фильтра не было вовсе, и скрытые лезли в обычную ленту (дефект 27.12).
@@ -5592,15 +5643,18 @@ class Handler(BaseHTTPRequestHandler):
                 pat = "%" + like_prefix(needle) + "%"
                 # Третье условие — место съёмки: «Омск», «Адлер» находят
                 # снимки оттуда, даже если в имени файла города нет вовсе.
+                nsql, nparams = notes_match_sql(text)
                 where.append(
                     "(name_fold LIKE ? ESCAPE '\\' OR place_fold LIKE ? ESCAPE '\\'"
                     " OR id IN ("
                     "SELECT fm.photo_id FROM face_member fm"
                     " JOIN face_alias fa ON fa.cluster_id = fm.cluster_id"
-                    " WHERE fa.alias_fold LIKE ? ESCAPE '\\'))")
+                    " WHERE fa.alias_fold LIKE ? ESCAPE '\\')"
+                    + (" OR " + nsql if nsql else "") + ")")
                 params.append(pat)
                 params.append(pat)
                 params.append(pat)
+                params.extend(nparams)
         return where, params
 
     def _tz_mod(self, query):
@@ -5868,9 +5922,10 @@ class Handler(BaseHTTPRequestHandler):
         page = ranked[offset:offset + limit]
         # лица одним запросом на страницу, как в ленте
         fc = self._face_counts([r["id"] for r in page])
+        ns = self._note_snippets([r["id"] for r in page])
         items = []
         for r in page:
-            it = self._photo_out(r, fc.get(r["id"], 0), user)
+            it = self._photo_out(r, fc.get(r["id"], 0), user, ns.get(r["id"]))
             # похожесть и сырая близость: по cos клиент понимает, есть ли вообще соседи
             it["score"] = scores.get(r["id"], 0.0)
             it["cos"] = (meta.get("cos") or {}).get(r["id"])
@@ -6151,6 +6206,19 @@ class Handler(BaseHTTPRequestHandler):
             file_ids = [r[0] for r in conn.execute(
                 sql, params + [pat, pat, head, pat, SEARCH_MAX_K])]
 
+        # 1б) заметки: свой текст, свои слова. Стоят после имён файлов (точное
+        # совпадение названия всё-таки сильнее) и перед смысловыми: человек,
+        # который сам написал «вкусняшки», ждёт эту фотографию выше соседей
+        # по вектору.
+        nsql, nparams = notes_match_sql(needle)
+        note_ids = []
+        if nsql:
+            with db() as conn:
+                note_ids = [r[0] for r in conn.execute(
+                    "SELECT id FROM photos WHERE " + base_where + " AND " + nsql +
+                    " ORDER BY COALESCE(taken, mtime) DESC LIMIT ?",
+                    params + nparams + [SEARCH_MAX_K])]
+
         # 2) смысловые
         # 2) смысловые. В составном запросе текст описания приходит отдельно:
         # в query["q"] лежит пустая строка, а в name_fold ищется по rest.
@@ -6162,7 +6230,7 @@ class Handler(BaseHTTPRequestHandler):
             sem_ids, scores, meta = self._sem_hits(sem_text, SEARCH_MAX_K)
 
         seen, pool = set(), []
-        for pid in file_ids + (sem_ids or []):
+        for pid in file_ids + note_ids + (sem_ids or []):
             if pid not in seen:
                 seen.add(pid)
                 pool.append(pid)
@@ -6202,16 +6270,18 @@ class Handler(BaseHTTPRequestHandler):
         page = ranked[offset:offset + limit]
         fc = self._face_counts([r["id"] for r in page])
         cos = meta.pop("cos", {}) or {}
+        ns = self._note_snippets([r["id"] for r in page], needle)
         items = []
         for r in page:
-            d = self._photo_out(r, fc.get(r["id"], 0), user)
+            d = self._photo_out(r, fc.get(r["id"], 0), user, ns.get(r["id"]))
             d["score"] = scores.get(r["id"], 0.0)
             d["cos"] = cos.get(r["id"])
             items.append(d)
         return {
             "enabled": True, "semantic": alive, "mode": "semantic",
             "truncated": truncated, "ranked": total, "total": total,
-            "files": len(file_ids), "limit": limit, "offset": offset,
+            "files": len(file_ids), "notes": len(note_ids),
+            "limit": limit, "offset": offset,
             "items": items, "photos": items, **meta,
         }
 
@@ -6399,10 +6469,11 @@ class Handler(BaseHTTPRequestHandler):
         приходится верить на слово, и любой пропавший файл выглядит дефектом.
         """
         base = {k: list(v) for k, v in query.items()}
-        for k in ("kind", "hidden", "fav", "limit", "offset", "sem", "sort", "scope"):
+        for k in ("kind", "hidden", "fav", "notes", "limit", "offset", "sem",
+                  "sort", "scope"):
             base.pop(k, None)
         out = {}
-        for code in ("all", "visible", "photo", "video", "fav", "hidden"):
+        for code in ("all", "visible", "photo", "video", "fav", "notes", "hidden"):
             q = {k: list(v) for k, v in base.items()}
             if code == "all":
                 # «Всё» — с тем, что спрятано; «visible» («Фото и видео») — без него
@@ -6411,6 +6482,8 @@ class Handler(BaseHTTPRequestHandler):
                 q["kind"] = [code]
             elif code == "fav":
                 q["fav"] = ["1"]
+            elif code == "notes":
+                q["notes"] = ["1"]
             elif code == "hidden":
                 # кому «Скрытые» недоступны — у того их и нет, а не «столько же,
                 # сколько всего» (фильтр просто игнорируется правами)
@@ -6656,7 +6729,9 @@ class Handler(BaseHTTPRequestHandler):
                 params + [limit, offset],
             ).fetchall()
         fc = self._face_counts([r["id"] for r in rows])
-        items = [self._photo_out(r, fc.get(r["id"], 0), user) for r in rows]
+        ns = self._note_snippets([r["id"] for r in rows])
+        items = [self._photo_out(r, fc.get(r["id"], 0), user, ns.get(r["id"]))
+                 for r in rows]
         return {
             "total": total,
             "limit": limit,
@@ -6677,6 +6752,50 @@ class Handler(BaseHTTPRequestHandler):
                 list(ids)).fetchall()
         return {r["photo_id"]: r["n"] for r in rows}
 
+    def _note_snippets(self, ids, text=None):
+        """Фото -> фрагмент заметки. Один запрос на страницу, как с лицами.
+
+        Если задан текст поиска, предпочитаем ту заметку, где он реально есть:
+        иначе в выдаче «поездка» человек видит фрагмент совсем про другое.
+        """
+        if not ids:
+            return {}
+        needle = fold2(text) if text else ""
+        marks = ",".join("?" * len(ids))
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT photo_id, text, text_fold FROM photo_notes"
+                " WHERE photo_id IN (" + marks + ") ORDER BY created",
+                list(ids)).fetchall()
+        out = {}
+        for r in rows:
+            pid = r["photo_id"]
+            hit = bool(needle) and needle in (r["text_fold"] or "")
+            if pid in out and not hit:
+                continue
+            out[pid] = self._snippet(r["text"], text)
+        return out
+
+    def _snippet(self, text, needle=None):
+        """Короткий фрагмент заметки: ~60 символов, по возможности вокруг слова."""
+        t = " ".join(str(text or "").split())
+        if not t:
+            return ""
+        pos = -1
+        if needle:
+            low = t.lower()
+            for probe in (str(needle).strip().lower(), fold2(needle)):
+                if probe:
+                    pos = low.find(probe)
+                    if pos >= 0:
+                        break
+        if pos < 0:
+            return t[:60] + ("…" if len(t) > 60 else "")
+        start = max(0, pos - 20)
+        frag = t[start:start + 60]
+        return ("…" if start > 0 else "") + frag + \
+            ("…" if start + 60 < len(t) else "")
+
     def _photo_one(self, pid, user):
         """Одна фотография по id — с учётом прав и скрытого мусора."""
         vis, vparams = access_sql(user)
@@ -6693,7 +6812,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
             return
         faces = self._face_counts([row["id"]]).get(row["id"], 0)
-        self._json(200, self._photo_out(row, faces, user))
+        note = self._note_snippets([row["id"]]).get(row["id"])
+        self._json(200, self._photo_out(row, faces, user, note))
 
     def _video_fix_row(self, user):
         """id из запроса → путь ролика, с проверкой прав. None — уже ответили."""
@@ -6983,15 +7103,18 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(400, {"error": "пустая заметка"})
                     return
                 else:
-                    conn.execute("UPDATE photo_notes SET text = ?, updated = ?"
-                                 " WHERE id = ?", (text, now, note_id))
+                    conn.execute("UPDATE photo_notes SET text = ?,"
+                                 " text_fold = ?, updated = ?"
+                                 " WHERE id = ?", (text, fold2(text), now, note_id))
             else:
                 if not text:
                     self._json(400, {"error": "пустая заметка"})
                     return
                 cur = conn.execute(
-                    "INSERT INTO photo_notes (photo_id, user_id, text, created)"
-                    " VALUES (?, ?, ?, ?)", (pid, user["id"], text, now))
+                    "INSERT INTO photo_notes (photo_id, user_id, text,"
+                    " text_fold, created)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (pid, user["id"], text, fold2(text), now))
                 note_id = cur.lastrowid
             conn.commit()
         self._json(200, self._notes_out(user, pid))
