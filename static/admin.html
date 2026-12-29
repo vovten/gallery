@@ -4,15 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Админка · Фото</title>
-<link rel="stylesheet" href="/styles.css?v=1.33.2">
-<link rel="stylesheet" href="/auth.css?v=1.33.2">
+<link rel="stylesheet" href="/styles.css?v=1.33.4">
+<link rel="stylesheet" href="/auth.css?v=1.33.4">
 </head>
 <body class="admin">
 <header class="admintop">
   <a class="btn" href="/">← К фото</a>
   <div class="admintop__title">Пользователи и доступы</div>
   <span class="admintop__user" id="me"></span>
-  <button class="btn" id="logout">Выйти</button>
+  <button class="btn iconbtn" id="logout" type="button" title="Выйти" aria-label="Выйти">
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+    </svg>
+  </button>
 </header>
 
 <main class="adminwrap">
@@ -223,6 +229,6 @@
 </main>
 
 <div class="infopop" id="infoPop" hidden></div>
-<script src="/admin.js?v=1.33.2"></script>
+<script src="/admin.js?v=1.33.4"></script>
 </body>
 </html>
