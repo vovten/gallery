@@ -162,7 +162,9 @@
     isAdmin: false,       // админу в просмотре доступна кнопка удаления
     // «Только альбомы»: у человека нет доступа к папкам на диске, поэтому
     // кнопка 📁 и панель папок ему не нужны — они открывались бы в пустоту.
+    // Исключение — выгрузка с телефона: своя папка у него есть, и её надо видеть.
     albumsOnly: false,
+    phoneUpload: false,   // выгрузка с телефона включена его галочкой
     canHide: false,       // право скрывать фото (админ или галочка в учётке)
     canDelete: false,     // право удалять фото (админ или галочка в учётке)
     // Какие пункты воронки разрешены обычным пользователям. Админ правит
@@ -225,7 +227,9 @@
    * она часть той же кнопки.
    */
   function applyAlbumsOnly() {
-    var on = state.albumsOnly;
+    // папки прячем только когда смотреть нечего: «только альбомы» и нет выгрузки.
+    // Включена выгрузка — у человека появляется своя папка на диске, и панель нужна.
+    var on = hideFolders();
     if (el.foldersToggle) {
       el.foldersToggle.hidden = on;
       var chev = el.foldersToggle.querySelector(".foldersBtn__chev");
@@ -236,13 +240,21 @@
     if (on && panel === "folders") { setPanel("", true); }
   }
 
+  /**
+   * Прятать ли папки: «только альбомы» без выгрузки с телефона.
+   * Выгрузка включена — файлы лежат в своей папке, и её человек должен видеть.
+   */
+  function hideFolders() {
+    return state.albumsOnly && !state.phoneUpload;
+  }
+
   function togglePanel(which) {
     setPanel(panel === which ? "" : which, true);
   }
 
   function toggleFolders() {
-    // «только альбомы»: папок на диске у человека нет, показывать нечего
-    if (state.albumsOnly) { return; }
+    // папок на диске нет — открывать нечего
+    if (hideFolders()) { return; }
     togglePanel("folders");
   }
 
@@ -1776,7 +1788,7 @@
     // каталог файла — отдельной кликабельной строкой (как в мобилке)
     var folder = folderOf(item);
     // «только альбомы»: перехода в каталог у человека нет — строка вела бы в пустоту
-    el.lbFolder.hidden = !folder || state.albumsOnly;
+    el.lbFolder.hidden = !folder || hideFolders();
     el.lbFolder.textContent = folder ? "📁 " + folder.label + "  ›" : "";
     el.lbFolder.title = folder ? "Показать папку: " + folder.path : "";
     // Место съёмки: город из справочника (может быть пусто) и координаты.
@@ -2991,6 +3003,7 @@
       // «Только альбомы»: ленты по папкам у человека нет вовсе, значит и
       // кнопки 📁 быть не должно. Админ всегда видит папки.
       state.albumsOnly = !!d.user.albums_only && !d.user.is_admin;
+      state.phoneUpload = !!d.user.phone_upload;
       applyAlbumsOnly();
       if (d.user.is_admin) {
         state.isAdmin = true;
