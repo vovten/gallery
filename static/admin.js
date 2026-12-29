@@ -1104,6 +1104,12 @@
     renderEditor();
   }
 
+  /** Как зовут человека: имя и фамилия, логин — только если имени нет. */
+  function userTitle(u) {
+    var full = ((u.first_name || "") + " " + (u.last_name || "")).trim();
+    return full || (u.full_name || "").trim() || u.username || "";
+  }
+
   function renderList() {
     el.list.textContent = "";
     state.users.forEach(function (u) {
@@ -1130,8 +1136,10 @@
 
       var name = document.createElement("span");
       name.className = "userrow__name";
-      name.textContent = u.full_name ? (u.full_name + " · " + u.username)
-        : u.username;
+      // Логин в списке не показываем: человеку понятнее «Владимир Алешков»,
+      // а не «vovten». Логин останется запасным, если имя не задано.
+      name.textContent = (u.full_name || [u.first_name, u.last_name]
+        .filter(function (x) { return x && x.trim(); }).join(" ") || u.username).trim();
       b.appendChild(name);
       if (u.is_admin) {
         var adm = document.createElement("span");
@@ -1421,7 +1429,13 @@
     /* --- смена пароля --- */
     var pwdPanel = document.createElement("div");
     pwdPanel.className = "panel";
-    pwdPanel.innerHTML = "<h2 class=\"panel__title\">" + esc(u.username) + "</h2>";
+    pwdPanel.innerHTML = "<h2 class=\"panel__title\">" + esc(userTitle(u)) + "</h2>";
+
+    // Логин всё-таки нужен под рукой: по нему входят, и он уникален.
+    var loginRow = document.createElement("p");
+    loginRow.className = "panel__hint";
+    loginRow.textContent = "Логин: " + u.username;
+    pwdPanel.appendChild(loginRow);
 
     var meta = document.createElement("p");
     meta.className = "panel__hint";
