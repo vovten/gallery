@@ -9,6 +9,7 @@
     crumbs: document.getElementById("crumbs"),
     timeline: document.getElementById("timeline"),
     months: document.getElementById("months"),
+    mems: document.getElementById("mems"),
     status: document.getElementById("status"),
     search: document.getElementById("search"),
     searchForm: document.getElementById("searchForm"),
@@ -150,6 +151,9 @@
     kind: "",
     year: "",
     month: "",
+    // «В этот день»: MM-DD. Отдельно от года/месяца — это одно число
+    // в разных годах, поэтому у него своя крошка и свой параметр day.
+    day: "",
     offset: 0,
     limit: 120,
     total: 0,
@@ -189,6 +193,19 @@
 
   var MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
     "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+  // Родительный падеж нужен для подписи дня: «29 декабря», а не «29 Декабрь».
+  var MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня",
+    "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+
+  // MM-DD -> «29 декабря» (без года: год живёт отдельной крошкой)
+  function dayLabel(day) {
+    // формат сервера — MM-DD (так его понимает strftime)
+    var parts = String(day || "").split("-");
+    var m = parseInt(parts[0], 10);
+    var d = parseInt(parts[1], 10);
+    if (!m || !d || m < 1 || m > 12) { return ""; }
+    return d + " " + MONTHS_GEN[m - 1];
+  }
 
   var scanTimer = null;
 
@@ -1240,6 +1257,24 @@
         el.crumbs.appendChild(mBtn);
       }
     }
+
+    if (state.day) {
+      var sepD = document.createElement("span");
+      sepD.textContent = "›";
+      el.crumbs.appendChild(sepD);
+      var dBtn = document.createElement("button");
+      dBtn.type = "button";
+      dBtn.className = "crumbs__cur";
+      dBtn.textContent = dayLabel(state.day) + " ✕";
+      dBtn.title = "Показать всё";
+      dBtn.addEventListener("click", function () {
+        state.day = "";
+        state.year = "";
+        state.month = "";
+        refreshAll();
+      });
+      el.crumbs.appendChild(dBtn);
+    }
   }
 
   // «Избранное» и «Скрытые» — не kind, а отдельные флаги: там и фото, и видео,
@@ -1258,6 +1293,90 @@
 
   function fmtNum(n) {
     return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  }
+
+  /* --------------------------------------------------------- «В этот день» */
+  // Полка воспоминаний живёт только на «чистой» главной: во время поиска,
+  // папки, года или альбома она была бы шумом и вдобавок не соответствовала
+  // бы фильтру.
+  function memsVisible() {
+    return !state.dir && !state.q && !state.album && !state.year &&
+      !state.month && !state.day && !state.kind;
+  }
+
+  function loadMemories() {
+    if (!memsVisible()) { el.mems.hidden = true; return; }
+    api("/api/memories?tz=" + tzOffset()).then(function (data) {
+      renderMemories(data);
+    }).catch(function () { el.mems.hidden = true; });
+  }
+
+  function openMemoryDay(day, year) {
+    state.day = day || "";
+    state.year = year ? String(year) : "";
+    state.month = "";
+    refreshAll();
+  }
+
+  function renderMemories(data) {
+    var years = (data && data.years) || [];
+    el.mems.textContent = "";
+    if (!years.length) { el.mems.hidden = true; return; }
+
+    var head = document.createElement("div");
+    head.className = "mems__head";
+    var title = document.createElement("div");
+    title.className = "mems__title";
+    title.textContent = "В этот день · " + dayLabel(data.day);
+    head.appendChild(title);
+    // «Все» — весь день во всех годах: одна крошка, дальше обычная лента
+    var all = document.createElement("button");
+    all.type = "button";
+    all.className = "mems__all";
+    all.textContent = "Все " + fmtNum(data.total);
+    all.addEventListener("click", function () {
+      openMemoryDay(data.day, null);
+    });
+    head.appendChild(all);
+    el.mems.appendChild(head);
+
+    var row = document.createElement("div");
+    row.className = "mems__row";
+    years.forEach(function (g) {
+      var card = document.createElement("div");
+      card.className = "mem";
+
+      var pics = document.createElement("div");
+      pics.className = "mem__pics";
+      (g.photos || []).forEach(function (p) {
+        var im = document.createElement("img");
+        im.loading = "lazy";
+        im.alt = p.name || "";
+        im.src = "/img/thumb/?p=" + encodeURIComponent(p.path);
+        im.addEventListener("error", function () { im.remove(); });
+        pics.appendChild(im);
+      });
+      card.appendChild(pics);
+
+      var cap = document.createElement("button");
+      cap.type = "button";
+      cap.className = "mem__cap";
+      cap.textContent = (g.ago === 1 ? "год назад" : g.ago + " г. назад") +
+        " · " + fmtNum(g.count);
+      cap.title = "Показать " + dayLabel(data.day) + " " + g.year;
+      card.appendChild(cap);
+
+      // и по снимку, и по подписи — один и тот же день того же года
+      pics.addEventListener("click", function () {
+        openMemoryDay(data.day, g.year);
+      });
+      cap.addEventListener("click", function () {
+        openMemoryDay(data.day, g.year);
+      });
+      row.appendChild(card);
+    });
+    el.mems.appendChild(row);
+    el.mems.hidden = false;
   }
 
   /* -------------------------------------------------------------- timeline */
@@ -1442,6 +1561,9 @@
              "&tz=" + tzOffset();
     }
     if (state.month) { url += "&month=" + encodeURIComponent(state.month); }
+    if (state.day) {
+      url += "&day=" + encodeURIComponent(state.day) + "&tz=" + tzOffset();
+    }
 
     // иконку порядка больше не прячем: сортировка работает и в поиске
     api(url).then(function (data) {
@@ -2750,6 +2872,7 @@
     if (state.kind) { parts.push("kind=" + state.kind); }
     if (state.year) { parts.push("year=" + state.year); }
     if (state.month) { parts.push("month=" + state.month); }
+    if (state.day) { parts.push("day=" + encodeURIComponent(state.day)); }
     var next = parts.length ? "#" + parts.join("&") : "";
     if (location.hash !== next) {
       history.replaceState(null, "", location.pathname + location.search + next);
@@ -2767,6 +2890,7 @@
     syncKindSeg();
     state.year = h.year || "";
     state.month = h.month || "";
+    state.day = h.day || "";
     el.search.value = state.q;
   }
 
@@ -2778,6 +2902,7 @@
     loadFolders();
     loadTimeline();
     renderCrumbs();
+    loadMemories();
     loadPhotos(true);
   }
 
@@ -3136,6 +3261,7 @@
   loadAlbums();
   loadTimeline();
   renderCrumbs();
+  loadMemories();
   loadPhotos(true);
   pollScan();
 })();

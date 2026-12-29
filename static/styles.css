@@ -483,6 +483,76 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 .year__count { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .year--active .year__count { color: #9db6ee; }
 
+/* --------------------------------------------------------- «В этот день» */
+/* Полка воспоминаний: карточка = один год. Снимки внутри — по 6 штук,
+   дальше человек жмёт «Все» и попадает в обычную ленту этого дня. */
+.mems {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 12px;
+  padding: 10px 12px 12px;
+  margin-bottom: 14px;
+}
+.mems[hidden] { display: none; }
+.mems__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.mems__title { font-size: 14px; font-weight: 600; color: var(--text); }
+.mems__all {
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+  min-height: 30px;
+}
+.mems__all:hover { border-color: var(--accent); color: #bcd0ff; }
+.mems__row {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+.mem {
+  flex: 0 0 auto;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.mem__pics { display: flex; cursor: pointer; }
+.mem__pics img {
+  width: 62px;
+  height: 62px;
+  object-fit: cover;
+  display: block;
+}
+.mem__pics img + img { border-left: 1px solid var(--bg); }
+.mem__cap {
+  display: block;
+  width: 100%;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  padding: 5px 8px;
+  text-align: left;
+  cursor: pointer;
+  min-height: 26px;
+  white-space: nowrap;
+}
+.mem__cap:hover { color: #bcd0ff; }
+
 /* --------------------------------------------------------------- months */
 .months {
   display: grid;

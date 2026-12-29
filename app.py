@@ -3022,6 +3022,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self._kind_counts(query, user))
         elif path == "/api/timeline":
             self._json(200, self._timeline(query, user))
+        elif path == "/api/memories":
+            self._json(200, self._memories(query, user))
         elif path == "/api/photos":
             self._json(200, self._photos(query, user))
         elif path.startswith("/api/photos/"):
@@ -5078,7 +5080,11 @@ class Handler(BaseHTTPRequestHandler):
                 params.extend(cids)
         # ?mmdd=05-14 — только снимки этого календарного дня (месяц-день).
         # Так работает «день рождения мамы»: дата берётся из карточки человека.
-        mmdd = (query.get("mmdd", [""])[0] or "").strip()
+        # ?day=MM-DD — «в этот день»: одно и то же число в прошлые годы.
+        # Тот же SQL, что у mmdd (его ставит разбор «дня рождения»), но это
+        # отдельный параметр: клиенты присылают его из полки воспоминаний.
+        day_only = (query.get("day", [""])[0] or "").strip()
+        mmdd = day_only or (query.get("mmdd", [""])[0] or "").strip()
         if mmdd:
             days = [d for d in mmdd.split(",") if len(d) == 5]
             if days:
@@ -5885,6 +5891,53 @@ class Handler(BaseHTTPRequestHandler):
                 out[code] = conn.execute(
                     "SELECT COUNT(*) FROM photos" + clause, params).fetchone()[0]
         return {"counts": out}
+
+    def _memories(self, query, user):
+        """«В этот день»: что снимали в это же число в прошлые годы.
+
+        День считаем в поясе смотрящего: контейнер живёт в UTC, и снимок
+        вечером 29 декабря по Омску лежит в базе как 29 декабря — без пояса
+        он бы уехал в чужое число. Текущий год не показываем: «год назад» —
+        это воспоминание, а сегодняшние снимки человек и так видел.
+        """
+        tz = self._tz_mod(query)
+        vis, vparams = access_sql(user)
+        if vis is None:
+            return {"day": "", "years": [], "total": 0}
+        with db() as conn:
+            day = conn.execute(
+                "SELECT strftime('%m-%d', 'now', " + tz + ")").fetchone()[0]
+            now_year = int(conn.execute(
+                "SELECT strftime('%Y', 'now', " + tz + ")").fetchone()[0])
+            rows = conn.execute(
+                "SELECT id, path, name, size, w, h, kind, dur, hidden, lat, lon,"
+                " place, COALESCE(taken, mtime) AS ts,"
+                " CAST(strftime('%Y', COALESCE(taken, mtime), 'unixepoch', "
+                + tz + ") AS INTEGER) AS y"
+                " FROM photos WHERE " + vis +
+                " AND strftime('%m-%d', COALESCE(taken, mtime), 'unixepoch', "
+                + tz + ") = ?"
+                " AND hidden = 0"
+                " ORDER BY COALESCE(taken, mtime) DESC", vparams + [day]).fetchall()
+        by_year = {}
+        for r in rows:
+            y = r["y"]
+            if y is None or y >= now_year:
+                continue
+            by_year.setdefault(y, []).append(r)
+        years = []
+        # Свежие годы первыми, старые — не больше восьми: полка не должна
+        # превращаться во второй архив.
+        for y in sorted(by_year, reverse=True)[:8]:
+            group = by_year[y]
+            years.append({
+                "year": y,
+                "ago": now_year - y,
+                "count": len(group),
+                "photos": [self._photo_out(r, 0, user) for r in group[:6]],
+            })
+        total = sum(e["count"] for e in years)
+        return {"day": day, "years": years, "total": total}
 
     def _photos(self, query, user):
         try:
