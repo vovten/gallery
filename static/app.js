@@ -1827,7 +1827,7 @@
     el.lbDateForm.hidden = true;
     var index = parseInt(el.lightbox.dataset.index || "0", 10);
     var isVid = item.kind === "video";
-    var dur = isVid ? fmtDur(item.duration) : "";
+    // длительность в подписи не нужна: у ролика она есть в органах плеера
     // Дата — ссылка на свой месяц (как строка каталога ниже): тап переносит ленту.
     var when = item.ts != null ? fmtWhen(item.ts) : "";
     var ym = yearMonthOf(item);
@@ -1840,11 +1840,9 @@
     }
     if (el.lbMetaRest) {
       el.lbMetaRest.textContent = (when ? " · " : "") + fmtSize(item.size) +
-        (dur ? " · " + dur : "") +
         " · " + (index + 1) + "/" + state.items.length;
     } else {
       el.lbMeta.textContent = when + " · " + fmtSize(item.size) +
-        (dur ? " · " + dur : "") +
         " · " + (index + 1) + "/" + state.items.length;
     }
   }
@@ -1939,6 +1937,18 @@
   // перекодировать файл — на тот же адрес он потом отдаст совместимую копию,
   // и достаточно нажать play ещё раз.
   if (el.lbVideo) {
+    // двойной клик по половине ролика — перемотка на 10 с, как в YouTube
+    el.lbVideo.addEventListener("dblclick", function (e) {
+      e.preventDefault();
+      var r = el.lbVideo.getBoundingClientRect();
+      var back = (e.clientX - r.left) < r.width / 2;
+      var step = 10;
+      var t = el.lbVideo.currentTime + (back ? -step : step);
+      if (t < 0) { t = 0; }
+      if (el.lbVideo.duration && t > el.lbVideo.duration) { t = el.lbVideo.duration; }
+      try { el.lbVideo.currentTime = t; } catch (err) {}
+      flash(back ? "−10 с" : "+10 с");
+    });
     el.lbVideo.addEventListener("error", function () {
       var pid = parseInt(el.lbVideo.dataset.pid || "0", 10);
       if (!pid) { return; }
@@ -2883,7 +2893,8 @@
       var item = items[i];
       var code = funnelCode(item);
       var on = funnelEnabled(code);
-      item.classList.toggle("menu__item--off", state.isAdmin && !on);
+      // «Скрытые» — отдельная галочка, а не запрещённый пункт: серым не рисуем
+      item.classList.toggle("menu__item--off", state.isAdmin && !on && code !== "hidden");
       if (!state.isAdmin) { item.hidden = !on; }
     }
     // Обычному пользователю выключили то, что у него сейчас выбрано —
