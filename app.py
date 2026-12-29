@@ -2718,7 +2718,13 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
-        print("%s - %s" % (self.address_string(), fmt % args), flush=True)
+        # Клиент в журнале: без него не отличить приложение от браузера,
+        # а жалобы «кнопка не работает» приходят ровно с двух клиентов.
+        ua = (self.headers.get("User-Agent") or "-") if self.headers else "-"
+        app = (self.headers.get("X-Client") or "") if self.headers else ""
+        tail = (" " + app) if app else ""
+        print("%s - %s [%s%s]" % (self.address_string(), fmt % args, ua[:80], tail),
+              flush=True)
 
     # ---- plumbing
     def _client_ip(self):

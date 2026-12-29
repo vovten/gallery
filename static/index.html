@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Фотографии</title>
-  <link rel="stylesheet" href="/styles.css?v=1.35.2">
+  <link rel="stylesheet" href="/styles.css?v=1.35.3">
 </head>
 <body class="folders-collapsed">
   <header class="topbar">
@@ -238,6 +238,11 @@
       <div class="months" id="months"></div>
       <div class="mems" id="mems" hidden></div>
       <div class="gridstatus" id="status"></div>
+      <!-- «Похожие»: выход всегда под рукой, а не только крестиком в крошках -->
+      <div class="simbar" id="simbar" hidden>
+        <span class="simbar__text" id="simbarText"></span>
+        <button class="simbar__btn" id="simbarAll" type="button">Показать все</button>
+      </div>
       <div class="grid" id="grid"></div>
       <div class="gridactions">
         <button id="more" class="btn" hidden>Показать ещё</button>
@@ -502,6 +507,6 @@
     </form>
   </div>
 
-  <script src="/app.js?v=1.35.2"></script>
+  <script src="/app.js?v=1.35.3"></script>
 </body>
 </html>

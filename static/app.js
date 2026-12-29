@@ -10,6 +10,9 @@
     timeline: document.getElementById("timeline"),
     months: document.getElementById("months"),
     mems: document.getElementById("mems"),
+    simbar: document.getElementById("simbar"),
+    simbarText: document.getElementById("simbarText"),
+    simbarAll: document.getElementById("simbarAll"),
     status: document.getElementById("status"),
     search: document.getElementById("search"),
     searchForm: document.getElementById("searchForm"),
@@ -1670,6 +1673,8 @@
     // иконку порядка больше не прячем: сортировка работает и в поиске
     api(url).then(function (data) {
       state.total = data.total;
+      // полоса «похожих» живёт только в этом режиме
+      if (el.simbar) { el.simbar.hidden = true; }
       // пришли по ссылке #sim=… — имя исходного кадра берём из ответа
       if (sim && !state.similarName && data.source) {
         state.similarName = data.source.name || "фото";
@@ -1731,6 +1736,11 @@
             : "По описанию · " + (shown ? "показано " + shown : "ничего не нашлось");
         }
       } else if (sim) {
+        // полоса над сеткой: выйти из подборки можно одним тапом, не ища крестик
+        if (el.simbar) {
+          el.simbarText.textContent = "Похожие на «" + state.similarName + "»";
+          el.simbar.hidden = false;
+        }
         el.status.textContent = state.total
           ? "Похожие на «" + state.similarName + "» · " + state.total
           : "Похожего не нашлось";
@@ -2923,6 +2933,7 @@
   }
 
   el.lbSimilar.addEventListener("click", openSimilarFromLightbox);
+  if (el.simbarAll) { el.simbarAll.addEventListener("click", exitSimilar); }
   el.lbShare.addEventListener("click", openShare);
   if (el.lbFav) { el.lbFav.addEventListener("click", toggleFav); }
   if (el.lbHide) { el.lbHide.addEventListener("click", toggleHide); }
