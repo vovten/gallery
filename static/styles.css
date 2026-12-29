@@ -668,6 +668,23 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 }
 
 .lb__img[hidden], .lb__video[hidden] { display: none; }
+
+/* подсказка двойного клика по ролику: два шеврона у края, без плашки */
+.lb__seek {
+  position: absolute;
+  top: 50%;
+  left: 6%;
+  transform: translateY(-50%);
+  font-size: 56px;
+  line-height: 1;
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, .65);
+  transition: opacity .12s linear;
+}
+.lb__seek--right { left: auto; right: 6%; }
+.lb__seek--on { opacity: .85; }
 .lb__video {
   max-width: calc(100% - 140px);
   max-height: calc(100% - 90px);

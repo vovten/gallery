@@ -34,6 +34,8 @@
     lightbox: document.getElementById("lightbox"),
     lbImg: document.getElementById("lbImg"),
     lbVideo: document.getElementById("lbVideo"),
+    lbSeekLeft: document.getElementById("lbSeekLeft"),
+    lbSeekRight: document.getElementById("lbSeekRight"),
     kindWrap: document.getElementById("kindWrap"),
     kindBtn: document.getElementById("kindBtn"),
     kindMenu: document.getElementById("kindMenu"),
@@ -1937,17 +1939,30 @@
   // перекодировать файл — на тот же адрес он потом отдаст совместимую копию,
   // и достаточно нажать play ещё раз.
   if (el.lbVideo) {
-    // двойной клик по половине ролика — перемотка на 10 с, как в YouTube
+    // двойной клик по половине ролика — перемотка, как в YouTube: шаг 10 с,
+    // а частые клики подряд прибавляют по 5 с (10, 15, 20…)
+    var seekChain = 0, seekChainAt = 0, seekTimer = 0;
     el.lbVideo.addEventListener("dblclick", function (e) {
       e.preventDefault();
       var r = el.lbVideo.getBoundingClientRect();
       var back = (e.clientX - r.left) < r.width / 2;
-      var step = 10;
+      var now = Date.now();
+      seekChain = (now - seekChainAt < 1500) ? seekChain + 1 : 0;
+      seekChainAt = now;
+      var step = 10 + 5 * seekChain;
       var t = el.lbVideo.currentTime + (back ? -step : step);
       if (t < 0) { t = 0; }
       if (el.lbVideo.duration && t > el.lbVideo.duration) { t = el.lbVideo.duration; }
       try { el.lbVideo.currentTime = t; } catch (err) {}
-      flash(back ? "−10 с" : "+10 с");
+      // подсказка — только шевроны у края, без цифр и плашки
+      var hint = back ? el.lbSeekLeft : el.lbSeekRight;
+      if (hint) {
+        el.lbSeekLeft.classList.remove("lb__seek--on");
+        el.lbSeekRight.classList.remove("lb__seek--on");
+        hint.classList.add("lb__seek--on");
+        clearTimeout(seekTimer);
+        seekTimer = setTimeout(function () { hint.classList.remove("lb__seek--on"); }, 700);
+      }
     });
     el.lbVideo.addEventListener("error", function () {
       var pid = parseInt(el.lbVideo.dataset.pid || "0", 10);
