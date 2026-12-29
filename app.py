@@ -803,6 +803,24 @@ def own_upload_base(user):
         return ""
 
 
+def folder_roots(user):
+    """Корни для окна папок.
+
+    У «только альбомы» корней нет, но если он включил выгрузку с телефона,
+    у него есть своя папка — иначе кнопка 📁 открывала бы пустой список,
+    хотя файлы на диске лежат.
+    """
+    roots = list(user_roots(user))
+    if user and user.get("albums_only") and not user.get("is_admin") \
+            and user.get("phone_upload"):
+        base = own_upload_base(user)
+        if base:
+            real = os.path.realpath(base)
+            if real not in [os.path.realpath(r) for r in roots]:
+                roots.append(base)
+    return roots
+
+
 def allowed_path(real, user):
     """Лежит ли resolved-путь внутри доступных пользователю корней."""
     if not real:
@@ -4491,7 +4509,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _folders(self, parent, user):
         parent = parent or ""
-        roots = user_roots(user)
+        roots = folder_roots(user)
         if not roots:
             return {"parent": parent, "folders": []}
         if parent:
@@ -4540,7 +4558,7 @@ class Handler(BaseHTTPRequestHandler):
         Возвращаем только непустые (в них есть фото) и только те, куда
         человеку действительно можно: `denied_path` проверяется как везде.
         """
-        roots = user_roots(user)
+        roots = folder_roots(user)
         if not roots:
             return {"q": q, "folders": []}
         needle = q.lower()

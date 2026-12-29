@@ -230,6 +230,11 @@
     // папки прячем только когда смотреть нечего: «только альбомы» и нет выгрузки.
     // Включена выгрузка — у человека появляется своя папка на диске, и панель нужна.
     var on = hideFolders();
+    var wasHidden = state.foldersHidden === true;
+    state.foldersHidden = on;
+    // папки вернулись (админ включил выгрузку) — список надо перечитать,
+    // иначе панель откроется пустой до перезагрузки страницы
+    if (wasHidden && !on) { loadFolders(); }
     if (el.foldersToggle) {
       el.foldersToggle.hidden = on;
       var chev = el.foldersToggle.querySelector(".foldersBtn__chev");
@@ -2990,6 +2995,11 @@
     setTimeout(function () { document.getElementById("pwdOld").focus(); }, 50);
   }
 
+  /**
+   * Свои права. Читаем не только при загрузке: админ может поменять учётку,
+   * пока вкладка открыта, и тогда кнопки должны появиться без перезагрузки.
+   */
+  function loadMe() {
   api("/api/me").then(function (d) {
     if (d.must_change) { showPwdGate(); }
     if (d.user) {
@@ -3027,6 +3037,13 @@
     state.searchReady = false;
     state.searchMode = "auto";
     syncMode();
+  });
+  }
+
+  loadMe();
+  // вернулись во вкладку — перечитываем права (админ мог всё поменять)
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") { loadMe(); }
   });
 
   applyHash();
