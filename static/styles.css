@@ -1879,35 +1879,3 @@ body.no-scroll { overflow: hidden; }
 /* display:flex перебивает [hidden] — правило нужно с !important */
 .lb__namepill[hidden] { display: none !important; }
 
-/* «Похожие»: полоса над сеткой — выход одним тапом, независимо от крошек */
-.simbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 10px;
-  padding: 7px 10px;
-  border-radius: 9px;
-  background: var(--panel2, #171a22);
-  border: 1px solid var(--line, #2a2f3a);
-}
-.simbar__text {
-  flex: 1;
-  min-width: 0;
-  font-size: 12.5px;
-  color: var(--muted, #8b93a3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.simbar__btn {
-  flex: none;
-  font: inherit;
-  font-size: 12.5px;
-  padding: 4px 10px;
-  border-radius: 7px;
-  color: var(--accent-text, #8fb4ff);
-  background: transparent;
-  border: 1px solid var(--line, #2a2f3a);
-  cursor: pointer;
-}
-.simbar__btn:hover { background: rgba(255, 255, 255, .07); }
