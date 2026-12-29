@@ -1353,6 +1353,28 @@
     refreshAll();
   }
 
+  /**
+   * «Сколько лет назад» по-русски: 1 год, 2 года, 3 года, 4 года, 5 лет …
+   *
+   * Сокращение «г.» экономит два символа, но читается как дата, а не как
+   * «столько-то лет назад». Исключение 11–14 — «лет», хотя последняя цифра 1–4.
+   */
+  function agoLabel(n) {
+    var num = Math.abs(parseInt(n, 10) || 0);
+    var tail = num % 100;
+    var word;
+    if (tail >= 11 && tail <= 14) {
+      word = "лет";
+    } else if (num % 10 === 1) {
+      word = "год";
+    } else if (num % 10 >= 2 && num % 10 <= 4) {
+      word = "года";
+    } else {
+      word = "лет";
+    }
+    return num + " " + word + " назад";
+  }
+
   function renderMemories(data) {
     var years = (data && data.years) || [];
     el.mems.textContent = "";
@@ -1431,8 +1453,7 @@
       var cap = document.createElement("button");
       cap.type = "button";
       cap.className = "mem__cap";
-      cap.textContent = (g.ago === 1 ? "год назад" : g.ago + " г. назад") +
-        " · " + fmtNum(g.count);
+      cap.textContent = agoLabel(g.ago) + " · " + fmtNum(g.count);
       cap.title = "Показать " + dayLabel(data.day) + " " + g.year;
       card.appendChild(cap);
 
