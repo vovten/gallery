@@ -6357,6 +6357,10 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             limit, offset = 60, 0
 
+        # auto=1 — «отметить сразу все группы»: экран листает по 40 групп,
+        # а лишних фото в библиотеке тысячи, поэтому набор для удаления
+        # считает сервер по всему кэшу, а не клиент по загруженной странице.
+        want_auto = (query.get("auto", ["0"])[0] or "0") not in ("", "0", "false")
         out = {"ok": True, "threshold": t, "total_groups": 0, "total_photos": 0,
                "extra": 0, "extra_bytes": 0, "groups": [], "limit": limit,
                "offset": offset, "semantic": False}
@@ -6365,7 +6369,7 @@ class Handler(BaseHTTPRequestHandler):
         if (cached and not DUP_CACHE.get("stale")
                 and DUP_CACHE.get("key") == round(t, 4)
                 and now - DUP_CACHE.get("ts", 0) < DUP_TTL):
-            return self._dups_pack(cached, out, limit, offset)
+            return self._dups_pack(cached, out, limit, offset, want_auto)
 
         payload, err = self._dups_fetch(t)
         if payload is None:
@@ -6421,9 +6425,9 @@ class Handler(BaseHTTPRequestHandler):
         }
         DUP_CACHE.update({"key": round(t, 4), "ts": now, "data": data, "stale": False})
         out["semantic"] = True
-        return self._dups_pack(data, out, limit, offset)
+        return self._dups_pack(data, out, limit, offset, want_auto)
 
-    def _dups_pack(self, data, out, limit, offset):
+    def _dups_pack(self, data, out, limit, offset, auto=False):
         """Отдать страницу групп + общие цифры (одно место для кэша и расчёта)."""
         out["threshold"] = data["threshold"]
         out["total_groups"] = data["total_groups"]
@@ -6443,6 +6447,24 @@ class Handler(BaseHTTPRequestHandler):
                 })
             items.append(row)
         out["groups"] = items
+        if auto:
+            # Параллельные списки вместо словаря: 6 тысяч пар «id — размер»
+            # это ~120 КБ, а объект с ключами-строками вдвое дороже.
+            ids, sizes, total = [], [], 0
+            for g in data["groups"]:
+                its = g["items"]
+                best = 0
+                for i in range(1, len(its)):
+                    if its[i]["size"] > its[best]["size"]:
+                        best = i
+                for i, m in enumerate(its):
+                    if i == best:
+                        continue
+                    ids.append(m["id"])
+                    sizes.append(m["size"])
+                    total += m["size"]
+            out["auto"] = {"ids": ids, "sizes": sizes,
+                           "count": len(ids), "bytes": total}
         return out
 
     def _memories(self, query, user):

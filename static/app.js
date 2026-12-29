@@ -3293,8 +3293,11 @@
   // Группы почти одинаковых фото считает сервис поиска на PC (косинус SigLIP
   // выше порога). Здесь только показ и удаление: файл уезжает в корзину NAS,
   // поэтому экран админский.
-  var dupsState = { groups: [], sel: {}, totalGroups: 0, offset: 0,
-                    loading: false, threshold: 0.999 };
+  // sizes — размеры файлов из «отметить все группы»: их id приходят с сервера,
+  // а в загруженных страницах таких картинок ещё нет, и без карты
+  // «освободится» показывало бы заниженное число.
+  var dupsState = { groups: [], sel: {}, sizes: {}, totalGroups: 0, offset: 0,
+                    loading: false, threshold: 0.999, autoBusy: false };
 
   function openDups() {
     if (!el.dupsDlg) { return; }
@@ -3312,6 +3315,7 @@
     if (reset) {
       dupsState.groups = [];
       dupsState.sel = {};
+      dupsState.sizes = {};
       dupsState.offset = 0;
       dupsState.totalGroups = 0;
       el.dupsList.textContent = "";
@@ -3451,6 +3455,7 @@
       if (!dupsState.sel.hasOwnProperty(k)) { continue; }
       n++;
       if (map[k]) { bytes += map[k].size; }
+      else if (dupsState.sizes[k]) { bytes += dupsState.sizes[k]; }
     }
     el.dupsPicked.textContent = n
       ? ("Отмечено: " + n + " · освободится " + fmtSize(bytes))
@@ -3459,16 +3464,37 @@
     el.dupsDel.textContent = n ? ("Удалить отмеченные (" + n + ")") : "Удалить отмеченные";
   }
 
+  // Групп тысячи, а на экране — 40: набор для уборки считает сервер по всему
+  // кэшу (auto=1), иначе «оставить по одному» чистило бы только видимое.
   function dupsAutoPick() {
-    dupsState.sel = {};
-    dupsState.groups.forEach(function (g) {
-      var best = dupsBestIndex(g.items);
-      g.items.forEach(function (it, i) {
-        if (i !== best) { dupsState.sel[it.id] = true; }
+    if (dupsState.autoBusy) { return; }
+    dupsState.autoBusy = true;
+    el.dupsPicked.textContent = "Считаю лишние файлы по всем группам…";
+    api("/api/duplicates?t=" + dupsState.threshold + "&limit=0&auto=1")
+      .then(function (d) {
+        dupsState.autoBusy = false;
+        var a = d && d.auto;
+        if (!a || !(a.ids || []).length) {
+          el.dupsPicked.textContent = "Лишних файлов не нашлось";
+          return;
+        }
+        var sel = {};
+        var sizes = {};
+        var ids = a.ids || [];
+        var szs = a.sizes || [];
+        for (var i = 0; i < ids.length; i++) {
+          sel[ids[i]] = true;
+          sizes[ids[i]] = szs[i] || 0;
+        }
+        dupsState.sel = sel;
+        dupsState.sizes = sizes;
+        paintDupSel();
+        updateDupsPicked();
+      })
+      .catch(function (e) {
+        dupsState.autoBusy = false;
+        el.dupsPicked.textContent = "Не получилось: " + e.message;
       });
-    });
-    paintDupSel();
-    updateDupsPicked();
   }
 
   function dupsDelete() {
@@ -3483,16 +3509,34 @@
       yes: "Удалить",
       onYes: function () {
         el.dupsDel.disabled = true;
-        postJson("/api/admin/photos/delete", { ids: ids }).then(function (d) {
-          var n = (d.ids || []).length;
-          var bad = (d.errors || []).length;
-          el.dupsSub.textContent = "Удалено " + n + (bad ? (", ошибок " + bad) : "") +
-            " · пересчитываю группы";
-          loadDups(true);
-        }).catch(function (e) {
-          el.dupsSub.textContent = "Не получилось удалить: " + e.message;
-          el.dupsDel.disabled = false;
-        });
+        // Пачками по 200: один запрос на 3,5 тысячи файлов идёт минуту,
+        // а браузер всё это время не показывает, живой ли экран.
+        var CHUNK = 200;
+        var done = 0;
+        var bad = 0;
+        var at = 0;
+        function step() {
+          var part = ids.slice(at, at + CHUNK);
+          if (!part.length) {
+            el.dupsSub.textContent = "Удалено " + done + (bad ? (", ошибок " + bad) : "") +
+              " · пересчитываю группы";
+            loadDups(true);
+            return;
+          }
+          el.dupsSub.textContent = "Удаляю… " + at + " из " + ids.length;
+          postJson("/api/admin/photos/delete", { ids: part }).then(function (d) {
+            done += (d.ids || []).length;
+            bad += (d.errors || []).length;
+            at += part.length;
+            step();
+          }).catch(function (e) {
+            el.dupsSub.textContent = "Не получилось удалить: " + e.message +
+              " (успело " + done + ")";
+            el.dupsDel.disabled = false;
+            loadDups(true);
+          });
+        }
+        step();
       }
     });
   }
