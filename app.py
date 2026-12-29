@@ -2952,6 +2952,12 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._json(200, self._tree(query.get("parent", [""])[0]))
+        elif path == "/api/admin/client_log":
+            # Телефон не у меня: без чтения журнала «у меня крутилка большая»
+            # не проверить — и не понять, какая версия у человека стоит.
+            if not self._admin_guard(user):
+                return
+            self._client_log_read(query)
         elif path.startswith("/img/"):
             self._image(path, query, user)
         elif path == "/api/share":
@@ -3206,6 +3212,24 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as exc:
             return self._json(500, {"error": "не записалось: %s" % exc})
         self._json(200, {"ok": True})
+
+    def _client_log_read(self, query):
+        """Последние строки журнала с телефонов (?tail=8000, максимум 64 КБ)."""
+        try:
+            tail = int(query.get("tail", ["8000"])[0])
+        except (TypeError, ValueError):
+            tail = 8000
+        tail = max(500, min(tail, 65536))
+        try:
+            with open("/data/client_log.txt", "r", encoding="utf-8",
+                      errors="replace") as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                f.seek(max(0, size - tail))
+                text = f.read()
+        except OSError:
+            text = ""
+        self._json(200, {"text": text, "bytes": len(text)})
 
     def _change_password(self, user):
         data = self._read_json() or {}
