@@ -4120,6 +4120,15 @@
   }
 
   if (el.prefs) { el.prefs.addEventListener("click", openPrefs); }
+  // Галочки полок применяются сразу, как только их поставили: человек,
+  // вернувший блок, уходит на главную ожидая увидеть его там, а не ищет
+  // потом, почему он появится только после «Сохранить».
+  function applyViewNow() {
+    saveViewPrefs(readPrefsForm());
+    applyViewPrefs();
+  }
+  if (el.prefEvents) { el.prefEvents.addEventListener("change", applyViewNow); }
+  if (el.prefMems) { el.prefMems.addEventListener("change", applyViewNow); }
   if (el.dupsOpen) { el.dupsOpen.addEventListener("click", openDups); }
   if (el.dupsClose) { el.dupsClose.addEventListener("click", closeDups); }
   if (el.dupsMore) {
