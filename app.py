@@ -110,6 +110,9 @@ EV_HOL_MIN = 8       # фото в праздник: меньше — похож
 EV_BD_MIN = 5        # фото дня рождения, где есть сам именинник
 EV_PLACE_MIN = 60    # «большое скопление» по месту: поездка, а не прогулка
 EV_HOME_MIN = 300    # дома порог втрое выше: там «скопление» и в обычный день
+# Сколько кадров события должно быть с лицом самого человека, чтобы событие
+# считалось его. Поездка отца — не подсказка для учётки сестры.
+EV_PERSON_MIN = 3
 EV_TRIP_KM = 120.0   # города в пределах 120 км — одна поездка (Питер и пригороды)
 EV_TRIP_GAP_S = 40 * 3600   # ночь без снимков поездку не разрывает
 EV_TRIP_SPAN_S = 14 * 86400 # дольше двух недель — уже не поездка
@@ -5096,6 +5099,19 @@ class Handler(BaseHTTPRequestHandler):
         слова: «Галина» находит человека «Галина Николаевна», фамилия — того,
         у кого она записана в имени.
         """
+        exact, words = self._cluster_maps(conn)
+        out = {}
+        for u in users:
+            cid = self._match_cluster(exact, words, u)
+            if cid:
+                out[u["id"]] = "/api/face/cover/%d" % cid
+        return out
+
+    def _cluster_maps(self, conn):
+        """Имена «Людей» → id кластера: точные строки и отдельные слова.
+
+        Крупные кластеры первыми: при равном имени берём того, у кого больше фото.
+        """
         exact, words = {}, {}
 
         def add_exact(text, cid):
@@ -5108,7 +5124,6 @@ class Handler(BaseHTTPRequestHandler):
                 if len(word) >= 3 and word not in words:
                     words[word] = cid
 
-        # Крупные кластеры первыми: при равном имени берём того, у кого больше фото.
         for r in conn.execute(
                 "SELECT id, name FROM face_cluster"
                 " WHERE name IS NOT NULL AND name != '' ORDER BY size DESC"):
@@ -5117,30 +5132,38 @@ class Handler(BaseHTTPRequestHandler):
         for a in conn.execute("SELECT cluster_id, alias FROM face_alias"):
             add_exact(a["alias"], a["cluster_id"])
             add_words(a["alias"], a["cluster_id"])
-        out = {}
-        for u in users:
-            full = (u.get("full_name") or "").strip()
-            first = (u.get("first_name") or "").strip()
-            last = (u.get("last_name") or "").strip()
-            # Полные варианты — по ним совпадение точнее, чем по одному слову.
-            wholes = [x for x in (full,
-                                  (first + " " + last).strip(),
-                                  (last + " " + first).strip()) if x]
-            parts = [x for x in (first, last) if x]
-            cid = None
-            for cand in wholes:
-                cid = exact.get(fold2(cand))
-                if cid:
-                    break
-            if not cid:
-                for cand in parts:
-                    key = fold2(cand)
-                    cid = exact.get(key) or words.get(key)
-                    if cid:
-                        break
+        return exact, words
+
+    def _match_cluster(self, exact, words, u):
+        """Кластер лица для учётки: сначала полное имя, потом отдельные слова.
+
+        Связи «учётка ↔ человек» в базе нет и не нужно: имя в учётке и имя
+        человека — одно слово. Полные варианты точнее одного слова, поэтому
+        сначала «Владимир Алешков», потом «Владимир».
+        """
+        full = (u.get("full_name") or "").strip()
+        first = (u.get("first_name") or "").strip()
+        last = (u.get("last_name") or "").strip()
+        wholes = [x for x in (full,
+                              (first + " " + last).strip(),
+                              (last + " " + first).strip()) if x]
+        for cand in wholes:
+            cid = exact.get(fold2(cand))
             if cid:
-                out[u["id"]] = "/api/face/cover/%d" % cid
-        return out
+                return cid
+        for cand in (first, last):
+            if not cand:
+                continue
+            key = fold2(cand)
+            cid = exact.get(key) or words.get(key)
+            if cid:
+                return cid
+        return None
+
+    def _person_cluster_id(self, conn, user):
+        """Человек из «Людей», который соответствует учётке. None — не нашли."""
+        exact, words = self._cluster_maps(conn)
+        return self._match_cluster(exact, words, user)
 
     def _admin_users(self, path, self_user):
         data = self._read_json() or {}
@@ -7171,6 +7194,16 @@ class Handler(BaseHTTPRequestHandler):
                         " WHERE cluster_id IN (" + marks + ")",
                         [b["id"] for b in birthdays]):
                     members.setdefault(cid, set()).add(pid)
+            # Кадры с лицом самого человека: по ним решаем, какие события ему
+            # вообще показывать. Нет размеченного лица (новый человек, детектор
+            # ещё не прошёл) — фильтр не применяем, иначе полка опустеет.
+            my_photos = set()
+            my_cid = self._person_cluster_id(conn, user)
+            if my_cid is not None:
+                for (pid,) in conn.execute(
+                        "SELECT photo_id FROM face_member WHERE cluster_id = ?",
+                        (my_cid,)):
+                    my_photos.add(pid)
 
         items = []
         for r in rows:
@@ -7263,10 +7296,14 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             if code == "ny":
                 # 31 декабря 2026 — это уже Новый год 2027: человек ищет
-                # подборку по году праздника, а не по двум годам сразу
-                title = "Новый год · %d" % y
+                # подборку по году праздника, а не по двум годам сразу.
+                # «Новый 2007 год» — так говорят; «Новый год · 2007» читается
+                # как название рубрики, а не как название альбома.
+                title = "Новый %d год" % y
             else:
-                title = "%s · %d" % (label, y)
+                # «9 мая 2017», а не «9 мая · 2017»: точка читается как
+                # разделитель рубрики, а это название альбома
+                title = "%s %d" % (label, y)
             e = pack("holiday", key, title, group)
             if e:
                 events.append(e)
@@ -7311,6 +7348,9 @@ class Handler(BaseHTTPRequestHandler):
                 e = pack("birthday", key,
                          "День рождения: %s · %s %d" % (bname, day, y), group)
                 if e:
+                    # Свой день рождения виден всегда: детектор мог не поймать
+                    # именинника, а «ДР Владимира» — это подсказка ему самому.
+                    e["_own"] = my_cid is not None and b["id"] == my_cid
                     events.append(e)
 
         # --- поездки: место, где накопилось много снимков --------------------
@@ -7432,6 +7472,16 @@ class Handler(BaseHTTPRequestHandler):
             if e:
                 events.append(e)
 
+        # Чужие события не предлагаем: в учётке сестры не должно быть подсказки
+        # «собери альбом про поездку отца». Событие — это «где был я».
+        if my_photos:
+            keep = []
+            for e in events:
+                own = e.pop("_own", False)
+                if own or sum(1 for i in e["ids"] if i in my_photos) >= EV_PERSON_MIN:
+                    keep.append(e)
+            events = keep
+
         # Крупное вперёд, но по очереди: если сортировать только по размеру,
         # пять чипов забьют поездки, и праздники с днями рождения человек
         # вообще не увидит. Поэтому берём по одному из каждого вида.
@@ -7481,7 +7531,12 @@ class Handler(BaseHTTPRequestHandler):
         if not key:
             self._json(400, {"error": "нужен key события"})
             return
-        events = self._events_compute(user)
+        # Пояс берём тот же, с каким только что считали полку: у кадров около
+        # полуночи 31 декабря год события зависит от пояса, и с другим поясом
+        # ключ не нашёлся бы — человек получил бы «обновите страницу» на ровном
+        # месте.
+        tz = EV_CACHE.get("tz") if EV_CACHE.get("user") == user["id"] else None
+        events = self._events_compute(user, tz)
         ev = next((e for e in events if e["key"] == key), None)
         if ev is None:
             # событие могло измениться после скана — честно говорим об этом
