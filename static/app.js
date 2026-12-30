@@ -1604,7 +1604,18 @@
   }
 
   /* -------------------------------------------------------------- crumbs */
+  /* Домик синий только когда показана главная: ни папки, ни альбома, ни
+     поиска, ни года, ни места. Иначе это просто выход наверх. */
+  function syncHomeBtn() {
+    if (!el.homeBtn) { return; }
+    var home = !state.dir && !state.album && !state.q && !state.kind &&
+      !state.year && !state.month && !state.day && !state.place && !state.similar;
+    if (home) { el.homeBtn.classList.add("brand__logo--on"); }
+    else { el.homeBtn.classList.remove("brand__logo--on"); }
+  }
+
   function renderCrumbs() {
+    syncHomeBtn();
     el.crumbs.textContent = "";
     var root = document.createElement("button");
     root.type = "button";
@@ -1809,7 +1820,9 @@
       return;
     }
     // tz: праздник и день рождения — это дата на стене, а не UTC
-    api("/api/events/suggest?limit=5&tz=" + tzOffset()).then(function (data) {
+    // 20, а не 5: полка теперь листается свайпом, и человек сам решает,
+    // сколько подборок просмотреть. Сервер считает их всё равно все.
+    api("/api/events/suggest?limit=20&tz=" + tzOffset()).then(function (data) {
       renderEvents(data);
     }).catch(function () { el.evstrip.hidden = true; });
   }

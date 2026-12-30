@@ -518,10 +518,11 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
    шапка — тап по ней, поэтому кнопка осталась одна. Стоит абсолютно в правом
    верхнем углу карточки: в потоке шапки он всё равно читался как «съехал
    влево», потому что справа оставался padding карточки. */
-.evstrip { position: relative; }
-.evstrip__head { padding-right: 30px; }
-.bandctl { position: absolute; top: 4px; right: 4px; display: flex; align-items: center; gap: 2px; }
-.bandbtn { background: rgba(255, 255, 255, .06); border-radius: 8px; }
+/* Крестик стоит в потоке шапки и прижат к правой кромке отрицательным
+   отступом — ровно как у полки «В этот день». Абсолютное позиционирование
+   пробовали: значок всё равно читался смещённым, потому что внутри кнопки
+   оставался её собственный padding. */
+.bandctl { display: flex; align-items: center; gap: 2px; margin-left: auto; margin-right: -8px; }
 .bandbtn {
   background: none;
   border: 0;
@@ -529,9 +530,11 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
   font: inherit;
   font-size: 14px;
   line-height: 1;
-  padding: 5px 8px;
+  /* Горизонтальный padding маленький: символ ✕ должен стоять у самой кромки
+     карточки, а не внутри собственной площадки. */
+  padding: 5px 6px;
   min-height: 30px;
-  min-width: 30px;
+  min-width: 26px;
   cursor: pointer;
   border-radius: 7px;
 }
@@ -2434,3 +2437,8 @@ body.no-scroll { overflow: hidden; }
    отодвигал «Удалить альбом» и читался как часть кнопки. */
 .prefs__row--grow { flex: 1 1 auto; }
 .guestlink__title { flex: 1 1 auto; }
+
+/* Домик — не украшение, а индикатор: синий значит «ты уже в начале».
+   В альбоме или под фильтром он серый: напоминание, что сюда можно вернуться. */
+.brand__logo--on { color: var(--accent); }
+.brand__logo--on:hover { color: var(--accent); }
