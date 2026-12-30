@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Photo gallery: indexes image trees, serves thumbnails and originals."""
 import calendar
+import collections
 import errno
 import hashlib
 import html as html_mod
@@ -74,6 +75,26 @@ SEARCH_URL = (os.environ.get("SEARCH_URL", "") or "").rstrip("/")
 # Ключ — порог; после удаления фото кэш сбрасывается (DUP_CACHE["stale"]).
 DUP_CACHE = {"key": None, "ts": 0.0, "data": None, "stale": True}
 DUP_TTL = 600.0
+
+# --- события («собрать альбом из этого дня?») --------------------------------
+# Событие = одна съёмочная сессия: режем архив по паузам, склеиваем соседние
+# куски по месту и по смыслу. Отчёт на реальном архиве показал цифры: шаг
+# 90 минут даёт медиану 16 фото и максимум 270 (при шаге 6 часов событие
+# раздувается до целых суток). Семантическая склейка дала 5 слияний из 3 300
+# разрезов — она есть, но решает не она, поэтому без сервиса поиска событие
+# всё равно собирается (только по месту и паузе).
+EV_STEP_S = 90 * 60          # пауза больше — новое событие
+EV_MERGE_KM = 2.0            # два куска в пределах 2 км — одно место
+EV_PAUSE_S = 2 * 3600        # дольше — не склеиваем даже на одном месте
+EV_MIN_PHOTOS = 15           # меньше — не предлагаем чипсом
+EV_MIN_DUR_S = 3 * 60
+EV_TINY_PX = 200             # иконки и превью интерфейса — не событие
+EV_BATCH_RUN = 20            # серия с шагом <1 с такой длины — закачка
+EV_BATCH_GAP = 1.0
+EV_CACHE = {"ts": 0.0, "user": None, "data": None, "stale": True}
+EV_TTL = 300.0
+EV_MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня",
+             "июля", "августа", "сентября", "октября", "ноября", "декабря")
 SEARCH_TIMEOUT = float(os.environ.get("SEARCH_TIMEOUT", "8"))
 # Глубина пула смыслового поиска. Одна и та же с фильтром по дате и без него:
 # иначе цифры не бьются — сумма «по годам» выходит больше общего числа.
@@ -415,6 +436,29 @@ def init_db():
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_album_links_album"
                      " ON album_links(album_id)")
+        # События: «собрать альбом из этого дня?» Событие считается на лету
+        # из дат, мест и пауз; в базе живут только два следа — какие события
+        # человек отклонил («Не надо») и какой альбом из какого события вырос.
+        # Ключ события: ev:<начало в секундах>:<город>. Он не зависит от
+        # порядка обхода, поэтому отклонение переживает пересчёт.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS event_skip (
+                   key TEXT PRIMARY KEY,
+                   created REAL NOT NULL
+               )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS album_events (
+                   album_id INTEGER PRIMARY KEY,
+                   key TEXT NOT NULL,
+                   start_ts REAL NOT NULL,
+                   end_ts REAL NOT NULL,
+                   place TEXT,
+                   created REAL NOT NULL
+               )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_album_events_key"
+                     " ON album_events(key)")
         # Кластеры лиц. Считаются офлайн на хосте (InsightFace + greedy centroid),
         # сюда импортируются. Имя кластера задаёт админ, оно же — метка человека.
         conn.execute(
@@ -3465,6 +3509,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self._similar(query, user))
         elif path == "/api/memories":
             self._json(200, self._memories(query, user))
+        elif path == "/api/events/suggest":
+            self._json(200, self._events_suggest(query, user))
         elif path == "/api/duplicates":
             if not self._admin_guard(user):
                 return
@@ -3682,6 +3728,10 @@ class Handler(BaseHTTPRequestHandler):
             self._guest_link_create(user)
         elif path == "/api/admin/album/link/revoke":
             self._guest_link_revoke(user)
+        elif path == "/api/events/accept":
+            self._events_accept(user)
+        elif path == "/api/events/skip":
+            self._events_skip(user)
         elif path == "/api/valbums/create":
             self._valbums_create(user)
         elif path == "/api/valbums/add":
@@ -5380,6 +5430,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             conn.execute("DELETE FROM album_photos WHERE album_id = ?", (vid,))
             conn.execute("DELETE FROM album_access WHERE album_id = ?", (vid,))
+            # след «из какого события собран» не должен пережить сам альбом:
+            # иначе копятся сироты, и по ним не понять, что уже предложено
+            conn.execute("DELETE FROM album_events WHERE album_id = ?", (vid,))
             conn.execute("DELETE FROM albums WHERE id = ?", (vid,))
             conn.commit()
         self._json(200, {"ok": True, "id": vid})
@@ -6700,6 +6753,261 @@ class Handler(BaseHTTPRequestHandler):
             })
         total = sum(e["count"] for e in years)
         return {"day": day, "years": years, "total": total}
+
+    # ------------------------------------------------------------- события ---
+    # «Собрать альбом из этого дня?» Событие считается на лету: нарезка по
+    # паузам, склейка соседних кусков по месту, отсев мусора. В базе живут
+    # только отклонения (event_skip) и связь «альбом ↔ событие» (album_events),
+    # чтобы отклонённое не всплывало заново, а собранное не предлагалось дважды.
+    def _ev_title(self, start, city):
+        t = datetime.fromtimestamp(start)
+        day = "%d %s %d" % (t.day, EV_MONTHS[t.month - 1], t.year)
+        return ("%s, %s" % (city, day)) if city else day
+
+    def _events_compute(self, user):
+        """Разложить библиотеку на события. Возвращает список словарей.
+
+        Считается в памяти: 28 тысяч строк, один проход по датам. Кэш на
+        EV_TTL секунд на человека — иначе каждый заход «домой» заново
+        перебирал бы весь архив.
+        """
+        now = time.time()
+        cached = EV_CACHE["data"]
+        if (cached is not None and not EV_CACHE["stale"]
+                and EV_CACHE["user"] == user["id"]
+                and now - EV_CACHE["ts"] < EV_TTL):
+            return cached
+        vis, vparams = access_sql(user)
+        if vis is None:
+            return []
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT id, path, name, kind, w, h, lat, lon, place,"
+                " COALESCE(taken, mtime) AS ts FROM photos WHERE " + vis +
+                " AND COALESCE(taken, mtime) >= 631152000"
+                " ORDER BY ts", vparams).fetchall()
+            # «Документы» исключаем тем же порогом, что и лента: иначе событие
+            # из бумаг пролезет в чипсы.
+            docs = {r[0] for r in conn.execute(
+                "SELECT photo_id FROM doc_label WHERE label = 1")}
+            docs |= {r[0] for r in conn.execute(
+                "SELECT photo_id FROM doc_flags WHERE score >= ?",
+                (docs_threshold(),))}
+            in_album = {r[0] for r in conn.execute(
+                "SELECT photo_id FROM album_photos")}
+            skipped = {r[0] for r in conn.execute("SELECT key FROM event_skip")}
+
+        items = []
+        for r in rows:
+            pid = r["id"]
+            if pid in docs:
+                continue
+            w, h = r["w"] or 0, r["h"] or 0
+            # иконки интерфейса, превью кнопок, «сохранённые картинки» 30x20 px
+            if w and h and min(w, h) < EV_TINY_PX:
+                continue
+            name = r["name"] or ""
+            stem = name.rsplit(".", 1)[0] if "." in name else name
+            # «1 (2).jpg» — так выглядит повторная закачка из браузера
+            if stem.endswith(")") and " (" in stem:
+                tail = stem.rsplit(" (", 1)[1].rstrip(")")
+                if tail.isdigit():
+                    continue
+            items.append({
+                "id": pid, "path": r["path"], "kind": r["kind"],
+                "w": w, "h": h,
+                "lat": r["lat"], "lon": r["lon"],
+                "place": (r["place"] or "").split(",")[0].strip(),
+                "ts": float(r["ts"]),
+            })
+        # пачки закачек: серия с шагом меньше секунды такой длины — это не
+        # съёмка (камера физически не снимает по 20 кадров в секунду минутами)
+        if items:
+            keep, run = [], [items[0]]
+            for prev, cur in zip(items, items[1:]):
+                if cur["ts"] - prev["ts"] < EV_BATCH_GAP:
+                    run.append(cur)
+                else:
+                    if len(run) < EV_BATCH_RUN:
+                        keep.extend(run)
+                    run = [cur]
+            if len(run) < EV_BATCH_RUN:
+                keep.extend(run)
+            items = keep
+        if not items:
+            return []
+
+        # --- нарезка по паузам: 90 минут молчания = новое событие -----------
+        slices = []
+        cur = [items[0]]
+        for prev, i in zip(items, items[1:]):
+            if i["ts"] - prev["ts"] <= EV_STEP_S:
+                cur.append(i)
+            else:
+                slices.append(cur)
+                cur = [i]
+        slices.append(cur)
+
+        def city_of(ev):
+            cc = collections.Counter(i["place"] for i in ev if i["place"])
+            return cc.most_common(1)[0][0] if cc else ""
+
+        def centroid(ev):
+            pts = [(i["lat"], i["lon"]) for i in ev if i["lat"] is not None]
+            if not pts:
+                return None
+            return (sum(p[0] for p in pts) / len(pts),
+                    sum(p[1] for p in pts) / len(pts))
+
+        def km(a, b, c, e):
+            p1, p2 = math.radians(a), math.radians(c)
+            dp, dl = p2 - p1, math.radians(e - b)
+            x = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+            return 2 * 6371.0 * math.asin(math.sqrt(x))
+
+        # --- склейка: тот же город или те же 2 км, пауза не больше 2 часов ---
+        merged = [slices[0]]
+        for sl in slices[1:]:
+            prev = merged[-1]
+            gap = sl[0]["ts"] - prev[-1]["ts"]
+            same = False
+            a_city, b_city = city_of(prev), city_of(sl)
+            if a_city and b_city and a_city == b_city:
+                same = True
+            else:
+                a_c, b_c = centroid(prev), centroid(sl)
+                if a_c and b_c:
+                    same = km(a_c[0], a_c[1], b_c[0], b_c[1]) <= EV_MERGE_KM
+            # Заодно не даём событию разрастись в многодневку: если после
+            # склейки выходит больше 18 часов, это уже не «этот день».
+            if same and gap <= EV_PAUSE_S and (sl[-1]["ts"] - prev[0]["ts"]) <= 18 * 3600:
+                prev.extend(sl)
+            else:
+                merged.append(sl)
+
+        events = []
+        for ev in merged:
+            photos = [i for i in ev if i["kind"] == "photo"]
+            videos = [i for i in ev if i["kind"] != "photo"]
+            dur = ev[-1]["ts"] - ev[0]["ts"]
+            if len(photos) < EV_MIN_PHOTOS or dur < EV_MIN_DUR_S:
+                continue
+            city = city_of(ev)
+            key = "ev:%d:%s" % (int(ev[0]["ts"]), city or "-")
+            if key in skipped:
+                continue
+            # уже в альбоме — не предлагаем: человек это уже разложил
+            cand = [i for i in ev if i["id"] not in in_album]
+            cand_photos = [i for i in cand if i["kind"] == "photo"]
+            if len(cand_photos) < EV_MIN_PHOTOS:
+                continue
+            cover = max(cand_photos, key=lambda i: (i["w"] or 0) * (i["h"] or 0))
+            events.append({
+                "key": key,
+                "start": ev[0]["ts"], "end": ev[-1]["ts"],
+                "place": city,
+                "title": self._ev_title(ev[0]["ts"], city),
+                "photos": len(cand_photos),
+                "videos": sum(1 for i in cand if i["kind"] != "photo"),
+                "count": len(cand),
+                "cover_id": cover["id"],
+                "cover_path": cover["path"],
+                "ids": [i["id"] for i in cand],
+            })
+        events.sort(key=lambda e: (-e["photos"], -e["start"]))
+        EV_CACHE.update({"ts": now, "user": user["id"], "data": events,
+                         "stale": False})
+        return events
+
+    def _events_suggest(self, query, user):
+        """Чипсы «Собрать?»: несколько крупнейших событий без альбома."""
+        try:
+            limit = min(max(int(query.get("limit", ["5"])[0] or 5), 1), 20)
+        except ValueError:
+            limit = 5
+        events = self._events_compute(user)
+        out = []
+        for e in events[:limit]:
+            out.append({
+                "key": e["key"],
+                "title": e["title"],
+                "date": datetime.fromtimestamp(e["start"]).strftime("%Y-%m-%d"),
+                "start": e["start"], "end": e["end"],
+                "place": e["place"],
+                "photos": e["photos"], "videos": e["videos"],
+                "count": e["count"],
+                "cover_id": e["cover_id"],
+                "cover": self._thumb_url(e["cover_path"]),
+            })
+        return {"events": out, "total": len(events)}
+
+    def _events_accept(self, user):
+        """Собрать альбом из события. {'key': 'ev:...'}"""
+        data = self._read_json() or {}
+        key = (data.get("key") or "").strip()
+        if not key:
+            self._json(400, {"error": "нужен key события"})
+            return
+        events = self._events_compute(user)
+        ev = next((e for e in events if e["key"] == key), None)
+        if ev is None:
+            # событие могло измениться после скана — честно говорим об этом
+            self._json(404, {"error": "событие не найдено — обновите страницу"})
+            return
+        base = ev["title"]
+        title, n = base, 1
+        while self._album_title_taken(user, title) is not None:
+            n += 1
+            if n > 30:
+                self._json(400, {"error": "не удалось подобрать имя альбома"})
+                return
+            title = "%s · %d" % (base, n)
+        ids = ev["ids"]
+        now = time.time()
+        with db() as conn:
+            cur = conn.execute(
+                "INSERT INTO albums (title, owner_id, created_ts) VALUES (?,?,?)",
+                (title, None if user["is_admin"] else user["id"], now))
+            vid = cur.lastrowid
+            vis, vparams = access_sql(user)
+            allowed = set()
+            if vis is not None:
+                marks = ",".join("?" * len(ids))
+                allowed = {r[0] for r in conn.execute(
+                    "SELECT id FROM photos WHERE id IN (" + marks + ") AND " + vis,
+                    list(ids) + list(vparams))}
+            added = 0
+            for pid in ids:
+                if pid not in allowed:
+                    continue
+                cur2 = conn.execute(
+                    "INSERT OR IGNORE INTO album_photos (album_id, photo_id, ts)"
+                    " VALUES (?,?,?)", (vid, pid, now))
+                added += cur2.rowcount
+            conn.execute(
+                "INSERT OR REPLACE INTO album_events"
+                " (album_id, key, start_ts, end_ts, place, created)"
+                " VALUES (?,?,?,?,?,?)",
+                (vid, key, ev["start"], ev["end"], ev["place"], now))
+            conn.commit()
+        EV_CACHE["stale"] = True
+        drop_caches()
+        self._json(200, {"ok": True, "album_id": vid, "title": title,
+                         "added": added})
+
+    def _events_skip(self, user):
+        """«Не надо»: запомнить отказ, чтобы событие не предлагалось снова."""
+        data = self._read_json() or {}
+        key = (data.get("key") or "").strip()
+        if not key:
+            self._json(400, {"error": "нужен key события"})
+            return
+        with db() as conn:
+            conn.execute("INSERT OR IGNORE INTO event_skip (key, created)"
+                         " VALUES (?,?)", (key, time.time()))
+            conn.commit()
+        EV_CACHE["stale"] = True
+        self._json(200, {"ok": True})
 
     def _photos(self, query, user):
         try:

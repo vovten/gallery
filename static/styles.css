@@ -486,6 +486,80 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 /* --------------------------------------------------------- «В этот день» */
 /* Полка воспоминаний: карточка = один год. Снимки внутри — по 6 штук,
    дальше человек жмёт «Все» и попадает в обычную ленту этого дня. */
+/* Полка «Собрать альбом?»: карточки-события с обложкой и двумя кнопками.
+   Стоит над воспоминаниями и так же сворачивается в горизонтальную ленту. */
+.evstrip {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 12px;
+  padding: 10px 12px 12px;
+  margin-bottom: 14px;
+}
+.evstrip[hidden] { display: none; }
+.evstrip__head {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 8px;
+}
+.evstrip__row {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+.evchip {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+  max-width: 320px;
+}
+.evchip__img {
+  width: 56px;
+  height: 56px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: #10131a;
+  flex: 0 0 auto;
+}
+.evchip__body { min-width: 0; }
+.evchip__title {
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 200px;
+}
+.evchip__sub { font-size: 12px; color: var(--muted); margin: 1px 0 6px; }
+.evchip__act { display: flex; gap: 6px; }
+.evchip__yes, .evchip__no {
+  font: inherit;
+  font-size: 12px;
+  border-radius: 7px;
+  padding: 4px 10px;
+  min-height: 28px;
+  cursor: pointer;
+}
+.evchip__yes {
+  border: 1px solid var(--accent);
+  background: rgba(90, 130, 255, .16);
+  color: #bcd0ff;
+}
+.evchip__yes:hover { background: rgba(90, 130, 255, .26); }
+.evchip__no {
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--muted);
+}
+.evchip__no:hover { color: var(--text); border-color: var(--muted); }
+.evchip__yes:disabled, .evchip__no:disabled { opacity: .5; cursor: default; }
 .mems {
   border: 1px solid var(--line);
   background: var(--panel);

@@ -10,6 +10,7 @@
     timeline: document.getElementById("timeline"),
     months: document.getElementById("months"),
     mems: document.getElementById("mems"),
+    evstrip: document.getElementById("evstrip"),
     status: document.getElementById("status"),
     search: document.getElementById("search"),
     searchForm: document.getElementById("searchForm"),
@@ -1517,6 +1518,109 @@
     }).catch(function () { el.mems.hidden = true; });
   }
 
+  /* ------------------------------------------------- «Собрать альбом?» */
+  // Чипсы событий живут там же, где полка воспоминаний: только на чистой
+  // главной. Во время поиска или в папке предложение «собрать альбом»
+  // относится не к тому, что человек видит, — это было бы враньём.
+  function loadEvents() {
+    if (!memsVisible()) {
+      el.evstrip.hidden = true;
+      el.evstrip.textContent = "";
+      return;
+    }
+    api("/api/events/suggest?limit=5").then(function (data) {
+      renderEvents(data);
+    }).catch(function () { el.evstrip.hidden = true; });
+  }
+
+  function renderEvents(data) {
+    var list = (data && data.events) || [];
+    el.evstrip.textContent = "";
+    if (!list.length) { el.evstrip.hidden = true; return; }
+    var head = document.createElement("div");
+    head.className = "evstrip__head";
+    head.textContent = "Собрать альбом?";
+    el.evstrip.appendChild(head);
+    var row = document.createElement("div");
+    row.className = "evstrip__row";
+    for (var i = 0; i < list.length; i++) {
+      row.appendChild(evChip(list[i]));
+    }
+    el.evstrip.appendChild(row);
+    el.evstrip.hidden = false;
+  }
+
+  function evChip(ev) {
+    var card = document.createElement("div");
+    card.className = "evchip";
+
+    var img = document.createElement("img");
+    img.className = "evchip__img";
+    img.loading = "lazy";
+    img.alt = "";
+    if (ev.cover) { img.src = ev.cover; }
+    card.appendChild(img);
+
+    var body = document.createElement("div");
+    body.className = "evchip__body";
+
+    var title = document.createElement("div");
+    title.className = "evchip__title";
+    title.textContent = ev.title;
+    body.appendChild(title);
+
+    var sub = document.createElement("div");
+    sub.className = "evchip__sub";
+    sub.textContent = fmtNum(ev.photos) + " фото" +
+      (ev.videos ? " · " + fmtNum(ev.videos) + " видео" : "");
+    body.appendChild(sub);
+
+    var act = document.createElement("div");
+    act.className = "evchip__act";
+
+    var yes = document.createElement("button");
+    yes.type = "button";
+    yes.className = "evchip__yes";
+    yes.textContent = "Собрать";
+    var no = document.createElement("button");
+    no.type = "button";
+    no.className = "evchip__no";
+    no.textContent = "Не надо";
+    act.appendChild(yes);
+    act.appendChild(no);
+    body.appendChild(act);
+    card.appendChild(body);
+
+    function busy(on) {
+      yes.disabled = on;
+      no.disabled = on;
+    }
+
+    yes.addEventListener("click", function () {
+      busy(true);
+      postJson("/api/events/accept", { key: ev.key }).then(function (d) {
+        card.parentNode && card.parentNode.removeChild(card);
+        flash("Готово: альбом «" + d.title + "» · " + fmtNum(d.added) + " файлов");
+        loadAlbums();
+        loadEvents();
+      }).catch(function (e) {
+        busy(false);
+        flash("Не получилось: " + e.message);
+      });
+    });
+
+    // «Не надо» — не удаляет ничего, только просьба больше не предлагать.
+    no.addEventListener("click", function () {
+      busy(true);
+      postJson("/api/events/skip", { key: ev.key }).then(function () {
+        card.parentNode && card.parentNode.removeChild(card);
+        if (!el.evstrip.querySelector(".evchip")) { el.evstrip.hidden = true; }
+      }).catch(function () { busy(false); });
+    });
+
+    return card;
+  }
+
   function openMemoryDay(day, year) {
     state.day = day || "";
     state.year = year ? String(year) : "";
@@ -2857,7 +2961,7 @@
     state.sort = val;
     syncSort();
     loadPhotos(true);
-    if (wasSimilar) { renderCrumbs(); loadMemories(); }
+    if (wasSimilar) { renderCrumbs(); loadMemories(); loadEvents(); }
   });
 
   document.addEventListener("click", function (e) {
@@ -3239,6 +3343,7 @@
     loadTimeline();
     renderCrumbs();
     loadMemories();
+    loadEvents();
     loadPhotos(true);
   }
 
@@ -3930,6 +4035,7 @@
   loadTimeline();
   renderCrumbs();
   loadMemories();
+  loadEvents();
   loadPhotos(true);
   pollScan();
 })();
