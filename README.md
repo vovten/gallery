@@ -127,3 +127,22 @@ filters the ranked IDs down to what the caller may see.
 ## License
 
 MIT
+
+## Модули
+
+Один репозиторий — весь софт галереи. Код лежит рядом, данные и модели — вне гита.
+
+| Каталог | Что это | Где работает |
+|---|---|---|
+| `.` | сервер галереи (`app.py`, `auth.py`, `static/`) | контейнер `gallery` на NAS |
+| `semantic/` | индексация SigLIP, лица (InsightFace), кадры видео | PC, systemd-таймеры |
+| `search/` | сервис смыслового поиска (`server.py`, порт 8092) | PC, юнит `gallery-search` |
+| `index/` | образ NAS-индексатора (`nas-build/`) | NAS |
+
+Старые пути `~/projects/gallery-semantic`, `gallery-search`, `gallery-index`
+оставлены симлинками на эти каталоги: юниты systemd и абсолютные пути внутри
+скриптов продолжают работать без правок.
+
+В репозиторий не попадают: `models/`, `renders/`, `tmp/`, `*.db`, индексы
+(`*_index.json`), логи и `.venv` — это гигабайты, они восстанавливаются запуском
+скриптов, а не из гита.

@@ -1,0 +1,18 @@
+# Среда и мусор
+.venv/
+__pycache__/
+*.pyc
+logs*.log
+*.log
+
+# То, что не код: индексы, модели, рендеры, база, тестовые картинки
+models/
+renders/
+tmp/
+*.db
+*.db-wal
+*.db-shm
+*_index.json
+out_*.jpg
+*.jpg
+*.png
