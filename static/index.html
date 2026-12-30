@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Фотографии</title>
-  <link rel="stylesheet" href="/styles.css?v=1.44.4">
+  <link rel="stylesheet" href="/styles.css?v=1.45.0">
 </head>
 <body class="folders-collapsed">
   <header class="topbar">
@@ -38,7 +38,7 @@
                ниже идёт «Фото и видео» без скрытого). Обычному пользователю
                этот пункт и есть «Всё»: скрытое ему не показывается по правам. -->
           <button class="menu__item" type="button" role="menuitem" data-kind=""
-                  data-label-admin="Галерея" data-count="visible">
+                  data-label-admin="Фото и видео" data-count="visible">
             <svg class="icon ico-media" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="5" width="18" height="14" rx="2"/>
@@ -51,7 +51,7 @@
               <rect x="4" y="13" width="7" height="7" rx="1.4"/>
               <circle cx="16.5" cy="16.5" r="3.5"/>
             </svg>
-            <span class="menu__item__label">Галерея</span>
+            <span class="menu__item__label">Фото и видео</span>
             <span class="menu__item__n"></span>
           </button>
           <!-- «Всё» с показом спрятанного — видит только админ -->
@@ -106,16 +106,8 @@
             <span>Избранное</span>
             <span class="menu__item__n" data-count="fav"></span>
           </button>
-          <button class="menu__item" type="button" role="menuitem" data-kind="notes">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M6 3.5h8.2l4.3 4.3v12.7H6z"/>
-              <path d="M14.2 3.5v4.3h4.3"/>
-              <path d="M9 12.4h6.4M9 15.6h6.4M9 18h4"/>
-            </svg>
-            <span>С заметками</span>
-            <span class="menu__item__n" data-count="notes"></span>
-          </button>
+          <!-- «С заметками» из воронки убрано (30.12): заметки ищутся поиском,
+               а лишний пункт только растягивал меню. kind=notes на сервере остался. -->
         </div>
       </div>
       <!-- «Собрать альбом» из того, что сейчас на экране: место или запрос
@@ -226,6 +218,8 @@
                  placeholder="Поиск альбомов…" aria-label="Поиск альбомов">
           <button class="sidepanel__btn sidepanel__btn--plus" id="albumNew" type="button"
                   title="Новый альбом" aria-label="Новый альбом">+</button>
+          <button class="sidepanel__btn sidepanel__chev" id="albumsChev" type="button"
+                  title="Свернуть альбомы" aria-expanded="true">⌃</button>
         </div>
         <nav class="sidepanel__list sidepanel__list--albums" id="valbums"></nav>
       </section>
@@ -428,12 +422,12 @@
     <div class="share__card" role="dialog" aria-modal="true" aria-label="Настройки альбома">
       <button class="share__close" id="albumSetClose" aria-label="Закрыть">✕</button>
       <div class="share__title" id="albumSetTitle">Настройки альбома</div>
-      <label class="share__field">
+      <label class="share__field" id="albumSetNameField">
         <span>Название</span>
         <input id="albumSetName" class="share__input" type="text" maxlength="60"
                autocomplete="off" placeholder="Название альбома">
       </label>
-      <div class="checkrow">
+      <div class="checkrow" id="albumSetAllRow">
         <label class="check">
           <input type="checkbox" id="albumSetAll">
           <span>Доступен всем</span>
@@ -467,6 +461,13 @@
         </div>
         <div class="guestlink__list" id="albumGuestList"></div>
         <div class="share__hint" id="albumGuestHint"></div>
+      </div>
+      <!-- Чужой альбом: убрать его из своей полки. Возврат — в настройках,
+           вкладка «Просмотр», чтобы скрытие не было дорогой в один конец. -->
+      <div class="albumhide" id="albumSetHide" hidden>
+        <button class="prefs__row" id="albumSetHideBtn" type="button">Скрыть из моих подборок</button>
+        <p class="share__note">Альбом останется у владельца. Вернуть можно в настройках →
+          «Просмотр» → «Скрытые альбомы».</p>
       </div>
       <div class="share__hint" id="albumSetHint"></div>
       <button class="share__del" id="albumSetDel" type="button">Удалить альбом</button>
@@ -512,6 +513,26 @@
     <div class="share__card" role="dialog" aria-modal="true" aria-label="Настройки">
       <button class="share__close" id="prefsClose" aria-label="Закрыть">✕</button>
       <div class="share__title">Настройки</div>
+      <div class="prefs__tabs" role="tablist">
+        <button class="prefs__tab prefs__tab--on" id="prefsTabView" type="button"
+                role="tab" aria-selected="true">Просмотр</button>
+        <button class="prefs__tab" id="prefsTabSearch" type="button"
+                role="tab" aria-selected="false">Поиск</button>
+      </div>
+      <div class="prefs__pane" id="prefsPaneView">
+        <div class="prefs__sub">На главной</div>
+        <label class="prefs__check">
+          <input type="checkbox" id="prefMems">
+          <span>Блок «В этот день»</span>
+        </label>
+        <label class="prefs__check">
+          <input type="checkbox" id="prefEvents">
+          <span>Предложения «Собрать альбом?»</span>
+        </label>
+        <div class="prefs__sub">Скрытые альбомы</div>
+        <div class="prefs__hidden" id="prefsHidden"></div>
+      </div>
+      <div class="prefs__pane" id="prefsPaneSearch" hidden>
       <div class="prefs__sub">Поиск</div>
       <label class="prefs__opt">
         <input type="radio" name="prefsMode" id="prefsAuto" value="auto">
@@ -527,15 +548,6 @@
           <i>или Enter</i>
         </span>
       </label>
-      <div class="prefs__sub">На главной</div>
-      <label class="prefs__check">
-        <input type="checkbox" id="prefMems">
-        <span>Блок «В этот день»</span>
-      </label>
-      <label class="prefs__check">
-        <input type="checkbox" id="prefEvents">
-        <span>Предложения «Собрать альбом?»</span>
-      </label>
       <div class="prefs__sub">Прокрутка названий</div>
       <label class="prefs__opt">
         <input type="radio" name="prefSpeed" id="speedSlow" value="45">
@@ -549,6 +561,7 @@
         <input type="radio" name="prefSpeed" id="speedFast" value="130">
         <span><b>Быстро</b><i>130 пикселей в секунду</i></span>
       </label>
+      </div>
       <div class="prefs__admin" id="adminBox" hidden>
         <div class="prefs__sub">Администрирование</div>
         <button class="prefs__row" id="rescan" type="button" hidden>Пересканировать всё</button>
@@ -616,6 +629,6 @@
     </form>
   </div>
 
-  <script src="/app.js?v=1.44.4"></script>
+  <script src="/app.js?v=1.45.0"></script>
 </body>
 </html>

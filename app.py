@@ -435,6 +435,17 @@ def init_db():
         acols = [r[1] for r in conn.execute("PRAGMA table_info(albums)")]
         if "visible_all" not in acols:
             conn.execute("ALTER TABLE albums ADD COLUMN visible_all INTEGER NOT NULL DEFAULT 0")
+        # Альбом, который человек спрятал у себя: чужой альбом открыли всем или
+        # выдали доступ, а видеть его в своей полке он не хочет. Скрытие личное:
+        # на других не влияет, вернуть можно в настройках → «Просмотр» (30.12).
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS album_hidden (
+                   user_id INTEGER NOT NULL,
+                   album_id INTEGER NOT NULL,
+                   ts REAL NOT NULL,
+                   PRIMARY KEY (user_id, album_id)
+               )"""
+        )
         # Кому выдан доступ к альбому (админ раздаёт вручную).
         conn.execute(
             """CREATE TABLE IF NOT EXISTS album_access (
@@ -3831,6 +3842,8 @@ class Handler(BaseHTTPRequestHandler):
             self._valbums_share(user)
         elif path == "/api/valbums/rename":
             self._valbums_rename(user)
+        elif path == "/api/valbums/hide":
+            self._valbums_hide(user)
         elif path == "/api/valbums/access":
             if not self._admin_guard(user):
                 return
@@ -5458,6 +5471,8 @@ class Handler(BaseHTTPRequestHandler):
         запроса на весь список.
         """
         with db() as conn:
+            hid = {r[0] for r in conn.execute(
+                "SELECT album_id FROM album_hidden WHERE user_id = ?", (user["id"],))}
             if user["is_admin"]:
                 rows = conn.execute(
                     "SELECT * FROM albums ORDER BY title COLLATE NOCASE").fetchall()
@@ -5493,6 +5508,12 @@ class Handler(BaseHTTPRequestHandler):
                         user["is_admin"] or r["owner_id"] == user["id"]),
                     "cover_id": cover["id"] if cover else None,
                     "cover": self._thumb_url(cover["path"]) if cover else None,
+                    # Свой альбом спрятать нельзя: он и есть «мои подборки».
+                    # Чужой — можно, и он уезжает в отдельный список, чтобы
+                    # человек всегда мог вернуть его из настроек.
+                    "mine": r["owner_id"] == user["id"],
+                    "can_hide": r["owner_id"] != user["id"],
+                    "hidden_by_me": r["id"] in hid,
                 }
                 # Кому уже выдан доступ — нужно только админу: он один правит
                 # чужие права, и лишний запрос на каждого пользователя ему
@@ -5502,7 +5523,11 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT user_id FROM album_access WHERE album_id = ?"
                         " ORDER BY user_id", (r["id"],))]
                 out.append(item)
-        return {"albums": out, "items": out}
+        # Спрятанные не пропадают из ответа совсем: клиенту они нужны для
+        # списка «вернуть» в настройках. В полке показываем только visible.
+        visible = [a for a in out if not a["hidden_by_me"]]
+        hidden = [a for a in out if a["hidden_by_me"]]
+        return {"albums": visible, "items": visible, "hidden": hidden}
 
     def _album_title_taken(self, user, title, exclude_id=None):
         """Занято ли имя — среди всего, что человеку видно.
@@ -5725,6 +5750,52 @@ class Handler(BaseHTTPRequestHandler):
                          (1 if on else 0, vid))
             conn.commit()
         self._json(200, {"ok": True, "id": vid, "visible_all": on})
+
+    def _valbums_hide(self, user):
+        """Спрятать чужой альбом у себя или вернуть. {'id': N, 'on': bool}.
+
+        Скрытие личное и обратимое: строка живёт в album_hidden, сам альбом и
+        права не трогаются. Свой альбом прятать нечего — он и есть «мои».
+        """
+        data = self._read_json() or {}
+        try:
+            vid = int(data.get("id"))
+        except (TypeError, ValueError):
+            self._json(400, {"error": "нужен id альбома"})
+            return
+        on = data.get("on")
+        on = True if on is None else bool(on)
+        with db() as conn:
+            row = conn.execute("SELECT owner_id FROM albums WHERE id = ?",
+                               (vid,)).fetchone()
+            if row is None:
+                self._json(404, {"error": "альбом не найден"})
+                return
+            if row["owner_id"] == user["id"]:
+                self._json(400, {"error": "свой альбом скрывать не нужно"})
+                return
+            # Видеть альбом человек должен иначе скрывать нечего (и нельзя
+            # спрятать то, чего не видно, — это была бы утечка чужого id).
+            vis = (row["owner_id"] is None)
+            if not vis:
+                chk = conn.execute(
+                    "SELECT 1 FROM albums WHERE id = ? AND (visible_all = 1"
+                    " OR id IN (SELECT album_id FROM album_access WHERE user_id = ?))",
+                    (vid, user["id"])).fetchone()
+                vis = chk is not None
+            if not vis and not user["is_admin"]:
+                self._json(403, {"error": "этот альбом вам не показывается"})
+                return
+            if on:
+                conn.execute(
+                    "INSERT OR IGNORE INTO album_hidden (user_id, album_id, ts)"
+                    " VALUES (?,?,?)", (user["id"], vid, time.time()))
+            else:
+                conn.execute(
+                    "DELETE FROM album_hidden WHERE user_id = ? AND album_id = ?",
+                    (user["id"], vid))
+            conn.commit()
+        self._json(200, {"ok": True, "id": vid, "hidden": on})
 
     def _valbums_access(self, user):
         """Выдать или отозвать доступ к альбому. {'id': N, 'user_id': N, 'on': bool}."""
@@ -7394,9 +7465,9 @@ class Handler(BaseHTTPRequestHandler):
             if code == "ny":
                 # 31 декабря 2026 — это уже Новый год 2027: человек ищет
                 # подборку по году праздника, а не по двум годам сразу.
-                # «Новый 2007 год» — так говорят; «Новый год · 2007» читается
-                # как название рубрики, а не как название альбома.
-                title = "Новый %d год" % y
+                # «Новый год · 2007»: Вова попросил вернуть прежнее название
+                # с точкой посередине — «Новый 2007 год» читалось как опечатка.
+                title = "Новый год · %d" % y
             else:
                 # «9 мая 2017», а не «9 мая · 2017»: точка читается как
                 # разделитель рубрики, а это название альбома

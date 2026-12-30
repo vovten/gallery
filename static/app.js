@@ -124,6 +124,16 @@
     albumSetInfo: document.getElementById("albumSetInfo"),
     albumSetDel: document.getElementById("albumSetDel"),
     albumSetNote: document.getElementById("albumSetNote"),
+    albumSetNameField: document.getElementById("albumSetNameField"),
+    albumSetAllRow: document.getElementById("albumSetAllRow"),
+    albumSetHide: document.getElementById("albumSetHide"),
+    albumSetHideBtn: document.getElementById("albumSetHideBtn"),
+    albumGuest: document.getElementById("albumGuest"),
+    prefsTabView: document.getElementById("prefsTabView"),
+    prefsTabSearch: document.getElementById("prefsTabSearch"),
+    prefsPaneView: document.getElementById("prefsPaneView"),
+    prefsPaneSearch: document.getElementById("prefsPaneSearch"),
+    prefsHidden: document.getElementById("prefsHidden"),
     // полка альбомов
     albumsBox: document.getElementById("albumsBox"),
     albumsTitle: document.getElementById("albumsTitle"),
@@ -223,6 +233,9 @@
     album: null,
     albumSet: null,
     albumTitle: "",
+    // Чужие альбомы, которые человек спрятал у себя: сервер отдаёт их отдельным
+    // списком, чтобы в настройках → «Просмотр» всегда было что вернуть.
+    hiddenAlbums: [],
     // Выделение пачкой, как в Google Фото: id → сам объект плитки,
     // чтобы действия не искали элементы по всему массиву каждый раз.
     selecting: false,
@@ -350,6 +363,35 @@
    * ⌄/⌃ у раздела: свёрнуто — три строки (118 px), развёрнуто — шесть (236 px).
    * Список не прячется, а именно ограничивается по высоте — как в мобилке.
    */
+  /**
+   * ⌄/⌃ у списка альбомов — как у папок. Разница в том, что у альбомов нет
+   * своей прокрутки (1.44.3): «свернуть» здесь значит спрятать строки целиком,
+   * а не обрезать до трёх. Состояние помним между заходами.
+   */
+  function initAlbumsChev() {
+    var btn = el.albumsChev;
+    var list = el.valbums;
+    if (!btn || !list) { return; }
+    function apply(open) {
+      list.classList.toggle("sidepanel__list--closed", !open);
+      btn.textContent = open ? "⌃" : "⌄";
+      btn.title = open ? "Свернуть альбомы" : "Развернуть альбомы";
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      btn.classList.toggle("sidepanel__chev--open", open);
+      refreshMarqueesSoon();
+    }
+    var open = true;
+    try {
+      open = localStorage.getItem("gallery.albumsOpen") !== "0";
+    } catch (e) {}
+    apply(open);
+    btn.addEventListener("click", function () {
+      var now = list.classList.contains("sidepanel__list--closed");
+      apply(now);
+      try { localStorage.setItem("gallery.albumsOpen", now ? "1" : "0"); } catch (e) {}
+    });
+  }
+
   function bindPanelChev(btn, list, titleOpen, titleClose) {
     if (!btn || !list) { return; }
     btn.addEventListener("click", function () {
@@ -429,6 +471,7 @@
     }
     bindPanelChev(el.albumsChev, el.valbums, "Развернуть альбомы", "Свернуть альбомы");
     bindPanelChev(el.foldersChev, el.folders, "Развернуть папки", "Свернуть папки");
+    initAlbumsChev();
 
     document.addEventListener("keydown", function (e) {
       if (e.key === "b" && (e.ctrlKey || e.metaKey) && !e.altKey) {
@@ -748,8 +791,11 @@
   }
 
   function loadAlbums() {
-    api("/api/valbums").then(function (d) {
+    // Возвращаем промис: списку скрытых в настройках нужно рисоваться уже
+    // после ответа, иначе там висит альбом, который только что вернули.
+    return api("/api/valbums").then(function (d) {
       state.albums = d.albums || [];
+      state.hiddenAlbums = d.hidden || [];
       var cur = state.album ? albumById(state.album) : null;
       if (state.album && !cur) {
         // альбом удалили в другой вкладке — не залипаем в пустом экране
@@ -815,7 +861,9 @@
     // Свой альбом можно открыть всем: настройки владельца, а не админские.
     // Шестерёнка — всегда шестерёнка: раньше она превращалась в 👥, и человек
     // переставал узнавать кнопку настроек.
-    if (a.can_share || a.can_edit) {
+    // У чужого альбома шестерёнка тоже нужна: в ней живёт «Скрыть из моих
+    // подборок» — иначе альбом, которым с тобой поделились, не убрать.
+    if (a.can_share || a.can_edit || a.can_hide) {
       var cfg = document.createElement("button");
       cfg.type = "button";
       cfg.className = "albumrow__act";
@@ -1060,13 +1108,36 @@
     el.albumSetHint.className = "share__hint" + (kind ? " share__hint--" + kind : "");
   }
 
+  /**
+   * Спрятать чужой альбом у себя или вернуть его. Скрытие личное и обратимое:
+   * сервер держит строку в album_hidden, права и сам альбом не меняются.
+   */
+  function hideAlbum(a, on, done) {
+    postJson("/api/valbums/hide", { id: a.id, on: on }).then(function () {
+      if (done) { done(true); }
+      loadAlbums().then(renderHiddenAlbums);
+      notice(on ? "Альбом скрыт — вернуть можно в настройках"
+                 : "Альбом снова в подборках");
+    }).catch(function (e) {
+      if (done) { done(false); }
+      notice("Не получилось: " + e.message);
+    });
+  }
+
   function openAlbumSet(a) {
     state.albumSet = a;
+    var own = !!a.can_edit;
     el.albumSetTitle.textContent = a.title;
     el.albumSetTitle.classList.add("marquee");
     if (el.albumSetName) { el.albumSetName.value = a.title; }
     el.albumSetAll.checked = !!a.visible_all;
     el.albumSetAll.disabled = false;
+    // Чужой альбом: переименовывать и раздавать его нельзя, зато можно
+    // спрятать у себя. Свой — наоборот, прятать нечего.
+    if (el.albumSetNameField) { el.albumSetNameField.hidden = !own; }
+    if (el.albumSetAllRow) { el.albumSetAllRow.hidden = !own; }
+    if (el.albumSetHide) { el.albumSetHide.hidden = !a.can_hide; }
+    if (el.albumGuest) { el.albumGuest.hidden = !own; }
     if (el.albumSetDel) { el.albumSetDel.hidden = !a.can_edit; }
     if (el.albumSetNote) { el.albumSetNote.hidden = true; }
     if (el.albumSetInfo) { el.albumSetInfo.setAttribute("aria-expanded", "false"); }
@@ -1482,9 +1553,9 @@
     el.crumbs.textContent = "";
     var root = document.createElement("button");
     root.type = "button";
-    // «Галерея» — имя всего собрания; «Все фото» обещало видео тоже, но
-    // словом «фото» их и исключало.
-    root.textContent = "Галерея";
+    // «Фото и видео» — имя всего собрания (вернули 30.12: «Галерея» звучала
+    // как название раздела, а не как содержимое ленты).
+    root.textContent = "Фото и видео";
     root.addEventListener("click", function () {
       state.dir = "";
       state.album = null;
@@ -4122,9 +4193,71 @@
     });
   }
 
+  var PREFS_TAB_KEY = "gallery.prefsTab";
+
+  /** Какая вкладка настроек открыта: «view» (что показывать) или «search». */
+  function setPrefsTab(name) {
+    var view = name !== "search";
+    if (el.prefsTabView) {
+      el.prefsTabView.classList.toggle("prefs__tab--on", view);
+      el.prefsTabView.setAttribute("aria-selected", view ? "true" : "false");
+    }
+    if (el.prefsTabSearch) {
+      el.prefsTabSearch.classList.toggle("prefs__tab--on", !view);
+      el.prefsTabSearch.setAttribute("aria-selected", view ? "false" : "true");
+    }
+    if (el.prefsPaneView) { el.prefsPaneView.hidden = !view; }
+    if (el.prefsPaneSearch) { el.prefsPaneSearch.hidden = view; }
+    try { localStorage.setItem(PREFS_TAB_KEY, view ? "view" : "search"); } catch (e) {}
+  }
+
+  /**
+   * Список спрятанных у себя чужих альбомов с кнопкой «Вернуть».
+   * Пусто — так и пишем: пустая рамка выглядела бы поломкой.
+   */
+  function renderHiddenAlbums() {
+    if (!el.prefsHidden) { return; }
+    el.prefsHidden.textContent = "";
+    var list = state.hiddenAlbums || [];
+    if (!list.length) {
+      var em = document.createElement("div");
+      em.className = "prefs__hiddenempty";
+      em.textContent = "Нет скрытых альбомов.";
+      el.prefsHidden.appendChild(em);
+      return;
+    }
+    list.forEach(function (a) {
+      var row = document.createElement("div");
+      row.className = "prefs__hiddenrow";
+      var nm = document.createElement("span");
+      nm.className = "prefs__hiddenrow__name";
+      nm.textContent = a.title;
+      nm.title = a.title;
+      var back = document.createElement("button");
+      back.type = "button";
+      back.className = "prefs__hiddenrow__back";
+      back.textContent = "Вернуть";
+      back.addEventListener("click", function () {
+        back.disabled = true;
+        hideAlbum(a, false, function (ok) {
+          if (!ok) { back.disabled = false; }
+        });
+      });
+      row.appendChild(nm);
+      row.appendChild(back);
+      el.prefsHidden.appendChild(row);
+    });
+  }
+
   function openPrefs() {
     if (!el.prefsDlg) { return; }
     fillPrefsForm();
+    // Скрытые альбомы спрашиваем свежими: их могли спрятать в другой вкладке.
+    loadAlbums();
+    renderHiddenAlbums();
+    var tab = "view";
+    try { tab = localStorage.getItem(PREFS_TAB_KEY) || "view"; } catch (e) {}
+    setPrefsTab(tab);
     (state.searchMode === "button" ? el.prefsButton : el.prefsAuto).checked = true;
     el.prefsHint.textContent = "";
     el.prefsHint.className = "share__hint";
@@ -4160,6 +4293,23 @@
     });
     document.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && !el.dupsDlg.hidden) { closeDups(); }
+    });
+  }
+  if (el.prefsTabView) {
+    el.prefsTabView.addEventListener("click", function () { setPrefsTab("view"); });
+  }
+  if (el.prefsTabSearch) {
+    el.prefsTabSearch.addEventListener("click", function () { setPrefsTab("search"); });
+  }
+  if (el.albumSetHideBtn) {
+    el.albumSetHideBtn.addEventListener("click", function () {
+      var a = state.albumSet;
+      if (!a) { return; }
+      el.albumSetHideBtn.disabled = true;
+      hideAlbum(a, true, function (ok) {
+        el.albumSetHideBtn.disabled = false;
+        if (ok) { closeAlbumSet(); }
+      });
     });
   }
   if (el.prefsClose) { el.prefsClose.addEventListener("click", closePrefs); }
@@ -4201,8 +4351,8 @@
   // Фильтр «что показывать» — воронка в шапке. Раньше это была группа
   // подписанных кнопок, но три слова в узкой шапке теснили поиск.
   var KIND_LABELS = {
-    // Подсказка повторяет название пункта: «Галерея», а не «всё»
-    "": "галерея", photo: "только фото", video: "только видео",
+    // Подсказка повторяет название пункта: «Фото и видео», а не «всё»
+    "": "фото и видео", photo: "только фото", video: "только видео",
     fav: "избранное", notes: "с заметками", hidden: "скрытые"
   };
 
@@ -4259,7 +4409,7 @@
         item.hidden = !state.isAdmin;
         continue;
       }
-      // Первый пункт у всех зовётся «Галерея»: у админа это «всё, кроме
+      // Первый пункт у всех зовётся «Фото и видео»: у админа это «всё, кроме
       // спрятанного», у обычного человека — всё, что ему видно. Разные слова
       // для одного состояния путали; значок по-прежнему разный.
       var labelEl = item.querySelector(".menu__item__label");

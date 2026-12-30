@@ -1987,6 +1987,8 @@ body.selecting .tile { cursor: pointer; }
   .sidepanel__list { grid-template-columns: 1fr; }
 }
 
+.sidepanel__list--closed { display: none !important; }
+
 .prefs__check {
   display: flex;
   align-items: center;
@@ -1997,6 +1999,63 @@ body.selecting .tile { cursor: pointer; }
   cursor: pointer;
 }
 .prefs__check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+
+/* Вкладки настроек: «Просмотр» — что показывать, «Поиск» — как искать.
+   Раньше всё лежало одной колонкой, и настройки отображения искали в конце. */
+.prefs__tabs {
+  display: flex;
+  gap: 4px;
+  margin: 4px 0 2px;
+  border-bottom: 1px solid var(--line);
+}
+.prefs__tab {
+  flex: 0 0 auto;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 10px 8px;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+.prefs__tab:hover { color: var(--text); }
+.prefs__tab--on { color: var(--text); border-bottom-color: var(--accent); }
+
+/* Скрытые альбомы: название слева, «Вернуть» справа. */
+.prefs__hidden { display: flex; flex-direction: column; gap: 2px; }
+.prefs__hiddenrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.prefs__hiddenrow__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.prefs__hiddenrow__back {
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.prefs__hiddenrow__back:hover { border-color: #8fb6ff; }
+.prefs__hiddenempty { font-size: 12.5px; color: var(--muted); padding: 3px 0; }
+
+/* «Скрыть из моих подборок» в настройках чужого альбома. */
+.albumhide { display: flex; flex-direction: column; gap: 4px; }
 .share__input {
   width: 100%;
   font: inherit;
