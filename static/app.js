@@ -1619,10 +1619,9 @@
     el.crumbs.textContent = "";
     var root = document.createElement("button");
     root.type = "button";
-    // Имя всего собрания. Админу «Фото и видео» (у него это ещё и «без
-    // спрятанного»), обычному человеку — «Всё», как было раньше: у него
-    // спрятанного нет по правам, и уточнение только путало.
-    root.textContent = state.isAdmin ? "Фото и видео" : "Всё";
+    // Имя всего собрания — «Фото и видео» у всех: «Всё» и путалось с админским
+    // «Все» (то же, но со спрятанным), и требовало буквы ё.
+    root.textContent = "Фото и видео";
     root.addEventListener("click", function () {
       state.dir = "";
       state.album = null;
@@ -4503,7 +4502,7 @@
       if (labelEl && item.getAttribute("data-label-admin")) {
         labelEl.textContent = state.isAdmin
           ? item.getAttribute("data-label-admin")
-          : (item.getAttribute("data-label-user") || "Всё");
+          : (item.getAttribute("data-label-user") || "Фото и видео");
         item.classList.toggle("menu__item--grid", !state.isAdmin);
       }
       item.classList.toggle("menu__item--off", state.isAdmin && !on && code !== "hidden");
