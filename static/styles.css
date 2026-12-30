@@ -504,6 +504,8 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
   font-weight: 600;
   color: var(--text);
   margin-bottom: 8px;
+  /* тап по шапке сворачивает и разворачивает полку: отдельного минуса нет */
+  cursor: pointer;
 }
 .evstrip__title { min-width: 0; }
 /* Свёрнутая полка — одна узкая строка, как «В этот день»: место на главной
@@ -512,9 +514,11 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 .evstrip--closed .evstrip__head { margin-bottom: 0; }
 .evstrip--closed .evstrip__head { font-weight: 500; }
 .evstrip__chev { font-size: 12px; color: var(--muted); font-weight: 400; }
-/* Минус и крестик у полок: минус сворачивает в полоску, крестик убирает блок
-   до захода в настройки — поэтому они и стоят рядом, но делают разное. */
-.bandctl { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+/* Крестик у полки: убирает блок до захода в настройки. Сворачивает сама
+   шапка — тап по ней, поэтому кнопка осталась одна. Отрицательный отступ
+   справа прижимает её к кромке карточки: внутренний padding кнопки иначе
+   читается как «крестик съехал влево». */
+.bandctl { display: flex; align-items: center; gap: 2px; margin-left: auto; margin-right: -6px; }
 .bandbtn {
   background: none;
   border: 0;
@@ -557,26 +561,30 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 
 /* Сообщение по центру экрана на полторы секунды: внизу в этот момент стоит
    статус фильтра, и подсказка «вернуть можно в настройках» там бы потерялась. */
+/* Лёгкий текст по центру: без рамки и фона, только буквы. Плашка внизу
+   читается как ещё один элемент интерфейса, а это просто «сделано» —
+   появилось и растаяло. Тень нужна: под текстом бывает и белое фото. */
 .noticebox {
   position: fixed;
   left: 50%;
-  top: 44%;
-  transform: translate(-50%, -50%) scale(.96);
-  background: rgba(24, 27, 34, .97);
-  border: 1px solid var(--line);
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: none;
+  border: 0;
   color: var(--text);
-  padding: 10px 16px;
-  border-radius: 10px;
-  font-size: 13px;
-  line-height: 1.3;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.35;
   z-index: 90;
   opacity: 0;
   pointer-events: none;
-  transition: opacity .16s ease, transform .16s ease;
+  transition: opacity .18s ease;
   max-width: 80vw;
   text-align: center;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .92), 0 0 12px rgba(0, 0, 0, .55);
 }
-.noticebox--on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+.noticebox--on { opacity: 1; }
 .evstrip__row {
   display: flex;
   gap: 10px;
@@ -650,6 +658,8 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 8px;
+  /* тап по шапке сворачивает и разворачивает полку: отдельного минуса нет */
+  cursor: pointer;
 }
 .mems__title { font-size: 14px; font-weight: 600; color: var(--text); }
 .mems__all {

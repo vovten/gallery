@@ -1694,17 +1694,6 @@
       chev.className = "evstrip__chev";
       chev.textContent = "▸ " + fmtNum(list.length);
       ctl.appendChild(chev);
-      var plus = document.createElement("button");
-      plus.type = "button";
-      plus.className = "bandbtn";
-      plus.textContent = "▸";
-      plus.title = "Развернуть";
-      plus.addEventListener("click", function (e) {
-        e.stopPropagation();
-        saveEvPref(true);
-        renderEvents(data);
-      });
-      ctl.appendChild(plus);
       head.appendChild(ctl);
       head.addEventListener("click", function () {
         saveEvPref(true);
@@ -1715,14 +1704,10 @@
       return;
     }
 
-    var minus = document.createElement("button");
-    minus.type = "button";
-    minus.className = "bandbtn";
-    minus.textContent = "−";
-    minus.title = "Свернуть в полоску";
-    minus.setAttribute("aria-label", "Свернуть предложения");
-    minus.addEventListener("click", function (e) {
-      e.stopPropagation();
+    // Сворачивает не кнопка, а тап по самой шапке: минус рядом с крестиком
+    // читался как второй способ убрать блок, и человек путался, что из них
+    // «совсем». Один жест — одно место на экране.
+    head.addEventListener("click", function () {
       saveEvPref(false);
       renderEvents(data);
     });
@@ -1746,7 +1731,6 @@
       notice("Скрыто. Вернуть можно в настройках");
     });
 
-    ctl.appendChild(minus);
     ctl.appendChild(close);
     head.appendChild(ctl);
     el.evstrip.appendChild(head);
@@ -1925,27 +1909,23 @@
     all.type = "button";
     all.className = "mems__all";
     all.textContent = "Все " + fmtNum(data.total);
-    all.addEventListener("click", function () {
+    all.addEventListener("click", function (e) {
+      // шапка теперь сворачивает полку: без этого тап по «Все» делал бы два дела
+      e.stopPropagation();
       openMemoryDay(data.day, null);
     });
     head.appendChild(all);
 
-    // два разных жеста: минус оставляет полоску, крестик убирает блок совсем
-    var hide = document.createElement("button");
-    hide.type = "button";
-    hide.className = "bandbtn";
-    hide.textContent = "−";
-    hide.title = "Свернуть в полоску";
-    hide.setAttribute("aria-label", "Свернуть «В этот день»");
-    hide.addEventListener("click", function (e) {
-      e.stopPropagation();
+    // Сворачивает тап по шапке, убирает крестик — как у «Собрать альбом?».
+    // «Все N» и «✕» внутри шапки гасят всплытие, иначе тап по ним ещё и
+    // сворачивал бы полку.
+    head.addEventListener("click", function () {
       state.memsOpen = false;
       saveMemsPref(false);
       renderMemories(data);
     });
     var ctl = document.createElement("div");
     ctl.className = "bandctl";
-    ctl.appendChild(hide);
     ctl.appendChild(memsCloseBtn());
     head.appendChild(ctl);
     el.mems.appendChild(head);
