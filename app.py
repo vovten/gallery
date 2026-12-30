@@ -6094,6 +6094,17 @@ class Handler(BaseHTTPRequestHandler):
                     rows = conn.execute(
                         "SELECT DISTINCT cluster_id FROM name_form"
                         " WHERE form_fold = ?", (key,)).fetchall()
+                    if not rows and size >= 2:
+                        # Порядок слов человек не помнит: «Юра Селюнин» — тот же
+                        # человек, что «Селюнин Юра». Точное совпадение всё равно
+                        # важнее (ранг 0 против -1), но набор слов — тоже имя.
+                        hits = self._name_set_clusters(
+                            conn, [fold2(w) for w in words[i:i + size]])
+                        if hits:
+                            cand = (size, -1, -i, hits, span, "name")
+                            if best is None or cand[:3] > best[:3]:
+                                best = cand
+                        continue
                     if not rows:
                         continue
                     cand = (size, 0, -i, [r["cluster_id"] for r in rows],
@@ -6121,8 +6132,9 @@ class Handler(BaseHTTPRequestHandler):
                     "kin_unbound": unbound}
         size, _, neg_i, clusters, label, kind = best
         i = -neg_i
+        key_words = [fold2(w) for w in words[i:i + size]]
         if kind == "name":
-            clusters = self._rank_clusters(conn, clusters, key)
+            clusters = self._rank_clusters(conn, clusters, key, key_words)
             # показываем каноническое имя кластера, а не падеж из запроса
             names = []
             for cid in clusters[:4]:
@@ -6142,7 +6154,24 @@ class Handler(BaseHTTPRequestHandler):
                 "rest": " ".join(rest_wo_birth), "rest_full": rest_full,
                 "birthday": bool(birthday)}
 
-    def _rank_clusters(self, conn, clusters, key):
+    def _name_set_clusters(self, conn, keys):
+        """Кластеры, в псевдониме которых есть все эти слова (в любом порядке).
+
+        Нужно для «Юра Селюнин»: в базе человек записан как «Селюнин Юра», а
+        целиком такая строка после fold2 — «селюнинюра», и точного совпадения
+        с записью в другом порядке не будет.
+        """
+        keys = {k for k in keys if len(k) >= 3}
+        if len(keys) < 2:
+            return []
+        out = []
+        for r in conn.execute("SELECT cluster_id, alias FROM face_alias"):
+            have = {fold2(w) for w in re.split(r"[\s\-—]+", (r["alias"] or "").strip()) if w}
+            if keys <= have and r["cluster_id"] not in out:
+                out.append(r["cluster_id"])
+        return out
+
+    def _rank_clusters(self, conn, clusters, key, key_words=None):
         """Порядок людей в выдаче: первым — тот, у кого записано только имя.
 
         «Юра» — это папа, «Селюнин Юра» — друг. Оба должны найтись (одно имя
@@ -6155,6 +6184,8 @@ class Handler(BaseHTTPRequestHandler):
           2 — совпало имя внутри полного («Юра» в «Селюнин Юра»);
           3 — совпала фамилия («Селюнин» в «Селюнин Юра»).
         """
+        wanted = {k for k in (key_words or [key]) if k}
+
         def rank(cid):
             best = 9
             rows = conn.execute(
@@ -6162,15 +6193,16 @@ class Handler(BaseHTTPRequestHandler):
             for r in rows:
                 alias = r["alias"] or ""
                 words = [w for w in re.split(r"[\s\-—]+", alias.strip()) if w]
-                folded = fold2(alias)
-                if len(words) == 1 and folded == key:
+                folded = [fold2(w) for w in words]
+                if len(words) == 1 and folded[0] == key:
                     best = min(best, 0)
-                elif len(words) > 1 and folded == key:
+                elif len(words) > 1 and set(folded) == wanted:
+                    # все слова запроса — это и есть имя этого человека
                     best = min(best, 1)
-                elif len(words) > 1 and key in [fold2(w) for w in words]:
+                elif len(words) > 1 and key in folded:
                     # имя стоит последним словом («Селюнин Юра») — оно важнее
                     # фамилии: по имени ищут чаще
-                    best = min(best, 2 if fold2(words[-1]) == key else 3)
+                    best = min(best, 2 if folded[-1] == key else 3)
             return best
 
         return sorted(clusters, key=lambda cid: (rank(cid), cid))
