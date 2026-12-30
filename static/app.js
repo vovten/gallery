@@ -4502,7 +4502,7 @@
       if (labelEl && item.getAttribute("data-label-admin")) {
         labelEl.textContent = state.isAdmin
           ? item.getAttribute("data-label-admin")
-          : (item.getAttribute("data-label-user") || "Фото и видео");
+          : (item.getAttribute("data-label-user") || "Все");
         item.classList.toggle("menu__item--grid", !state.isAdmin);
       }
       item.classList.toggle("menu__item--off", state.isAdmin && !on && code !== "hidden");
