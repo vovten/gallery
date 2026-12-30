@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Фотографии</title>
-  <link rel="stylesheet" href="/styles.css?v=1.40.0">
+  <link rel="stylesheet" href="/styles.css?v=1.41.0">
 </head>
 <body class="folders-collapsed">
   <header class="topbar">
@@ -118,6 +118,14 @@
           </button>
         </div>
       </div>
+      <!-- «Собрать альбом» из того, что сейчас на экране: место или запрос
+           уже отобрали, выделять триста плиток руками — заведомый отказ. -->
+      <button id="mkAlbum" class="btn btn--ghost" type="button" hidden
+              title="Собрать альбом из этой выборки">＋ Альбом</button>
+      <!-- «Собрать альбом» из того, что сейчас на экране: место или запрос
+           уже отобрали, выделять триста плиток руками — заведомый отказ. -->
+      <button id="mkAlbum" class="btn btn--ghost" type="button" hidden
+              title="Собрать альбом из этой выборки">＋ Альбом</button>
       <div class="sortwrap" id="sortWrap">
         <button id="sortBtn" class="btn btn--ghost iconbtn" type="button"
                 aria-haspopup="true" aria-expanded="false"
@@ -521,6 +529,50 @@
           <i>или Enter</i>
         </span>
       </label>
+      <div class="prefs__sub">На главной</div>
+      <label class="prefs__check">
+        <input type="checkbox" id="prefMems">
+        <span>Блок «В этот день»</span>
+      </label>
+      <label class="prefs__check">
+        <input type="checkbox" id="prefEvents">
+        <span>Предложения «Собрать альбом?»</span>
+      </label>
+      <div class="prefs__sub">Прокрутка названий</div>
+      <label class="prefs__opt">
+        <input type="radio" name="prefSpeed" id="speedSlow" value="45">
+        <span><b>Медленно</b><i>45 пикселей в секунду</i></span>
+      </label>
+      <label class="prefs__opt">
+        <input type="radio" name="prefSpeed" id="speedNorm" value="75">
+        <span><b>Обычно</b><i>75 пикселей в секунду</i></span>
+      </label>
+      <label class="prefs__opt">
+        <input type="radio" name="prefSpeed" id="speedFast" value="130">
+        <span><b>Быстро</b><i>130 пикселей в секунду</i></span>
+      </label>
+      <div class="prefs__sub">На главной</div>
+      <label class="prefs__check">
+        <input type="checkbox" id="prefMems">
+        <span>Блок «В этот день»</span>
+      </label>
+      <label class="prefs__check">
+        <input type="checkbox" id="prefEvents">
+        <span>Предложения «Собрать альбом?»</span>
+      </label>
+      <div class="prefs__sub">Прокрутка названий</div>
+      <label class="prefs__opt">
+        <input type="radio" name="prefSpeed" id="speedSlow" value="45">
+        <span><b>Медленно</b><i>45 пикселей в секунду</i></span>
+      </label>
+      <label class="prefs__opt">
+        <input type="radio" name="prefSpeed" id="speedNorm" value="75">
+        <span><b>Обычно</b><i>75 пикселей в секунду</i></span>
+      </label>
+      <label class="prefs__opt">
+        <input type="radio" name="prefSpeed" id="speedFast" value="130">
+        <span><b>Быстро</b><i>130 пикселей в секунду</i></span>
+      </label>
       <div class="prefs__admin" id="adminBox" hidden>
         <div class="prefs__sub">Администрирование</div>
         <button class="prefs__row" id="rescan" type="button" hidden>Пересканировать всё</button>
@@ -530,6 +582,34 @@
       <div class="share__hint" id="prefsHint"></div>
       <div class="share__foot">
         <button class="btn btn--primary" id="prefsSave" type="button">Сохранить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Имя нового альбома из выборки: имя спрашиваем, а не придумываем. -->
+  <div class="share" id="mkDlg" hidden>
+    <div class="share__card" role="dialog" aria-modal="true" aria-label="Новый альбом">
+      <button class="share__close" id="mkClose" aria-label="Закрыть">✕</button>
+      <div class="share__title">Альбом из выборки</div>
+      <input class="share__input" id="mkName" type="text" maxlength="80"
+             placeholder="Название альбома" autocomplete="off">
+      <div class="share__hint" id="mkHint"></div>
+      <div class="share__foot">
+        <button class="btn btn--primary" id="mkOk" type="button">Создать</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Имя нового альбома из выборки: имя спрашиваем, а не придумываем. -->
+  <div class="share" id="mkDlg" hidden>
+    <div class="share__card" role="dialog" aria-modal="true" aria-label="Новый альбом">
+      <button class="share__close" id="mkClose" aria-label="Закрыть">✕</button>
+      <div class="share__title">Альбом из выборки</div>
+      <input class="share__input" id="mkName" type="text" maxlength="80"
+             placeholder="Название альбома" autocomplete="off">
+      <div class="share__hint" id="mkHint"></div>
+      <div class="share__foot">
+        <button class="btn btn--primary" id="mkOk" type="button">Создать</button>
       </div>
     </div>
   </div>
@@ -560,6 +640,6 @@
     </form>
   </div>
 
-  <script src="/app.js?v=1.40.0"></script>
+  <script src="/app.js?v=1.41.0"></script>
 </body>
 </html>

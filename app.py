@@ -106,6 +106,8 @@ SEARCH_TIMEOUT = float(os.environ.get("SEARCH_TIMEOUT", "8"))
 # Это не баг, а настоящее пересечение: из тысячи лучших морских кадров только
 # один снят в том июле.
 SEARCH_MAX_K = 1000
+# «Собрать альбом» из выборки: больше в один альбом не кладём
+ID_MAX = 5000
 SEARCH_HEALTH = {"ok": None, "ts": 0.0}
 SEARCH_HEALTH_TTL = 30.0
 SCAN_ON_START = os.environ.get("SCAN_ON_START", "1") == "1"
@@ -3503,6 +3505,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, self._folders(query.get("parent", [""])[0], user))
         elif path == "/api/kind_counts":
             self._json(200, self._kind_counts(query, user))
+        elif path == "/api/ids":
+            self._json(200, self._ids(query, user))
         elif path == "/api/timeline":
             self._json(200, self._timeline(query, user))
         elif path == "/api/similar":
@@ -5669,6 +5673,13 @@ class Handler(BaseHTTPRequestHandler):
         if (query.get("fav", [""])[0] or "").strip().lower() in ("1", "true", "yes"):
             where.append("id IN (SELECT photo_id FROM favorites WHERE user_id = ?)")
             params.append(user["id"])
+        # ?place= — всё из этого места. Тап по городу в подписи раньше
+        # превращался в текстовый поиск и подмешивал смысловые совпадения
+        # из других городов; тут фильтр точный, по названию места.
+        plc = (query.get("place", [""])[0] or "").strip()
+        if plc:
+            where.append("place_fold = ?")
+            params.append(fold(plc))
         # ?notes=1 — только файлы с заметками (пункт воронки «С заметками»).
         if (query.get("notes", [""])[0] or "").strip().lower() in ("1", "true", "yes"):
             where.append("id IN (SELECT photo_id FROM photo_notes)")
@@ -6386,6 +6397,55 @@ class Handler(BaseHTTPRequestHandler):
             "limit": limit, "offset": offset,
             "items": items, "photos": items, **meta,
         }
+
+    def _view_ids(self, query, user):
+        """id всей текущей выборки, в том же порядке, что и лента.
+
+        Нужно кнопке «Собрать альбом»: человек уже отобрал место или запрос,
+        и хочет альбом ровно из этих снимков, а не выделять 300 плиток руками.
+        """
+        text = (query.get("q", [""])[0] or "").strip()
+        if not text:
+            return self._ids_sql(query, user)[:ID_MAX]
+        base_q = dict(query)
+        base_q["q"] = [""]
+        where, params = self._filters(base_q, user)
+        if where is None:
+            return []
+        where, params = self._year_month_filters(where, params, query)
+        needle = fold(text)
+        pat = "%" + like_prefix(needle) + "%"
+        head = like_prefix(needle) + "%"
+        sql = ("SELECT id FROM photos WHERE " + " AND ".join(where) +
+               " AND (name_fold LIKE ? ESCAPE '\\' OR place_fold LIKE ? ESCAPE '\\')"
+               " ORDER BY CASE WHEN name_fold LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END,"
+               " COALESCE(taken, mtime) DESC LIMIT ?")
+        with db() as conn:
+            pool = [r[0] for r in conn.execute(sql, params + [pat, pat, head, ID_MAX])]
+        seen = set(pool)
+        # заметки идут сразу за именами файлов, как и в выдаче поиска
+        nsql, nparams = notes_match_sql(text)
+        if nsql:
+            with db() as conn:
+                for (pid,) in conn.execute(
+                        "SELECT id FROM photos WHERE " + " AND ".join(where) +
+                        " AND " + nsql + " ORDER BY COALESCE(taken, mtime) DESC"
+                        " LIMIT ?", params + nparams + [ID_MAX]):
+                    if pid not in seen:
+                        seen.add(pid)
+                        pool.append(pid)
+        if self._search_alive():
+            for pid in self._sem_hits(text, ID_MAX)[0] or []:
+                if pid not in seen:
+                    seen.add(pid)
+                    pool.append(pid)
+        return pool[:ID_MAX]
+
+    def _ids(self, query, user):
+        """GET /api/ids: что именно уйдёт в альбом, если нажать «Собрать»."""
+        ids = self._view_ids(query, user)
+        return {"ids": ids, "total": len(ids),
+                "truncated": len(ids) >= ID_MAX}
 
     def _ids_sql(self, query, user):
         """Все id под фильтры, без лимита страницы. Для дерева годов."""

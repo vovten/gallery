@@ -11,6 +11,7 @@
     months: document.getElementById("months"),
     mems: document.getElementById("mems"),
     evstrip: document.getElementById("evstrip"),
+    albumList: document.getElementById("valbums"),
     status: document.getElementById("status"),
     search: document.getElementById("search"),
     searchForm: document.getElementById("searchForm"),
@@ -24,6 +25,17 @@
     prefsHint: document.getElementById("prefsHint"),
     prefsAutoHint: document.getElementById("prefsAutoHint"),
     prefsSave: document.getElementById("prefsSave"),
+    prefMems: document.getElementById("prefMems"),
+    prefEvents: document.getElementById("prefEvents"),
+    speedSlow: document.getElementById("speedSlow"),
+    speedNorm: document.getElementById("speedNorm"),
+    speedFast: document.getElementById("speedFast"),
+    mkAlbum: document.getElementById("mkAlbum"),
+    mkDlg: document.getElementById("mkDlg"),
+    mkClose: document.getElementById("mkClose"),
+    mkName: document.getElementById("mkName"),
+    mkHint: document.getElementById("mkHint"),
+    mkOk: document.getElementById("mkOk"),
     dupsOpen: document.getElementById("dupsOpen"),
     dupsDlg: document.getElementById("dupsDlg"),
     dupsClose: document.getElementById("dupsClose"),
@@ -176,6 +188,7 @@
     // Режим «похожие на это фото»: id исходного кадра и его имя для крошки.
     // Живёт отдельно от поиска: тут нет текста, только вектор.
     similar: "",
+    place: "",
     similarName: "",
     // Полка свёрнута в одну строку. Выбор запоминаем на устройстве: кто её
     // свернул, тот не хочет видеть её и завтра, но вернуть должен уметь.
@@ -277,6 +290,7 @@
     if (remember) {
       try { localStorage.setItem(PANEL_KEY, panel); } catch (e) {}
     }
+    refreshMarqueesSoon();
   }
 
   /**
@@ -330,6 +344,7 @@
     btn.addEventListener("click", function () {
       var open = list.classList.toggle("sidepanel__list--open");
       btn.classList.toggle("sidepanel__chev--open", open);
+      refreshMarqueesSoon();
       btn.textContent = open ? "⌃" : "⌄";
       btn.title = open ? titleClose : titleOpen;
       btn.setAttribute("aria-expanded", open ? "true" : "false");
@@ -337,6 +352,13 @@
   }
 
   function initFoldersBar() {
+    if (window.ResizeObserver && el.albumList) {
+      var roTimer = null;
+      new ResizeObserver(function () {
+        clearTimeout(roTimer);
+        roTimer = setTimeout(startAllMarquees, 60);
+      }).observe(el.albumList);
+    }
     var saved = null;
     var legacy = null;
     try {
@@ -596,6 +618,66 @@
     api(url).then(renderFolders).catch(function () {});
   }
 
+  /* ------------------------------------------------- настройки вида */
+  // Блоки на главной и скорость прокрутки названий — дело вкуса, а не прав.
+  // Поэтому живут на устройстве: у телефона и ноутбука они могут быть разными.
+  var VIEW_KEY = "gallery.view";
+
+  function viewPrefs() {
+    var d = { mems: true, events: true, speed: 75 };
+    try {
+      var raw = localStorage.getItem(VIEW_KEY);
+      if (raw) {
+        var p = JSON.parse(raw);
+        if (p && typeof p === "object") {
+          if (p.mems === false) { d.mems = false; }
+          if (p.events === false) { d.events = false; }
+          var sp = parseInt(p.speed, 10);
+          if (sp >= 20 && sp <= 300) { d.speed = sp; }
+        }
+      }
+    } catch (e) {}
+    return d;
+  }
+
+  function saveViewPrefs(p) {
+    try { localStorage.setItem(VIEW_KEY, JSON.stringify(p)); } catch (e) {}
+  }
+
+  function readPrefsForm() {
+    var sp = 75;
+    if (el.speedSlow && el.speedSlow.checked) { sp = 45; }
+    else if (el.speedFast && el.speedFast.checked) { sp = 130; }
+    return {
+      mems: !!(el.prefMems && el.prefMems.checked),
+      events: !!(el.prefEvents && el.prefEvents.checked),
+      speed: sp
+    };
+  }
+
+  function fillPrefsForm() {
+    var p = viewPrefs();
+    if (el.prefMems) { el.prefMems.checked = p.mems; }
+    if (el.prefEvents) { el.prefEvents.checked = p.events; }
+    if (el.speedSlow) { el.speedSlow.checked = p.speed === 45; }
+    if (el.speedNorm) { el.speedNorm.checked = p.speed === 75; }
+    if (el.speedFast) { el.speedFast.checked = p.speed === 130; }
+  }
+
+  /** Применить настройки вида: полки на главной и скорость прокрутки. */
+  function applyViewPrefs() {
+    var p = viewPrefs();
+    if (!p.mems) {
+      el.mems.hidden = true;
+      el.mems.textContent = "";
+    } else { loadMemories(); }
+    if (!p.events) {
+      el.evstrip.hidden = true;
+      el.evstrip.textContent = "";
+    } else { loadEvents(); }
+    startAllMarquees();
+  }
+
   /* -------------------------------------------------------------- альбомы */
   // Альбом — это подборка, а не папка: файлы лежат где угодно на диске,
   // в альбоме хранятся только ссылки. Поэтому альбом открывается флагом
@@ -609,19 +691,37 @@
     node.classList.remove("marquee--on");
     node.style.removeProperty("--shift");
     node.style.removeProperty("--dur");
+    // Свёрнутая панель имеет нулевую ширину: любое измерение там — ложь,
+    // и раньше все названия получали «прокрутку» длиной в пару пикселей.
+    if (!node.clientWidth) { return; }
     var over = node.scrollWidth - node.clientWidth;
     if (over <= 2) { return; }
-    node.style.setProperty("--shift", (-over) + "px");
-    // 75 px/с — втрое быстрее прежнего, как просил Вова. Секунды с десятой:
-    // округление до целых на коротких названиях давало рывок.
-    node.style.setProperty("--dur", Math.max(0.6, Math.min(6, over / 75)).toFixed(1) + "s");
+    // +8 px — воздух после последней буквы, иначе конец названия упирается
+    // в край и читается как обрезанный.
+    node.style.setProperty("--shift", (-(over + 8)) + "px");
+    // Скорость берём из настроек и НЕ ограничиваем длиной: раньше длинное
+    // название упиралось в потолок 6 с и ползло медленнее остальных — Вова
+    // как раз это и заметил («на одном медленно, на других одинаково»).
+    // Движение занимает 82 % цикла, остальное — паузы на концах.
+    var speed = viewPrefs().speed;
+    var dur = ((over + 8) / speed) / 0.82;
+    // Нижний предел — только защита от деления на ноль, а не «чтобы не дёргалось»:
+    // любой потолок у длинных названий и любой пол у коротких ломали главное —
+    // одинаковую скорость у всех. Короткое название просто проезжает быстрее.
+    node.style.setProperty("--dur", Math.max(0.35, dur).toFixed(2) + "s");
     node.classList.add("marquee--on");
   }
 
+  var MARQ_SEL = "#valbums .albumrow__name, #evstrip .evchip__title";
+
   function startAllMarquees(root) {
-    var nodes = (root || document).querySelectorAll("#valbums .albumrow__name");
+    var nodes = (root || document).querySelectorAll(MARQ_SEL);
     Array.prototype.forEach.call(nodes, startMarquee);
   }
+
+  // Панель раскрыли/свернули, окно потянули — меряем заново: ширины изменились,
+  // и «не влезает» может стать «влезает» (и наоборот).
+  function refreshMarqueesSoon() { setTimeout(startAllMarquees, 40); }
 
   function albumById(id) {
     for (var i = 0; i < state.albums.length; i++) {
@@ -1381,6 +1481,25 @@
       el.crumbs.appendChild(sBtn);
     }
 
+    // место: отдельная крошка с крестиком — видно, почему лента сузилась
+    if (state.place) {
+      var plSep = document.createElement("span");
+      plSep.textContent = "›";
+      el.crumbs.appendChild(plSep);
+      var plBtn = document.createElement("button");
+      plBtn.type = "button";
+      plBtn.className = "crumbs__cur";
+      plBtn.textContent = "📍 " + state.place + " ✕";
+      plBtn.title = "Показать всё";
+      plBtn.addEventListener("click", function () {
+        state.place = "";
+        state.items = [];
+        state.offset = 0;
+        refreshAll();
+      });
+      el.crumbs.appendChild(plBtn);
+    }
+
     // открытый альбом: имя в крошках и крестик, чтобы вернуться к общей ленте
     if (state.album) {
       var alSep = document.createElement("span");
@@ -1507,12 +1626,13 @@
   // папки, года или альбома она была бы шумом и вдобавок не соответствовала
   // бы фильтру.
   function memsVisible() {
+    if (state.place) { return false; }
     return !state.dir && !state.q && !state.album && !state.year &&
       !state.month && !state.day && !state.kind && !state.similar;
   }
 
   function loadMemories() {
-    if (!memsVisible()) { el.mems.hidden = true; return; }
+    if (!viewPrefs().mems || !memsVisible()) { el.mems.hidden = true; return; }
     api("/api/memories?tz=" + tzOffset()).then(function (data) {
       renderMemories(data);
     }).catch(function () { el.mems.hidden = true; });
@@ -1523,6 +1643,11 @@
   // главной. Во время поиска или в папке предложение «собрать альбом»
   // относится не к тому, что человек видит, — это было бы враньём.
   function loadEvents() {
+    if (!viewPrefs().events) {
+      el.evstrip.hidden = true;
+      el.evstrip.textContent = "";
+      return;
+    }
     if (!memsVisible()) {
       el.evstrip.hidden = true;
       el.evstrip.textContent = "";
@@ -1548,6 +1673,8 @@
     }
     el.evstrip.appendChild(row);
     el.evstrip.hidden = false;
+    // ширины появились только сейчас — меряем после вставки в документ
+    setTimeout(function () { startAllMarquees(el.evstrip); }, 30);
   }
 
   function evChip(ev) {
@@ -1565,7 +1692,9 @@
     body.className = "evchip__body";
 
     var title = document.createElement("div");
-    title.className = "evchip__title";
+    // Название события — это и есть название будущего альбома: «Санкт-Петербург,
+    // 10 августа 2022» в 200 px обрезалось до «Санкт-Петербург, 10 ав…».
+    title.className = "evchip__title marquee";
     title.textContent = ev.title;
     body.appendChild(title);
 
@@ -1754,6 +1883,7 @@
     // год пропадает из списка вместе с подсветкой и с списком месяцев.
     // К тому же счётчики по названию файла врáли бы при смысловом поиске.
     if (state.dir) { qs.push("dir=" + encodeURIComponent(state.dir)); }
+    if (state.place) { qs.push("place=" + encodeURIComponent(state.place)); }
     if (state.album) { qs.push("valbum=" + state.album); }
     var kq = kindQuery();
     if (kq) { qs.push(kq); }
@@ -1907,7 +2037,7 @@
     // Смена любого фильтра выключает «похожие»: соседи считаются по всей
     // библиотеке, и папка с годом лишь делали бы вид, что фильтруют выдачу.
     if (state.similar && (state.dir || state.album || state.q || state.kind ||
-        state.year || state.month || state.day)) {
+        state.year || state.month || state.day || state.place)) {
       state.similar = "";
       state.similarName = "";
     }
@@ -1932,6 +2062,7 @@
     }
     if (state.dir) { url += "&dir=" + encodeURIComponent(state.dir); }
     if (state.album) { url += "&valbum=" + encodeURIComponent(state.album); }
+    if (state.place) { url += "&place=" + encodeURIComponent(state.place); }
     // Тип из воронки уважаем и в поиске: выбрано «Видео» — фото не подмешиваем.
     // «Избранное» и «Скрытые» — отдельные подборки, они тоже в kindQuery.
     var kq = kindQuery();
@@ -1950,6 +2081,7 @@
       // ответ устаревшего запроса: его фильтры уже не те, что на экране
       if (gen !== state.gen) { return; }
       state.total = data.total;
+      syncMkAlbum();
       // пришли по ссылке #sim=… — имя исходного кадра берём из ответа
       if (sim && !state.similarName && data.source) {
         state.similarName = data.source.name || "фото";
@@ -2018,6 +2150,10 @@
         el.status.textContent = state.total
           ? "По названию · найдено " + state.total + " · показано " + state.items.length
           : "По названию ничего не нашлось";
+      } else if (state.place) {
+        el.status.textContent = state.total
+          ? "📍 " + state.place + " · " + state.total + " · показано " + state.items.length
+          : "В этом месте ничего не нашлось: 📍 " + state.place;
       } else {
         el.status.textContent = state.total
           ? "Найдено: " + state.total + " · показано " + state.items.length
@@ -2295,6 +2431,8 @@
     state.year = "";
     state.month = "";
     state.day = "";
+    state.similar = "";
+    state.similarName = "";
     el.search.value = "";
     syncKindSeg();
     exitSelect();
@@ -2433,14 +2571,31 @@
   // Короткое сообщение в строке статуса: своё действие человек должен увидеть
   // там же, где обычно читает «найдено N».
   var flashTimer = null;
+
+  /** Обычная строка «найдено N» — с учётом места и запроса: после вспышки
+      статус возвращался к голому «Найдено», и фильтр места пропадал с глаз. */
+  function idleStatus() {
+    if (state.place) {
+      return state.total
+        ? "📍 " + state.place + " · " + state.total + " · показано " + state.items.length
+        : "В этом месте ничего не нашлось: 📍 " + state.place;
+    }
+    if (state.q) {
+      return state.total
+        ? "По названию · найдено " + state.total + " · показано " + state.items.length
+        : "По названию ничего не нашлось";
+    }
+    return state.total
+      ? "Найдено: " + state.total + " · показано " + state.items.length
+      : "Ничего не найдено";
+  }
+
   function flash(text) {
     el.status.textContent = text;
     if (flashTimer) { clearTimeout(flashTimer); }
     flashTimer = setTimeout(function () {
       flashTimer = null;
-      el.status.textContent = state.total
-        ? "Найдено: " + state.total + " · показано " + state.items.length
-        : "Ничего не найдено";
+      el.status.textContent = idleStatus();
     }, 4000);
   }
 
@@ -2599,10 +2754,8 @@
     state.items.forEach(function (p, i) { appendTile(p, i); });
     redrawSelection();
     el.more.hidden = state.items.length >= state.total;
-    if (!state.q) {
-      el.status.textContent = state.total
-        ? "Найдено: " + state.total + " · показано " + state.items.length
-        : "Ничего не найдено";
+    if (!state.q && !state.place) {
+      el.status.textContent = idleStatus();
     }
     return idx;
   }
@@ -2892,6 +3045,9 @@
     if (searchTimer) { clearTimeout(searchTimer); searchTimer = null; }
     var text = el.search.value.trim();
     if (text === state.q) { return; }
+    // Новый запрос — это про всю библиотеку, а не «место И текст»: оставленный
+    // фильтр места молча сузил бы выдачу до одного города.
+    state.place = "";
     state.q = text;
     // Выбранный год/месяц сохраняем: поиск идёт внутри выбранного периода,
     // а не по всей фототеке. Сбрасывают его только «Все» и хлебные крошки.
@@ -3055,6 +3211,106 @@
       }
     });
   }
+  /* «＋ Альбом» — из всего, что сейчас на экране: место или запрос уже
+     отобрали, и выделять сотни плиток руками человек не должен. */
+  function mkDefaultName() {
+    var n = state.place || state.q || "";
+    if (!n && state.dir) { n = state.dir.split("/").pop(); }
+    if (!n) { n = "Подборка"; }
+    return n;
+  }
+
+  function syncMkAlbum() {
+    if (!el.mkAlbum) { return; }
+    var on = !!(state.place || state.q) && !state.album && !state.similar;
+    el.mkAlbum.hidden = !on || !state.total;
+    if (on) { el.mkAlbum.title = "Собрать альбом: " + mkDefaultName(); }
+  }
+
+  function openMkDlg() {
+    el.mkName.value = mkDefaultName();
+    el.mkHint.textContent = "";
+    el.mkHint.className = "share__hint";
+    el.mkDlg.hidden = false;
+    el.mkName.focus();
+    el.mkName.select();
+  }
+
+  function closeMkDlg() { el.mkDlg.hidden = true; }
+
+  function runMkAlbum() {
+    var title = (el.mkName.value || "").trim();
+    if (!title) {
+      el.mkHint.className = "share__hint share__hint--err";
+      el.mkHint.textContent = "Нужно название";
+      return;
+    }
+    el.mkOk.disabled = true;
+    el.mkHint.className = "share__hint";
+    el.mkHint.textContent = "Собираю…";
+    var qs = [];
+    if (state.dir) { qs.push("dir=" + encodeURIComponent(state.dir)); }
+    if (state.place) { qs.push("place=" + encodeURIComponent(state.place)); }
+    if (state.q) { qs.push("q=" + encodeURIComponent(state.q)); }
+    if (state.kind) { qs.push(kindQuery()); }
+    if (state.year) { qs.push("year=" + encodeURIComponent(state.year) + "&tz=" + tzOffset()); }
+    if (state.month) { qs.push("month=" + encodeURIComponent(state.month)); }
+    api("/api/ids" + (qs.length ? "?" + qs.join("&") : "")).then(function (d) {
+      var ids = (d && d.ids) || [];
+      if (!ids.length) {
+        el.mkHint.className = "share__hint share__hint--err";
+        el.mkHint.textContent = "Пусто — нечего собирать";
+        el.mkOk.disabled = false;
+        return null;
+      }
+      return postJson("/api/valbums/create", { title: title, shared: false })
+        .then(function (r) {
+          var aid = r && (r.id || (r.album && r.album.id));
+          if (!aid) { throw new Error("альбом не создан"); }
+          // Сервер принимает не больше 500 id за раз — идём пачками.
+          var done = 0;
+          function step(i) {
+            if (i >= ids.length) { return Promise.resolve(); }
+            return postJson("/api/valbums/add", { id: aid, ids: ids.slice(i, i + 500) })
+              .then(function (res) {
+                done += (res && res.added) || 0;
+                el.mkHint.textContent = "Добавлено " + done + " из " + ids.length;
+                return step(i + 500);
+              });
+          }
+          return step(0).then(function () {
+            closeMkDlg();
+            flash("Альбом «" + title + "»: " + done + " фото");
+            loadAlbums();
+            if (d.truncated) {
+              el.mkHint.className = "share__hint share__hint--err";
+              el.mkHint.textContent = "Взял первые 5000 — больше в альбом не кладу";
+            }
+            el.mkOk.disabled = false;
+          });
+        });
+    }).catch(function (e) {
+      el.mkHint.className = "share__hint share__hint--err";
+      el.mkHint.textContent = "Не вышло: " + (e && e.message ? e.message : e);
+      el.mkOk.disabled = false;
+    });
+  }
+
+  if (el.mkAlbum) { el.mkAlbum.addEventListener("click", openMkDlg); }
+  if (el.mkClose) { el.mkClose.addEventListener("click", closeMkDlg); }
+  if (el.mkDlg) {
+    el.mkDlg.addEventListener("click", function (e) {
+      if (e.target === el.mkDlg) { closeMkDlg(); }
+    });
+  }
+  if (el.mkName) {
+    el.mkName.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); runMkAlbum(); }
+      if (e.key === "Escape") { closeMkDlg(); }
+    });
+  }
+  if (el.mkOk) { el.mkOk.addEventListener("click", runMkAlbum); }
+
   if (el.selAdd) { el.selAdd.addEventListener("click", openAlbumPicker); }
   if (el.selRemove) { el.selRemove.addEventListener("click", runSelRemove); }
   if (el.selHide) { el.selHide.addEventListener("click", runSelHide); }
@@ -3075,8 +3331,14 @@
     state.kind = "";
     state.year = "";
     state.month = "";
-    el.search.value = where;
-    state.q = where;
+    // Место — отдельный фильтр, а не поисковая строка: текстовый поиск
+    // подмешивал смысловые совпадения из других городов, а нужно «всё
+    // из этого места». Строку поиска чистим, иначе она врёт о причине.
+    el.search.value = "";
+    state.q = "";
+    state.place = where;
+    state.items = [];
+    state.offset = 0;
     syncKindSeg();
     exitSelect();
     refreshAll();
@@ -3304,6 +3566,7 @@
     if (state.album) { parts.push("album=" + state.album); }
     if (state.q) { parts.push("q=" + encodeURIComponent(state.q)); }
     if (state.kind) { parts.push("kind=" + state.kind); }
+    if (state.place) { parts.push("place=" + encodeURIComponent(state.place)); }
     if (state.year) { parts.push("year=" + state.year); }
     if (state.month) { parts.push("month=" + state.month); }
     if (state.day) { parts.push("day=" + encodeURIComponent(state.day)); }
@@ -3327,6 +3590,7 @@
     state.year = h.year || "";
     state.month = h.month || "";
     state.day = h.day || "";
+    state.place = h.place || "";
     // имя исходного кадра живёт в ленте: в адресе хватает id, а подпись
     // подтянется, когда сервер ответит (source.name)
     state.similar = h.sim || "";
@@ -3367,6 +3631,7 @@
     }
     var qs = [];
     if (state.dir) { qs.push("dir=" + encodeURIComponent(state.dir)); }
+    if (state.place) { qs.push("place=" + encodeURIComponent(state.place)); }
     if (state.album) { qs.push("valbum=" + state.album); }
     if (state.year) { qs.push("year=" + encodeURIComponent(state.year)); }
     if (state.month) { qs.push("month=" + encodeURIComponent(state.month)); }
@@ -3389,13 +3654,14 @@
   // к состоянию «свежая лента» (папка, период, поиск, тип, сортировка).
   function goHome() {
     var dirty = state.dir || state.album || state.q || state.kind || state.year ||
-      state.month || state.sort !== "taken_desc";
+      state.month || state.place || state.sort !== "taken_desc";
     if (!dirty) { return; }
     if (searchTimer) { clearTimeout(searchTimer); searchTimer = null; }
     state.dir = "";
     state.album = null;
     state.albumTitle = "";
     state.q = "";
+    state.place = "";
     state.kind = "";
     state.year = "";
     state.month = "";
@@ -3727,6 +3993,7 @@
 
   function openPrefs() {
     if (!el.prefsDlg) { return; }
+    fillPrefsForm();
     (state.searchMode === "button" ? el.prefsButton : el.prefsAuto).checked = true;
     el.prefsHint.textContent = "";
     el.prefsHint.className = "share__hint";
@@ -3763,6 +4030,7 @@
   }
   if (el.prefsSave) {
     el.prefsSave.addEventListener("click", function () {
+      saveViewPrefs(readPrefsForm());
       var mode = el.prefsButton.checked ? "button" : "auto";
       el.prefsSave.disabled = true;
       fetch("/api/prefs", {
@@ -3778,6 +4046,7 @@
         syncMode();
         el.prefsHint.className = "share__hint share__hint--ok";
         el.prefsHint.textContent = "Сохранено";
+        applyViewPrefs();
         setTimeout(closePrefs, 500);
       }).catch(function (e) {
         el.prefsHint.className = "share__hint share__hint--err";
@@ -4034,8 +4303,9 @@
   loadAlbums();
   loadTimeline();
   renderCrumbs();
-  loadMemories();
-  loadEvents();
+  // Блоки на главной включаются настройками вида (⚙), поэтому не зовём
+  // loadMemories()/loadEvents() напрямую — иначе выключенный блок вернётся.
+  applyViewPrefs();
   loadPhotos(true);
   pollScan();
 })();
