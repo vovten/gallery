@@ -1485,7 +1485,7 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
   border: 1px solid var(--line);
   background: var(--panel-2);
   border-radius: 9px;
-  padding: 2px 4px 2px 0;
+  padding: 2px 0 2px 0;
   max-width: 240px;
 }
 .albumrow--active { background: rgba(91, 141, 255, .18); border-color: rgba(91, 141, 255, .45); }
@@ -1527,15 +1527,19 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
   padding: 0 2px;
   white-space: nowrap;
 }
-/* «альбом открыт всем» — отдельный значок рядом с шестерёнкой */
+/* «альбом открыт всем» — отдельный значок перед шестерёнкой */
 .albumrow__shared {
   flex: 0 0 auto;
   font-size: 12px;
   line-height: 1;
   color: var(--accent-text, #8fb4ff);
-  padding: 0 3px;
+  padding: 0 1px 0 3px;
 }
 
+/* Шестерёнка — последней в строке и вплотную к правому краю: так её ищут.
+   Квадрат остаётся 22/30 px (палец не промахивается), а сам значок прижат
+   к его правому краю — поэтому text-align, а не отрицательный margin: строка
+   не вылезает за панель и горизонтальной прокрутки не появляется. */
 .albumrow__act {
   width: 22px;
   height: 22px;
@@ -1546,7 +1550,8 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
-  padding: 0;
+  padding: 0 1px 0 0;
+  text-align: right;
   flex: 0 0 auto;
 }
 .albumrow__act:hover { background: rgba(255, 255, 255, .09); color: var(--text); }
@@ -1971,10 +1976,11 @@ body.selecting .tile { cursor: pointer; }
   height: 30px;
   border-radius: 8px;
   font-size: 16px;
+  padding: 0 2px 0 0;
 }
 .sidepanel__list .albumrow__act--danger { font-size: 15px; }
-.sidepanel__list .albumrow__shared { font-size: 15px; padding: 0 2px 0 4px; }
-.sidepanel__list .albumrow { padding-right: 2px; }
+.sidepanel__list .albumrow__shared { font-size: 15px; padding: 0 2px 0 2px; }
+.sidepanel__list .albumrow { padding-right: 0; }
 
 @media (max-width: 720px) {
   .folderbar { padding: 7px 12px; }

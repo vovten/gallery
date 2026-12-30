@@ -2900,6 +2900,31 @@ BIRTH_WORDS = frozenset((
 FORM_STOP = frozenset(("поле", "дома", "горе", "море", "пора", "гости"))
 
 
+def _name_words(alias):
+    """Слова имени, которые индексируются отдельно от полной строки.
+
+    «Селюнин Юра» — это фамилия и имя, и человек ищет то «Юра», то «Селюнин».
+    Целиком такое имя fold2 склеивает в «селюнинюра», и по отдельности его не
+    найти (дефект 30.12).
+
+    Берём только двухсоставные имена. Три слова и больше — это обычно уже
+    описание («Света с работы»), и отдельные слова такого псевдонима ловили бы
+    обычные слова запроса: «работа» стала бы человеком.
+    """
+    words = [w for w in re.split(r"[\s\-—]+", (alias or "").strip()) if w]
+    if len(words) != 2:
+        return []
+    out = []
+    for w in words:
+        key = fold2(w)
+        if len(key) < 3 or key in QUERY_NOISE or key in BIRTH_WORDS:
+            continue
+        if key in FORM_STOP:
+            continue
+        out.append(w)
+    return out
+
+
 def rebuild_name_forms(conn, cluster_id):
     """Пересобрать формы имени кластера из его псевдонимов.
 
@@ -2911,7 +2936,12 @@ def rebuild_name_forms(conn, cluster_id):
         "SELECT alias, alias_fold FROM face_alias WHERE cluster_id = ?",
         (cluster_id,)).fetchall()
     for r in rows:
-        for form in name_forms(r["alias"] or r["alias_fold"]):
+        forms = name_forms(r["alias"] or r["alias_fold"])
+        # плюс каждое слово двухсоставного имени: «Юра» должен находить
+        # «Селюнин Юра», а «Селюнин» — того же человека по фамилии
+        for word in _name_words(r["alias"] or ""):
+            forms |= name_forms(word)
+        for form in forms:
             conn.execute(
                 "INSERT OR IGNORE INTO name_form(form_fold, cluster_id, alias_fold)"
                 " VALUES (?, ?, ?)", (form, cluster_id, r["alias_fold"]))
@@ -6092,12 +6122,13 @@ class Handler(BaseHTTPRequestHandler):
         size, _, neg_i, clusters, label, kind = best
         i = -neg_i
         if kind == "name":
+            clusters = self._rank_clusters(conn, clusters, key)
             # показываем каноническое имя кластера, а не падеж из запроса
             names = []
             for cid in clusters[:4]:
                 row = conn.execute("SELECT name FROM face_cluster WHERE id = ?",
                                    (cid,)).fetchone()
-                if row and row["name"]:
+                if row and row["name"] and row["name"] not in names:
                     names.append(row["name"])
             if names:
                 label = " / ".join(names)
@@ -6111,6 +6142,40 @@ class Handler(BaseHTTPRequestHandler):
                 "rest": " ".join(rest_wo_birth), "rest_full": rest_full,
                 "birthday": bool(birthday)}
 
+    def _rank_clusters(self, conn, clusters, key):
+        """Порядок людей в выдаче: первым — тот, у кого записано только имя.
+
+        «Юра» — это папа, «Селюнин Юра» — друг. Оба должны найтись (одно имя
+        у двух людей — не повод выбирать за человека), но первым идёт человек
+        без фамилии: раз фамилию не пишут, это кто-то свой (30.12).
+
+        Дальше по убыванию точности:
+          0 — псевдоним из одного слова, ровно как в запросе («Юра»);
+          1 — полное имя совпало целиком («Селюнин Юра»);
+          2 — совпало имя внутри полного («Юра» в «Селюнин Юра»);
+          3 — совпала фамилия («Селюнин» в «Селюнин Юра»).
+        """
+        def rank(cid):
+            best = 9
+            rows = conn.execute(
+                "SELECT alias FROM face_alias WHERE cluster_id = ?", (cid,)).fetchall()
+            for r in rows:
+                alias = r["alias"] or ""
+                words = [w for w in re.split(r"[\s\-—]+", alias.strip()) if w]
+                folded = fold2(alias)
+                if len(words) == 1 and folded == key:
+                    best = min(best, 0)
+                elif len(words) > 1 and folded == key:
+                    best = min(best, 1)
+                elif len(words) > 1 and key in [fold2(w) for w in words]:
+                    # имя стоит последним словом («Селюнин Юра») — оно важнее
+                    # фамилии: по имени ищут чаще
+                    best = min(best, 2 if fold2(words[-1]) == key else 3)
+            return best
+
+        return sorted(clusters, key=lambda cid: (rank(cid), cid))
+
+    @staticmethod
     @staticmethod
     def _birth_sem(parsed):
         """Чем искать сами праздники, если точной даты нет.
@@ -7615,6 +7680,16 @@ class Handler(BaseHTTPRequestHandler):
             "name_asc": "name COLLATE NOCASE ASC",
             "size_desc": "size DESC",
         }.get(query.get("sort", ["taken_desc"])[0], "COALESCE(taken, mtime) DESC")
+        # Фото идут человек за человеком, в порядке важности из разбора запроса:
+        # «Юра» сначала показывает того, кто записан просто именем, и только
+        # потом «Селюнин Юра». Внутри человека — по дате, как обычно (30.12).
+        cids = [int(c) for c in (query.get("cluster", [""])[0] or "").split(",")
+                if c.strip().isdigit()]
+        if len(cids) > 1:
+            cases = " ".join(
+                "WHEN id IN (SELECT photo_id FROM face_member WHERE cluster_id = %d)"
+                " THEN %d" % (cid, i) for i, cid in enumerate(cids))
+            order = "CASE " + cases + " ELSE %d END, " % len(cids) + order
         clause = (" WHERE " + " AND ".join(where)) if where else ""
         with db() as conn:
             total = conn.execute("SELECT COUNT(*) FROM photos" + clause, params).fetchone()[0]
