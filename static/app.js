@@ -1851,6 +1851,9 @@
       chev.className = "evstrip__chev";
       chev.textContent = "▸ " + fmtNum(list.length);
       ctl.appendChild(chev);
+      // Крестик остаётся и в свёрнутом виде: раньше он пропадал вместе с
+      // полкой, и убрать блок, не разворачивая его, было нельзя.
+      ctl.appendChild(mkClose());
       head.appendChild(ctl);
       head.addEventListener("click", function () {
         saveEvPref(true);
@@ -1869,26 +1872,29 @@
       renderEvents(data);
     });
 
-    var close = document.createElement("button");
-    close.type = "button";
-    close.className = "bandbtn";
-    close.textContent = "✕";
-    close.title = "Скрыть предложения";
-    close.setAttribute("aria-label", "Скрыть «Собрать альбом?»");
-    close.addEventListener("click", function (e) {
-      e.stopPropagation();
-      // закрытие = галочка в настройках снимается: иначе блок вернулся бы
-      // после перезагрузки, и человек не понял бы, почему
-      var p = viewPrefs();
-      p.events = false;
-      saveViewPrefs(p);
-      if (el.prefEvents) { el.prefEvents.checked = false; }
-      el.evstrip.hidden = true;
-      el.evstrip.textContent = "";
-      notice("Вернуть можно в настройках");
-    });
+    function mkClose() {
+      var close = document.createElement("button");
+      close.type = "button";
+      close.className = "bandbtn";
+      close.textContent = "✕";
+      close.title = "Скрыть предложения";
+      close.setAttribute("aria-label", "Скрыть «Собрать альбом?»");
+      close.addEventListener("click", function (e) {
+        e.stopPropagation();
+        // закрытие = галочка в настройках снимается: иначе блок вернулся бы
+        // после перезагрузки, и человек не понял бы, почему
+        var p = viewPrefs();
+        p.events = false;
+        saveViewPrefs(p);
+        if (el.prefEvents) { el.prefEvents.checked = false; }
+        el.evstrip.hidden = true;
+        el.evstrip.textContent = "";
+        notice("Вернуть можно в настройках");
+      });
+      return close;
+    }
 
-    ctl.appendChild(close);
+    ctl.appendChild(mkClose());
     head.appendChild(ctl);
     el.evstrip.appendChild(head);
 
