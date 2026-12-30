@@ -7135,10 +7135,17 @@ class Handler(BaseHTTPRequestHandler):
                     "SELECT CAST((julianday('now', " + tz + ")"
                     " - julianday('now')) * 1440 AS INTEGER)").fetchone()
                 off = int(row[0] or 0)
+            # Только точная дата: из EXIF или поставленная человеком руками.
+            # COALESCE(taken, mtime) тащил в события дату файла, а у сканов и
+            # «восстановленных» папок это дата копирования (2005-01-01, день
+            # переноса на диск) — праздник получался из ничего. Признак «EXIF
+            # есть» — расхождение taken и mtime: скан пишет обоих из файла,
+            # и они совпадают с точностью до секунды.
             rows = conn.execute(
-                "SELECT id, path, name, kind, w, h, lat, lon, place,"
-                " COALESCE(taken, mtime) AS ts FROM photos WHERE " + vis +
-                " AND COALESCE(taken, mtime) >= 631152000"
+                "SELECT id, path, name, kind, w, h, lat, lon, place, taken AS ts"
+                " FROM photos WHERE " + vis +
+                " AND taken IS NOT NULL AND taken >= 631152000"
+                " AND (taken_fixed = 1 OR ABS(taken - mtime) > 1)"
                 " ORDER BY ts", vparams).fetchall()
             # «Документы» исключаем тем же порогом, что и лента: иначе событие
             # из бумаг пролезет в чипсы.
