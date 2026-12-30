@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Фотографии</title>
-  <link rel="stylesheet" href="/styles.css?v=1.45.0">
+  <link rel="stylesheet" href="/styles.css?v=1.46.0">
 </head>
 <body class="folders-collapsed">
   <header class="topbar">
@@ -38,7 +38,8 @@
                ниже идёт «Фото и видео» без скрытого). Обычному пользователю
                этот пункт и есть «Всё»: скрытое ему не показывается по правам. -->
           <button class="menu__item" type="button" role="menuitem" data-kind=""
-                  data-label-admin="Фото и видео" data-count="visible">
+                  data-label-admin="Фото и видео" data-label-user="Всё"
+                  data-count="visible">
             <svg class="icon ico-media" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="5" width="18" height="14" rx="2"/>
@@ -518,6 +519,8 @@
                 role="tab" aria-selected="true">Просмотр</button>
         <button class="prefs__tab" id="prefsTabSearch" type="button"
                 role="tab" aria-selected="false">Поиск</button>
+        <button class="prefs__info" id="prefsInfo" type="button"
+                aria-label="Что это за настройки" title="Что это за настройки">i</button>
       </div>
       <div class="prefs__pane" id="prefsPaneView">
         <div class="prefs__sub">На главной</div>
@@ -629,6 +632,6 @@
     </form>
   </div>
 
-  <script src="/app.js?v=1.45.0"></script>
+  <script src="/app.js?v=1.46.0"></script>
 </body>
 </html>

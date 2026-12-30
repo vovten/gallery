@@ -2401,3 +2401,22 @@ body.no-scroll { overflow: hidden; }
   color: #fff;
   background: rgba(192, 57, 43, .45);
 }
+
+/* ⓘ у вкладки «Просмотр»: настройка неочевидная, пояснение нужно под рукой */
+.prefs__info {
+  margin-left: auto;
+  align-self: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-style: italic;
+  line-height: 1;
+  cursor: pointer;
+}
+.prefs__info:hover { border-color: var(--accent); color: var(--accent); }

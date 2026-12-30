@@ -106,7 +106,9 @@ EV_HOLIDAYS = (
     ("jun12", "День России", ("06-12",)),
     ("nov4", "4 ноября", ("11-04",)),
 )
-EV_HOL_MIN = 8       # фото в праздник: меньше — похоже на случайный кадр
+EV_HOL_MIN = 8
+# раньше 1990 года цифровых камер не было: такая дата — дефолт устройства
+EV_HOL_YEAR_MIN = 1990       # фото в праздник: меньше — похоже на случайный кадр
 EV_BD_MIN = 5        # фото дня рождения, где есть сам именинник
 EV_PLACE_MIN = 60    # «большое скопление» по месту: поездка, а не прогулка
 EV_HOME_MIN = 300    # дома порог втрое выше: там «скопление» и в обычный день
@@ -1363,6 +1365,8 @@ def probe_video(path):
 # и ищем ближайший город по сетке 1°. Файла нет — фича тихо выключается.
 CITIES_FILE = os.environ.get("CITIES_FILE", "/data/cities_ru.tsv")
 CITY_MAX_KM = 30.0        # дальше города не называем, только координаты
+CITY_SPRAWL_KM = 60.0      # пригород миллионника: Омск в 41 км от центра — Омск
+CITY_MID_KM = 45.0         # город от 50 тыс. — пригороды чуть шире обычного
 CITY_BIG = 50000          # крупный город перебивает ближний посёлок
 CITY_BIG_BONUS = 8.0      # …если он не дальше чем на столько км
 
@@ -1407,6 +1411,15 @@ def cities():
     return _CITIES
 
 
+def city_radius(pop):
+    """Докуда город ещё «этот город»: у миллионника пригороды далеко."""
+    if pop >= 500000:
+        return CITY_SPRAWL_KM
+    if pop >= CITY_BIG:
+        return CITY_MID_KM
+    return CITY_MAX_KM
+
+
 def nearest_city(lat, lon, max_km=CITY_MAX_KM):
     """Название ближайшего города или пустая строка, если вокруг пусто."""
     if lat is None or lon is None:
@@ -1421,7 +1434,7 @@ def nearest_city(lat, lon, max_km=CITY_MAX_KM):
             for idx in grid.get((key[0] + dy, key[1] + dx), ()):
                 la, lo, name, pop = arr[idx]
                 d = _dist_km(lat, lon, la, lo)
-                if d > max_km:
+                if d > max_km and d > city_radius(pop):
                     continue
                 # Крупный город чуть в стороне важнее деревни под ногами:
                 # снимок в пригороде Омска должен называться Омском.
@@ -1494,7 +1507,13 @@ def read_meta(path):
             lat = lon = None
             try:
                 ex = im.getexif()
-                raw = ex.get(36867) or ex.get(306)
+                # Только DateTimeOriginal (36867). Тег 306 — «дата файла»,
+                # её переписывают копировальщики и камеры без часов: в старых
+                # папках там ровно 2005:01:01 00:00, и «Новый год · 2005»
+                # собирался из летних снимков. Нет оригинала — дата из mtime,
+                # а её события не берут (см. фильтр ABS(taken - mtime) > 1).
+                raw = ex.get_ifd(0x8769).get(36867) if hasattr(ex, "get_ifd") else None
+                raw = raw or ex.get(36867)
                 if raw:
                     taken = datetime.strptime(str(raw).strip()[:19],
                                               "%Y:%m:%d %H:%M:%S").timestamp()
@@ -7292,6 +7311,41 @@ class Handler(BaseHTTPRequestHandler):
                 return code, label
         return None
 
+    # год в пути: «Мои старые фотки/Баня 2006», «2012/Нов год»
+    _EV_PATH_YEAR = re.compile(r"(19\d\d|20\d\d)")
+
+    def _ev_date_trusted(self, group, year):
+        """Можно ли верить дате этой праздничной пачки.
+
+        Камера без часов ставит всем снимкам одну и ту же дату — по ней
+        «Новый год · 2005» набивался летними кадрами. Надёжных признаков
+        два: год не доисторический (цифровых камер тогда не было) и папки
+        не противоречат дате. Один-два кадра «не туда» — нормально (перенос
+        файлов, чужие руки), а когда врёт каждый пятый из трёх разных папок,
+        это дефолт камеры, и праздник из такого дня — выдумка.
+        """
+        if year < EV_HOL_YEAR_MIN:
+            return False
+        folders = set()
+        wrong = 0
+        for i in group:
+            path = i["path"] or ""
+            folders.add(path.rsplit("/", 1)[0])
+            years = {int(m) for m in self._EV_PATH_YEAR.findall(path)}
+            # Папку «Новый год 2009» заполняют и 31 декабря 2008, и 1 января
+            # 2009 — соседний год прощаем только там, где он и правда
+            # соседний по празднику. «Баня 2006» с датой 2005-01-01 — уже нет.
+            ok = {year}
+            if i["md"] == "12-31":
+                ok.add(year + 1)
+            if i["md"] in ("01-01", "01-02"):
+                ok.add(year - 1)
+            if years and not (years & ok):
+                wrong += 1
+        if len(folders) >= 3 and wrong * 5 >= len(group):
+            return False
+        return True
+
     def _events_compute(self, user, tz=None):
         """Разложить библиотеку на события. Возвращает список словарей.
 
@@ -7458,6 +7512,13 @@ class Handler(BaseHTTPRequestHandler):
             group = cand_of(group)
             photos = [i for i in group if i["kind"] == "photo"]
             if len(photos) < EV_HOL_MIN:
+                continue
+            # Дата должна быть однозначной. Камера без часов пишет всем
+            # снимкам один и тот же день (1980-01-01, 2005-01-01 и т. п.),
+            # и «Новый год · 2005» собирался из летних кадров трёх разных
+            # папок. Признак подделки — сам день: он один, а папок много,
+            # и год в пути с ним не согласен.
+            if not self._ev_date_trusted(group, y):
                 continue
             key = "ph:%s:%d" % (code, y)
             if key in skipped:

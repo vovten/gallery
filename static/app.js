@@ -129,6 +129,7 @@
     albumSetHide: document.getElementById("albumSetHide"),
     albumSetHideBtn: document.getElementById("albumSetHideBtn"),
     albumGuest: document.getElementById("albumGuest"),
+    prefsInfo: document.getElementById("prefsInfo"),
     prefsTabView: document.getElementById("prefsTabView"),
     prefsTabSearch: document.getElementById("prefsTabSearch"),
     prefsPaneView: document.getElementById("prefsPaneView"),
@@ -368,16 +369,33 @@
    * своей прокрутки (1.44.3): «свернуть» здесь значит спрятать строки целиком,
    * а не обрезать до трёх. Состояние помним между заходами.
    */
+  // Свёрнутые альбомы показывают три строки, раскрытые — восемь (дальше
+  // прокрутка). Раньше «свернуть» прятало список целиком, и человек не
+  // понимал, куда пропали подборки.
+  var albumsFoldOpen = true;
+  function applyAlbumsFold() {
+    var list = el.valbums;
+    if (!list) { return; }
+    var rows = list.querySelectorAll(".albumrow");
+    var h = rows.length ? rows[0].offsetHeight : 0;
+    // Панель спрятана — мерить нечего, оставляем как есть до раскрытия.
+    if (!h) { return; }
+    list.style.maxHeight = (h + 2) * (albumsFoldOpen ? 8 : 3) + "px";
+    list.style.overflowY = "auto";
+  }
+
   function initAlbumsChev() {
     var btn = el.albumsChev;
     var list = el.valbums;
     if (!btn || !list) { return; }
     function apply(open) {
-      list.classList.toggle("sidepanel__list--closed", !open);
+      albumsFoldOpen = open;
+      list.classList.remove("sidepanel__list--closed");
       btn.textContent = open ? "⌃" : "⌄";
-      btn.title = open ? "Свернуть альбомы" : "Развернуть альбомы";
+      btn.title = open ? "Свернуть до трёх строк" : "Развернуть до восьми строк";
       btn.setAttribute("aria-expanded", open ? "true" : "false");
       btn.classList.toggle("sidepanel__chev--open", open);
+      applyAlbumsFold();
       refreshMarqueesSoon();
     }
     var open = true;
@@ -386,7 +404,7 @@
     } catch (e) {}
     apply(open);
     btn.addEventListener("click", function () {
-      var now = list.classList.contains("sidepanel__list--closed");
+      var now = !albumsFoldOpen;
       apply(now);
       try { localStorage.setItem("gallery.albumsOpen", now ? "1" : "0"); } catch (e) {}
     });
@@ -893,6 +911,7 @@
     state.albums.forEach(function (a) {
       el.valbums.appendChild(makeAlbumRow(a));
     });
+    applyAlbumsFold();
     startAllMarquees();
     if (!state.albums.length) {
       var empty = document.createElement("span");
@@ -1553,9 +1572,10 @@
     el.crumbs.textContent = "";
     var root = document.createElement("button");
     root.type = "button";
-    // «Фото и видео» — имя всего собрания (вернули 30.12: «Галерея» звучала
-    // как название раздела, а не как содержимое ленты).
-    root.textContent = "Фото и видео";
+    // Имя всего собрания. Админу «Фото и видео» (у него это ещё и «без
+    // спрятанного»), обычному человеку — «Всё», как было раньше: у него
+    // спрятанного нет по правам, и уточнение только путало.
+    root.textContent = state.isAdmin ? "Фото и видео" : "Всё";
     root.addEventListener("click", function () {
       state.dir = "";
       state.album = null;
@@ -1816,7 +1836,7 @@
       if (el.prefEvents) { el.prefEvents.checked = false; }
       el.evstrip.hidden = true;
       el.evstrip.textContent = "";
-      notice("Скрыто. Вернуть можно в настройках");
+      notice("Вернуть можно в настройках");
     });
 
     ctl.appendChild(close);
@@ -1952,7 +1972,7 @@
       if (el.prefMems) { el.prefMems.checked = false; }
       el.mems.hidden = true;
       el.mems.textContent = "";
-      notice("Скрыто. Вернуть можно в настройках");
+      notice("Вернуть можно в настройках");
     });
     return close;
   }
@@ -2787,9 +2807,11 @@
     // класс ставим следующим кадром, иначе transition не сработает
     window.setTimeout(function () { box.classList.add("noticebox--on"); }, 10);
     if (noticeTimer) { clearTimeout(noticeTimer); }
+    // Две с половиной секунды: сообщение короткое, но и его за полторы
+    // секунды не прочитать, если в этот момент смотришь на фото.
     noticeTimer = setTimeout(function () {
       box.classList.remove("noticebox--on");
-    }, 1500);
+    }, 2600);
   }
 
   function flash(text) {
@@ -4295,6 +4317,13 @@
       if (e.key === "Escape" && !el.dupsDlg.hidden) { closeDups(); }
     });
   }
+  if (el.prefsInfo) {
+    el.prefsInfo.addEventListener("click", function () {
+      notice("Просмотр — что видно на главной: полка «В этот день», " +
+             "предложения «Собрать альбом?» и возврат скрытых подборок. " +
+             "Скрыть альбом можно в его настройках ⚙");
+    });
+  }
   if (el.prefsTabView) {
     el.prefsTabView.addEventListener("click", function () { setPrefsTab("view"); });
   }
@@ -4351,14 +4380,17 @@
   // Фильтр «что показывать» — воронка в шапке. Раньше это была группа
   // подписанных кнопок, но три слова в узкой шапке теснили поиск.
   var KIND_LABELS = {
-    // Подсказка повторяет название пункта: «Фото и видео», а не «всё»
-    "": "фото и видео", photo: "только фото", video: "только видео",
+    photo: "только фото", video: "только видео",
     fav: "избранное", notes: "с заметками", hidden: "скрытые"
   };
 
   function syncKindSeg() {
     if (!el.kindMenu) { return; }
-    var label = KIND_LABELS[state.kind] || "галерея";
+    // Подсказка повторяет название пункта: у админа «фото и видео», у
+    // обычного человека — «всё».
+    var label = state.kind
+      ? (KIND_LABELS[state.kind] || "галерея")
+      : (state.isAdmin ? "фото и видео" : "всё");
     el.kindBtn.title = "Что показывать: " + label;
     // Воронка подсвечена, когда включён не «всё»: видно, что лента отфильтрована.
     el.kindBtn.classList.toggle("is-filtered", !!state.kind);
@@ -4409,12 +4441,14 @@
         item.hidden = !state.isAdmin;
         continue;
       }
-      // Первый пункт у всех зовётся «Фото и видео»: у админа это «всё, кроме
-      // спрятанного», у обычного человека — всё, что ему видно. Разные слова
-      // для одного состояния путали; значок по-прежнему разный.
+      // Первый пункт: у админа «Фото и видео» (всё, кроме спрятанного),
+      // у обычного человека — «Всё»: спрятанного ему не показывают вовсе,
+      // и лишнее уточнение в названии только сбивало.
       var labelEl = item.querySelector(".menu__item__label");
       if (labelEl && item.getAttribute("data-label-admin")) {
-        labelEl.textContent = item.getAttribute("data-label-admin");
+        labelEl.textContent = state.isAdmin
+          ? item.getAttribute("data-label-admin")
+          : (item.getAttribute("data-label-user") || "Всё");
         item.classList.toggle("menu__item--grid", !state.isAdmin);
       }
       item.classList.toggle("menu__item--off", state.isAdmin && !on && code !== "hidden");
