@@ -93,6 +93,26 @@ EV_BATCH_RUN = 20            # серия с шагом <1 с такой дли�
 EV_BATCH_GAP = 1.0
 EV_CACHE = {"ts": 0.0, "user": None, "data": None, "stale": True}
 EV_TTL = 300.0
+# Праздники, на которые имеет смысл предлагать альбом. Только всероссийские
+# нерабочие дни и Новогодье: «просто вторник» человеку ни о чём не говорит,
+# и альбом из случайного дня съёмки — мусор в полке.
+EV_HOLIDAYS = (
+    ("ny", "Новый год", ("12-31", "01-01", "01-02")),
+    ("xmas", "Рождество", ("01-07",)),
+    ("feb23", "23 февраля", ("02-23",)),
+    ("mar8", "8 марта", ("03-08",)),
+    ("may1", "1 мая", ("05-01",)),
+    ("may9", "9 мая", ("05-09",)),
+    ("jun12", "День России", ("06-12",)),
+    ("nov4", "4 ноября", ("11-04",)),
+)
+EV_HOL_MIN = 8       # фото в праздник: меньше — похоже на случайный кадр
+EV_BD_MIN = 5        # фото дня рождения, где есть сам именинник
+EV_PLACE_MIN = 60    # «большое скопление» по месту: поездка, а не прогулка
+EV_HOME_MIN = 300    # дома порог втрое выше: там «скопление» и в обычный день
+EV_TRIP_KM = 120.0   # города в пределах 120 км — одна поездка (Питер и пригороды)
+EV_TRIP_GAP_S = 40 * 3600   # ночь без снимков поездку не разрывает
+EV_TRIP_SPAN_S = 14 * 86400 # дольше двух недель — уже не поездка
 EV_MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня",
              "июля", "августа", "сентября", "октября", "ноября", "декабря")
 SEARCH_TIMEOUT = float(os.environ.get("SEARCH_TIMEOUT", "8"))
@@ -1395,6 +1415,24 @@ def nearest_city(lat, lon, max_km=CITY_MAX_KM):
                 if best is None or score < best[0]:
                     best = (score, name)
     return best[1] if best else ""
+
+
+_CITY_POP = None
+
+
+def city_population(name):
+    """Население города по справочнику; 0 — если это не город (район, село).
+
+    Нужен, чтобы поездку по Питеру и пригородам подписать «Санкт-Петербург»,
+    а не «Адмиралтейский»: обратный геокодер иногда отдаёт район.
+    """
+    global _CITY_POP
+    if _CITY_POP is None:
+        _CITY_POP = {}
+        arr, _grid = cities()
+        for _la, _lo, nm, pop in arr:
+            _CITY_POP.setdefault(fold2(nm), pop)
+    return _CITY_POP.get(fold2(name or ""), 0)
 
 
 def _exif_gps(ex):
@@ -6868,28 +6906,69 @@ class Handler(BaseHTTPRequestHandler):
     # паузам, склейка соседних кусков по месту, отсев мусора. В базе живут
     # только отклонения (event_skip) и связь «альбом ↔ событие» (album_events),
     # чтобы отклонённое не всплывало заново, а собранное не предлагалось дважды.
-    def _ev_title(self, start, city):
-        t = datetime.fromtimestamp(start)
-        day = "%d %s %d" % (t.day, EV_MONTHS[t.month - 1], t.year)
+    def _ev_day(self, ts, off):
+        """Дата съёмки в поясе смотрящего: контейнер живёт в UTC."""
+        return datetime.utcfromtimestamp(ts + off * 60)
+
+    def _ev_place_title(self, start, end, city, off):
+        """«Санкт-Петербург, 10–14 августа 2022» — поездка, а не один день."""
+        a, b = self._ev_day(start, off), self._ev_day(end, off)
+        if (a.year, a.month, a.day) == (b.year, b.month, b.day):
+            day = "%d %s %d" % (a.day, EV_MONTHS[a.month - 1], a.year)
+        elif a.year == b.year and a.month == b.month:
+            day = "%d–%d %s %d" % (a.day, b.day, EV_MONTHS[a.month - 1], a.year)
+        elif a.year == b.year:
+            day = "%d %s — %d %s %d" % (
+                a.day, EV_MONTHS[a.month - 1],
+                b.day, EV_MONTHS[b.month - 1], a.year)
+        else:
+            day = "%d %s %d — %d %s %d" % (
+                a.day, EV_MONTHS[a.month - 1], a.year,
+                b.day, EV_MONTHS[b.month - 1], b.year)
         return ("%s, %s" % (city, day)) if city else day
 
-    def _events_compute(self, user):
+    @staticmethod
+    def _ev_holiday(md):
+        """Праздник по «ММ-ДД»; None, если день обычный."""
+        for code, label, days in EV_HOLIDAYS:
+            if md in days:
+                return code, label
+        return None
+
+    def _events_compute(self, user, tz=None):
         """Разложить библиотеку на события. Возвращает список словарей.
 
+        Предлагаем только то, что человек узнаёт по названию:
+          • праздники — Новый год, Рождество, 23 февраля, 8 марта, 1 и 9 мая,
+            День России, 4 ноября;
+          • дни рождения людей, у которых в «Людях» записана дата;
+          • поездки — место, где накопилось много снимков (≥ EV_PLACE_MIN).
+        Обычный съёмочный день больше не предлагается: «2 сентября 2014»
+        ни о чём не говорит, а альбом из случайного вторника — мусор.
+
         Считается в памяти: 28 тысяч строк, один проход по датам. Кэш на
-        EV_TTL секунд на человека — иначе каждый заход «домой» заново
+        EV_TTL секунд на человека и пояс — иначе каждый заход «домой» заново
         перебирал бы весь архив.
         """
         now = time.time()
         cached = EV_CACHE["data"]
         if (cached is not None and not EV_CACHE["stale"]
                 and EV_CACHE["user"] == user["id"]
+                and EV_CACHE.get("tz") == tz
                 and now - EV_CACHE["ts"] < EV_TTL):
             return cached
         vis, vparams = access_sql(user)
         if vis is None:
             return []
         with db() as conn:
+            # пояс смотрящего в минутах: праздник и день рождения — это дата
+            # на стене, а не UTC
+            off = 0
+            if tz:
+                row = conn.execute(
+                    "SELECT CAST((julianday('now', " + tz + ")"
+                    " - julianday('now')) * 1440 AS INTEGER)").fetchone()
+                off = int(row[0] or 0)
             rows = conn.execute(
                 "SELECT id, path, name, kind, w, h, lat, lon, place,"
                 " COALESCE(taken, mtime) AS ts FROM photos WHERE " + vis +
@@ -6905,6 +6984,20 @@ class Handler(BaseHTTPRequestHandler):
             in_album = {r[0] for r in conn.execute(
                 "SELECT photo_id FROM album_photos")}
             skipped = {r[0] for r in conn.execute("SELECT key FROM event_skip")}
+            # дни рождения: только люди с именем и датой — иначе подсказка
+            # «день рождения безымянного кластера» бессмысленна
+            birthdays = conn.execute(
+                "SELECT id, name, birth FROM face_cluster"
+                " WHERE birth IS NOT NULL AND birth != ''"
+                " AND name IS NOT NULL AND name != ''").fetchall()
+            members = {}
+            if birthdays:
+                marks = ",".join("?" * len(birthdays))
+                for cid, pid in conn.execute(
+                        "SELECT cluster_id, photo_id FROM face_member"
+                        " WHERE cluster_id IN (" + marks + ")",
+                        [b["id"] for b in birthdays]):
+                    members.setdefault(cid, set()).add(pid)
 
         items = []
         for r in rows:
@@ -6922,12 +7015,15 @@ class Handler(BaseHTTPRequestHandler):
                 tail = stem.rsplit(" (", 1)[1].rstrip(")")
                 if tail.isdigit():
                     continue
+            t = time.gmtime(float(r["ts"]) + off * 60)
             items.append({
                 "id": pid, "path": r["path"], "kind": r["kind"],
                 "w": w, "h": h,
                 "lat": r["lat"], "lon": r["lon"],
                 "place": (r["place"] or "").split(",")[0].strip(),
                 "ts": float(r["ts"]),
+                "y": t.tm_year,
+                "md": "%02d-%02d" % (t.tm_mon, t.tm_mday),
             })
         # пачки закачек: серия с шагом меньше секунды такой длины — это не
         # съёмка (камера физически не снимает по 20 кадров в секунду минутами)
@@ -6946,7 +7042,103 @@ class Handler(BaseHTTPRequestHandler):
         if not items:
             return []
 
-        # --- нарезка по паузам: 90 минут молчания = новое событие -----------
+        def cand_of(group):
+            """Что осталось после «уже в альбоме» и «не надо»."""
+            return [i for i in group if i["id"] not in in_album]
+
+        def pack(kind, key, title, group, city=""):
+            photos = [i for i in group if i["kind"] == "photo"]
+            if not photos:
+                return None
+            cover = max(photos, key=lambda i: (i["w"] or 0) * (i["h"] or 0))
+            return {
+                "kind": kind, "key": key, "title": title,
+                "start": min(i["ts"] for i in group),
+                "end": max(i["ts"] for i in group),
+                "place": city,
+                "photos": len(photos),
+                "videos": len(group) - len(photos),
+                "count": len(group),
+                "cover_id": cover["id"],
+                "cover_path": cover["path"],
+                "ids": [i["id"] for i in group],
+            }
+
+        events = []
+
+        # --- праздники: один альбом на праздник в году ----------------------
+        hol = {}
+        for i in items:
+            h = self._ev_holiday(i["md"])
+            if h is None:
+                continue
+            code, label = h
+            # Новогодье переходит через год: 31 декабря + 1–2 января — один
+            # праздник, и год в названии — тот, в который он встречали
+            if code == "ny":
+                y = i["y"] + 1 if i["md"] == "12-31" else i["y"]
+            else:
+                y = i["y"]
+            hol.setdefault((code, label, y), []).append(i)
+        for (code, label, y), group in hol.items():
+            group = cand_of(group)
+            photos = [i for i in group if i["kind"] == "photo"]
+            if len(photos) < EV_HOL_MIN:
+                continue
+            key = "ph:%s:%d" % (code, y)
+            if key in skipped:
+                continue
+            if code == "ny":
+                title = "Новый год · %d/%d" % (y - 1, y)
+            else:
+                title = "%s · %d" % (label, y)
+            e = pack("holiday", key, title, group)
+            if e:
+                events.append(e)
+
+        # --- дни рождения ---------------------------------------------------
+        for b in birthdays:
+            md, bname = (b["birth"] or "")[-5:], b["name"]
+            if len(md) != 5:
+                continue
+            try:
+                bm, bd = int(md[:2]), int(md[3:])
+            except ValueError:
+                continue
+            have = members.get(b["id"]) or set()
+            per_year = {}
+            for i in items:
+                # сам день — все кадры: это и есть праздник, и человек на них
+                # не обязан быть пойман детектором лиц
+                if i["md"] == md:
+                    per_year.setdefault(i["y"], []).append(i)
+                    continue
+                # за два дня до и после — только кадры с этим человеком:
+                # гуляли в субботу, а дата выпала на понедельник
+                if i["id"] not in have:
+                    continue
+                dt = self._ev_day(i["ts"], off).date()
+                try:
+                    bdate = datetime(dt.year, bm, bd).date()
+                except ValueError:
+                    continue
+                if abs((dt - bdate).days) <= 2:
+                    per_year.setdefault(dt.year, []).append(i)
+            for y, group in per_year.items():
+                group = cand_of(group)
+                photos = [i for i in group if i["kind"] == "photo"]
+                if len(photos) < EV_BD_MIN:
+                    continue
+                key = "pb:%d:%d" % (b["id"], y)
+                if key in skipped:
+                    continue
+                day = "%d %s" % (int(md[3:]), EV_MONTHS[int(md[:2]) - 1])
+                e = pack("birthday", key,
+                         "День рождения: %s · %s %d" % (bname, day, y), group)
+                if e:
+                    events.append(e)
+
+        # --- поездки: место, где накопилось много снимков --------------------
         slices = []
         cur = [items[0]]
         for prev, i in zip(items, items[1:]):
@@ -6962,11 +7154,14 @@ class Handler(BaseHTTPRequestHandler):
             return cc.most_common(1)[0][0] if cc else ""
 
         def centroid(ev):
+            """Медиана координат: один кадр с битым GPS не должен утащить
+            событие на 500 км и разорвать поездку."""
             pts = [(i["lat"], i["lon"]) for i in ev if i["lat"] is not None]
             if not pts:
                 return None
-            return (sum(p[0] for p in pts) / len(pts),
-                    sum(p[1] for p in pts) / len(pts))
+            la = sorted(p[0] for p in pts)
+            lo = sorted(p[1] for p in pts)
+            return (la[len(la) // 2], lo[len(lo) // 2])
 
         def km(a, b, c, e):
             p1, p2 = math.radians(a), math.radians(c)
@@ -6974,7 +7169,6 @@ class Handler(BaseHTTPRequestHandler):
             x = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
             return 2 * 6371.0 * math.asin(math.sqrt(x))
 
-        # --- склейка: тот же город или те же 2 км, пауза не больше 2 часов ---
         merged = [slices[0]]
         for sl in slices[1:]:
             prev = merged[-1]
@@ -6994,38 +7188,92 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 merged.append(sl)
 
-        events = []
-        for ev in merged:
-            photos = [i for i in ev if i["kind"] == "photo"]
-            videos = [i for i in ev if i["kind"] != "photo"]
-            dur = ev[-1]["ts"] - ev[0]["ts"]
-            if len(photos) < EV_MIN_PHOTOS or dur < EV_MIN_DUR_S:
+        # Домашний город: больше всего снимков. Там «скопление» бывает и в
+        # обычный вторник, поэтому порог втрое выше — событием считаем только
+        # большой праздник, а не прогулку по своему району.
+        home = ""
+        if items:
+            pc = collections.Counter(i["place"] for i in items if i["place"])
+            if pc:
+                home = pc.most_common(1)[0][0]
+
+        # Поездка: дни подряд в соседних городах — один альбом
+        # «Санкт-Петербург, 5–9 августа 2022», а не пять кусков про Петергоф
+        # и Кронштадт. Домашние дни не склеиваем: иначе весь отпуск у подъезда
+        # превратится в один альбом на тысячу кадров.
+        trips = []
+        for day in merged:
+            day_city = city_of(day)
+            if not day_city or (home and day_city == home):
+                # Снимок, залитый из дома посреди отпуска, — не повод резать
+                # поездку на куски; домашние дни считаем отдельно.
                 continue
-            city = city_of(ev)
-            key = "ev:%d:%s" % (int(ev[0]["ts"]), city or "-")
+            if not trips:
+                trips.append([day])
+                continue
+            last = trips[-1]
+            gap = day[0]["ts"] - last[-1][-1]["ts"]
+            a_c, b_c = centroid(last[-1]), centroid(day)
+            near = bool(a_c and b_c) and km(a_c[0], a_c[1], b_c[0], b_c[1]) <= EV_TRIP_KM
+            both_home = bool(home) and city_of(last[-1]) == home and city_of(day) == home
+            if (near and not both_home and gap <= EV_TRIP_GAP_S
+                    and day[-1]["ts"] - last[0][0]["ts"] <= EV_TRIP_SPAN_S):
+                last.append(day)
+            else:
+                trips.append([day])
+
+        def city_title(ev):
+            """Город для подписи: из справочника, а район — только за неимением."""
+            cc = collections.Counter(i["place"] for i in ev if i["place"])
+            if not cc:
+                return ""
+            best, best_pop = "", 0
+            for nm in cc:
+                pop = city_population(nm)
+                if pop > best_pop:
+                    best, best_pop = nm, pop
+            return best or cc.most_common(1)[0][0]
+
+        for ev in trips:
+            flat = [i for day in ev for i in day]
+            city = city_title(flat)
+            if not city:
+                # без места это «какой-то день» — такое больше не предлагаем
+                continue
+            dur = flat[-1]["ts"] - flat[0]["ts"]
+            if dur < EV_MIN_DUR_S:
+                continue
+            group = cand_of(flat)
+            photos = [i for i in group if i["kind"] == "photo"]
+            need = EV_HOME_MIN if city == home else EV_PLACE_MIN
+            if len(photos) < need:
+                continue
+            key = "pp:%s:%d" % (city, int(flat[0]["ts"]))
             if key in skipped:
                 continue
-            # уже в альбоме — не предлагаем: человек это уже разложил
-            cand = [i for i in ev if i["id"] not in in_album]
-            cand_photos = [i for i in cand if i["kind"] == "photo"]
-            if len(cand_photos) < EV_MIN_PHOTOS:
-                continue
-            cover = max(cand_photos, key=lambda i: (i["w"] or 0) * (i["h"] or 0))
-            events.append({
-                "key": key,
-                "start": ev[0]["ts"], "end": ev[-1]["ts"],
-                "place": city,
-                "title": self._ev_title(ev[0]["ts"], city),
-                "photos": len(cand_photos),
-                "videos": sum(1 for i in cand if i["kind"] != "photo"),
-                "count": len(cand),
-                "cover_id": cover["id"],
-                "cover_path": cover["path"],
-                "ids": [i["id"] for i in cand],
-            })
+            e = pack("place", key,
+                     self._ev_place_title(flat[0]["ts"], flat[-1]["ts"], city, off),
+                     group, city)
+            if e:
+                events.append(e)
+
+        # Крупное вперёд, но по очереди: если сортировать только по размеру,
+        # пять чипов забьют поездки, и праздники с днями рождения человек
+        # вообще не увидит. Поэтому берём по одному из каждого вида.
         events.sort(key=lambda e: (-e["photos"], -e["start"]))
-        EV_CACHE.update({"ts": now, "user": user["id"], "data": events,
-                         "stale": False})
+        buckets = {}
+        for e in events:
+            buckets.setdefault(e["kind"], []).append(e)
+        order = sorted(buckets, key=lambda k: -max(
+            [e["photos"] for e in buckets[k]] or [0]))
+        mixed = []
+        while any(buckets[k] for k in order):
+            for k in order:
+                if buckets[k]:
+                    mixed.append(buckets[k].pop(0))
+        events = mixed
+        EV_CACHE.update({"ts": now, "user": user["id"], "tz": tz,
+                         "data": events, "stale": False})
         return events
 
     def _events_suggest(self, query, user):
@@ -7034,11 +7282,12 @@ class Handler(BaseHTTPRequestHandler):
             limit = min(max(int(query.get("limit", ["5"])[0] or 5), 1), 20)
         except ValueError:
             limit = 5
-        events = self._events_compute(user)
+        events = self._events_compute(user, self._tz_mod(query))
         out = []
         for e in events[:limit]:
             out.append({
                 "key": e["key"],
+                "kind": e["kind"],
                 "title": e["title"],
                 "date": datetime.fromtimestamp(e["start"]).strftime("%Y-%m-%d"),
                 "start": e["start"], "end": e["end"],

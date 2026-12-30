@@ -1653,7 +1653,8 @@
       el.evstrip.textContent = "";
       return;
     }
-    api("/api/events/suggest?limit=5").then(function (data) {
+    // tz: праздник и день рождения — это дата на стене, а не UTC
+    api("/api/events/suggest?limit=5&tz=" + tzOffset()).then(function (data) {
       renderEvents(data);
     }).catch(function () { el.evstrip.hidden = true; });
   }
