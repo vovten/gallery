@@ -118,12 +118,55 @@ def container_python(script, args=()):
         DOCKER, b64, tail)
 
 
+def pull_latest(keep):
+    """Забрать самый свежий готовый снимок с шары — без работы на NAS.
+
+    Нужно, когда расписание живёт на самом NAS: PC только держит копию,
+    чтобы база пережила потерю самого сервера.
+    """
+    share = "//%s/public" % HOST
+    r = subprocess.run(
+        ["smbclient", "-N", share, "-c", 'cd "Бэкапы-галереи"; ls gallery-*.db'],
+        capture_output=True)
+    if r.returncode != 0:
+        sys.exit("не прочитал шару: %s" % r.stderr.decode("utf-8", "replace")[-300:])
+    names = []
+    for line in r.stdout.decode("utf-8", "replace").splitlines():
+        for part in line.split():
+            if part.startswith("gallery-") and part.endswith(".db"):
+                names.append(part)
+    if not names:
+        sys.exit("на шаре нет ни одного снимка")
+    name = sorted(set(names))[-1]
+
+    os.makedirs(LOCAL, exist_ok=True)
+    dst = os.path.join(LOCAL, name)
+    r = subprocess.run(
+        ["smbclient", "-N", share, "-c",
+         'cd "Бэкапы-галереи"; lcd "%s"; get "%s"' % (LOCAL, name)],
+        capture_output=True)
+    if r.returncode != 0:
+        sys.exit("не скачал: %s" % r.stderr.decode("utf-8", "replace")[-300:])
+    print("на PC: %s (%.1f МБ)" % (dst, os.path.getsize(dst) / 1048576.0))
+
+    files = sorted(f for f in os.listdir(LOCAL)
+                   if f.startswith("gallery-") and f.endswith(".db"))
+    for old in files[:-keep]:
+        os.unlink(os.path.join(LOCAL, old))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--keep", type=int, default=14, help="сколько ежедневных хранить")
     ap.add_argument("--weekly-keep", type=int, default=8)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--pull-only", action="store_true",
+                    help="не делать снимок на NAS, только забрать последний готовый")
     args = ap.parse_args()
+
+    if args.pull_only:
+        pull_latest(args.keep)
+        return
 
     today = datetime.date.today()
     nas = Nas()
