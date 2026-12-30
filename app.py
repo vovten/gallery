@@ -3621,6 +3621,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._json(200, self._tree(query.get("parent", [""])[0]))
+        elif path == "/api/admin/dates/suspect":
+            if not self._admin_guard(user):
+                return
+            self._admin_dates_suspect(user)
         elif path == "/api/admin/client_log":
             # Телефон не у меня: без чтения журнала «у меня крутилка большая»
             # не проверить — и не понять, какая версия у человека стоит.
@@ -3762,6 +3766,14 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_guard(user):
                 return
             self._admin_photo_date(user)
+        elif path == "/api/admin/dates/suspect":
+            if not self._admin_guard(user):
+                return
+            self._admin_dates_suspect(user)
+        elif path == "/api/admin/dates/apply":
+            if not self._admin_guard(user):
+                return
+            self._admin_dates_apply(user)
         elif path == "/api/admin/photos/delete":
             if not self._media_guard(user, "delete"):
                 return
@@ -4525,6 +4537,160 @@ class Handler(BaseHTTPRequestHandler):
         drop_caches()
         self._json(200, {"ok": True, "id": pid, "ts": ts,
                          "date": iso_client(ts), "fixed": True})
+
+    # ---------------------------------------------------------- даты пачками
+    # В старых папках EXIF часто потерян, и сканер ставит дату файла. В итоге
+    # летний снимок оказывается 1 января, а «Новый год» собирается из чужих
+    # кадров. Править по одному фото — вечер работы, поэтому папками.
+    DATE_RANGE_RX = None
+
+    @staticmethod
+    def _date_from_name(rel):
+        """Дата из имени папки: «19.09.2007», «2010-08-02», «15-16.07.06».
+
+        Возвращает (iso_дата | None, сколько_дней). Диапазон «15-16» читаем как
+        два дня: в старой папке так и написано — «ДР Важовой 15-16.07.06».
+        """
+        name = rel or ""
+        m = re.search(r"(20\d{2})-(\d{1,2})-(\d{1,2})", name)
+        if m:
+            yy, mm, dd = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            return ("%04d-%02d-%02d" % (yy, mm, dd), 1)
+        rng = re.search(r"(\d{1,2})\s*[-–—]\s*(\d{1,2})[.\-](\d{1,2})[.\-](\d{2,4})", name)
+        if rng:
+            d1, d2, mm, yy = (int(rng.group(1)), int(rng.group(2)),
+                              int(rng.group(3)), int(rng.group(4)))
+            if yy < 100:
+                yy += 2000 if yy < 70 else 1900
+            if 1 <= d1 <= 31 and 1 <= d2 <= 31 and 1 <= mm <= 12:
+                days = d2 - d1 + 1
+                if 1 <= days <= 14:
+                    return ("%04d-%02d-%02d" % (yy, mm, d1), days)
+        m2 = re.search(r"(\d{1,2})[.\-](\d{1,2})[.\-](\d{2,4})", name)
+        if m2:
+            dd, mm, yy = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
+            if yy < 100:
+                yy += 2000 if yy < 70 else 1900
+            if 1 <= dd <= 31 and 1 <= mm <= 12:
+                return ("%04d-%02d-%02d" % (yy, mm, dd), 1)
+        return (None, 1)
+
+    def _admin_dates_suspect(self, user):
+        """Папки, где дата фото похожа на ошибку.
+
+        Два случая: в имени папки написана дата и она расходится с тем, что
+        в базе; и «заглушка» — вся папка стоит на 1 января. Оба чинятся одной
+        кнопкой, поэтому и отдаём их одним списком.
+        """
+        try:
+            tz = int((self.query.get("tz", ["0"])[0] or 0))
+        except ValueError:
+            tz = 0
+        if abs(tz) > 18 * 60:
+            tz = 0
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT root, rel, taken FROM photos"
+                " WHERE taken_fixed = 0 AND taken IS NOT NULL AND rel IS NOT NULL"
+                " AND rel != ''").fetchall()
+        groups = {}
+        for r in rows:
+            key = (r["root"], r["rel"])
+            g = groups.setdefault(key, {"n": 0, "days": {}})
+            g["n"] += 1
+            t = datetime.fromtimestamp(float(r["taken"]),
+                                       timezone(timedelta(minutes=tz)))
+            d = "%04d-%02d-%02d" % (t.year, t.month, t.day)
+            g["days"][d] = g["days"].get(d, 0) + 1
+        out = []
+        for (root, rel), g in groups.items():
+            if g["n"] < 2:
+                continue
+            have, hn = max(g["days"].items(), key=lambda kv: kv[1])
+            iso, days = self._date_from_name(rel)
+            kind = ""
+            if iso and iso != have:
+                kind = "name"          # дата написана в имени папки
+            elif len(g["days"]) == 1 and have[5:] == "01-01":
+                kind = "stub"          # вся папка на 1 января — так выглядит пустой EXIF
+            if not kind:
+                continue
+            if kind == "name" and hn > g["n"] * 0.9 and iso == have:
+                continue
+            out.append({
+                "key": root + "|" + rel,
+                "root": root, "rel": rel,
+                "title": rel.split("/")[-1] or rel,
+                "count": g["n"],
+                "kind": kind,
+                "have": have,
+                "suggest": iso or "",
+                "days": days if kind == "name" else 1,
+                "mismatch": g["n"] - hn,
+            })
+        out.sort(key=lambda x: (-x["mismatch"], -x["count"]))
+        self._json(200, {"groups": out[:200], "total": len(out)})
+
+    def _admin_dates_apply(self, user):
+        """Поставить дату всей папке.
+
+        Тело: {"root", "rel", "date": "ГГГГ-ММ-ДД", "days": N, "tz": минуты}.
+
+        Время суток у каждого снимка сохраняем: меняем только календарь.
+        Если в имени папки был диапазон («15-16.07.06»), `days` > 1 и фото
+        раскладываются по дням в том порядке, в каком были сняты.
+        """
+        data = self._read_json() or {}
+        root = str(data.get("root") or "").strip()
+        rel = str(data.get("rel") or "").strip()
+        raw = str(data.get("date") or "").strip()
+        if not root or not rel:
+            self._json(400, {"error": "нужны root и rel"})
+            return
+        try:
+            start = datetime.strptime(raw[:10], "%Y-%m-%d").date()
+        except ValueError:
+            self._json(400, {"error": "date: нужен формат ГГГГ-ММ-ДД"})
+            return
+        try:
+            days = int(data.get("days") or 1)
+        except (TypeError, ValueError):
+            days = 1
+        days = max(1, min(days, 31))
+        try:
+            tz = int(data.get("tz") or 0)
+        except (TypeError, ValueError):
+            tz = 0
+        if abs(tz) > 18 * 60:
+            tz = 0
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT id, taken FROM photos WHERE root = ? AND rel = ?"
+                " ORDER BY taken, id", (root, rel)).fetchall()
+            if not rows:
+                self._json(404, {"error": "в этой папке нет фотографий"})
+                return
+            n = len(rows)
+            for i, r in enumerate(rows):
+                old = float(r["taken"] or 0)
+                if old <= 0:
+                    # у файла нет даты вовсе: полдень лучше, чем полночь —
+                    # иначе снимок уезжает в предыдущий день у соседа слева
+                    t = datetime(2000, 1, 1, 12, 0, 0)
+                else:
+                    t = datetime.fromtimestamp(old, timezone(timedelta(minutes=tz)))
+                bucket = min(days - 1, int(i * days / n))
+                day = start + timedelta(days=bucket)
+                naive = datetime(day.year, day.month, day.day,
+                                 t.hour, t.minute, t.second)
+                ts = float(calendar.timegm(naive.timetuple()) - tz * 60)
+                conn.execute(
+                    "UPDATE photos SET taken = ?, taken_fixed = 1 WHERE id = ?",
+                    (ts, r["id"]))
+            conn.commit()
+        drop_caches()
+        self._json(200, {"ok": True, "count": n, "date": start.isoformat(),
+                         "days": days})
 
     def _admin_photos_hide(self, user):
         """Пакетно: {"ids": [..], "on": true|false}. Ответ — что реально изменилось."""
@@ -7089,7 +7255,9 @@ class Handler(BaseHTTPRequestHandler):
             if key in skipped:
                 continue
             if code == "ny":
-                title = "Новый год · %d/%d" % (y - 1, y)
+                # 31 декабря 2026 — это уже Новый год 2027: человек ищет
+                # подборку по году праздника, а не по двум годам сразу
+                title = "Новый год · %d" % y
             else:
                 title = "%s · %d" % (label, y)
             e = pack("holiday", key, title, group)

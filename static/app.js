@@ -249,6 +249,17 @@
     try { localStorage.setItem("gallery.mems", v ? "1" : "0"); } catch (e) {}
   }
 
+  // Свёрнута ли полка «Собрать альбом?»: сворачивание (минус) — вкус браузера,
+  // а вот крестик выключает её в настройках и там же возвращается.
+  function evPref() {
+    try { return localStorage.getItem("gallery.ev") !== "0"; }
+    catch (e) { return true; }
+  }
+
+  function saveEvPref(v) {
+    try { localStorage.setItem("gallery.ev", v ? "1" : "0"); } catch (e) {}
+  }
+
   // MM-DD -> «29 декабря» (без года: год живёт отдельной крошкой)
   function dayLabel(day) {
     // формат сервера — MM-DD (так его понимает strftime)
@@ -1663,10 +1674,83 @@
     var list = (data && data.events) || [];
     el.evstrip.textContent = "";
     if (!list.length) { el.evstrip.hidden = true; return; }
+
+    var open = evPref();
+    el.evstrip.className = "evstrip" + (open ? "" : " evstrip--closed");
+
     var head = document.createElement("div");
     head.className = "evstrip__head";
-    head.textContent = "Собрать альбом?";
+    var htitle = document.createElement("div");
+    htitle.className = "evstrip__title";
+    htitle.textContent = "Собрать альбом?";
+    head.appendChild(htitle);
+
+    var ctl = document.createElement("div");
+    ctl.className = "bandctl";
+
+    if (!open) {
+      // свёрнуто: только счётчик и шеврон, тап по шапке разворачивает
+      var chev = document.createElement("span");
+      chev.className = "evstrip__chev";
+      chev.textContent = "▸ " + fmtNum(list.length);
+      ctl.appendChild(chev);
+      var plus = document.createElement("button");
+      plus.type = "button";
+      plus.className = "bandbtn";
+      plus.textContent = "▸";
+      plus.title = "Развернуть";
+      plus.addEventListener("click", function (e) {
+        e.stopPropagation();
+        saveEvPref(true);
+        renderEvents(data);
+      });
+      ctl.appendChild(plus);
+      head.appendChild(ctl);
+      head.addEventListener("click", function () {
+        saveEvPref(true);
+        renderEvents(data);
+      });
+      el.evstrip.appendChild(head);
+      el.evstrip.hidden = false;
+      return;
+    }
+
+    var minus = document.createElement("button");
+    minus.type = "button";
+    minus.className = "bandbtn";
+    minus.textContent = "−";
+    minus.title = "Свернуть в полоску";
+    minus.setAttribute("aria-label", "Свернуть предложения");
+    minus.addEventListener("click", function (e) {
+      e.stopPropagation();
+      saveEvPref(false);
+      renderEvents(data);
+    });
+
+    var close = document.createElement("button");
+    close.type = "button";
+    close.className = "bandbtn";
+    close.textContent = "✕";
+    close.title = "Скрыть предложения";
+    close.setAttribute("aria-label", "Скрыть «Собрать альбом?»");
+    close.addEventListener("click", function (e) {
+      e.stopPropagation();
+      // закрытие = галочка в настройках снимается: иначе блок вернулся бы
+      // после перезагрузки, и человек не понял бы, почему
+      var p = viewPrefs();
+      p.events = false;
+      saveViewPrefs(p);
+      if (el.prefEvents) { el.prefEvents.checked = false; }
+      el.evstrip.hidden = true;
+      el.evstrip.textContent = "";
+      notice("Скрыто. Вернуть можно в настройках");
+    });
+
+    ctl.appendChild(minus);
+    ctl.appendChild(close);
+    head.appendChild(ctl);
     el.evstrip.appendChild(head);
+
     var row = document.createElement("div");
     row.className = "evstrip__row";
     for (var i = 0; i < list.length; i++) {
@@ -1780,6 +1864,27 @@
     return num + " " + word + " назад";
   }
 
+  /** Крестик полки «В этот день»: убирает блок и снимает галочку в настройках. */
+  function memsCloseBtn() {
+    var close = document.createElement("button");
+    close.type = "button";
+    close.className = "bandbtn";
+    close.textContent = "✕";
+    close.title = "Скрыть блок";
+    close.setAttribute("aria-label", "Скрыть «В этот день»");
+    close.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var p = viewPrefs();
+      p.mems = false;
+      saveViewPrefs(p);
+      if (el.prefMems) { el.prefMems.checked = false; }
+      el.mems.hidden = true;
+      el.mems.textContent = "";
+      notice("Скрыто. Вернуть можно в настройках");
+    });
+    return close;
+  }
+
   function renderMemories(data) {
     var years = (data && data.years) || [];
     el.mems.textContent = "";
@@ -1797,10 +1902,14 @@
 
     if (closed) {
       // свёрнуто: одна строка, счётчик и шеврон. Клик по всей строке — развернуть
+      var ctl0 = document.createElement("div");
+      ctl0.className = "bandctl";
       var chev = document.createElement("span");
       chev.className = "mems__chev";
       chev.textContent = "▸ " + fmtNum(data.total);
-      head.appendChild(chev);
+      ctl0.appendChild(chev);
+      ctl0.appendChild(memsCloseBtn());
+      head.appendChild(ctl0);
       head.addEventListener("click", function () {
         state.memsOpen = true;
         saveMemsPref(true);
@@ -1821,12 +1930,12 @@
     });
     head.appendChild(all);
 
-    // свернуть: запоминаем и оставляем тонкую строку — обратно одним тапом
+    // два разных жеста: минус оставляет полоску, крестик убирает блок совсем
     var hide = document.createElement("button");
     hide.type = "button";
-    hide.className = "mems__hide";
-    hide.textContent = "✕";
-    hide.title = "Свернуть";
+    hide.className = "bandbtn";
+    hide.textContent = "−";
+    hide.title = "Свернуть в полоску";
     hide.setAttribute("aria-label", "Свернуть «В этот день»");
     hide.addEventListener("click", function (e) {
       e.stopPropagation();
@@ -1834,7 +1943,11 @@
       saveMemsPref(false);
       renderMemories(data);
     });
-    head.appendChild(hide);
+    var ctl = document.createElement("div");
+    ctl.className = "bandctl";
+    ctl.appendChild(hide);
+    ctl.appendChild(memsCloseBtn());
+    head.appendChild(ctl);
     el.mems.appendChild(head);
 
     var row = document.createElement("div");
@@ -2589,6 +2702,26 @@
     return state.total
       ? "Найдено: " + state.total + " · показано " + state.items.length
       : "Ничего не найдено";
+  }
+
+  /* Сообщение по центру: статус-строку внизу в этот момент занимают фильтры,
+     и «вернуть можно в настройках» там не прочитать. */
+  var noticeTimer = null;
+  function notice(text) {
+    var box = document.getElementById("noticebox");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "noticebox";
+      document.body.appendChild(box);
+    }
+    box.className = "noticebox";
+    box.textContent = text;
+    // класс ставим следующим кадром, иначе transition не сработает
+    window.setTimeout(function () { box.classList.add("noticebox--on"); }, 10);
+    if (noticeTimer) { clearTimeout(noticeTimer); }
+    noticeTimer = setTimeout(function () {
+      box.classList.remove("noticebox--on");
+    }, 1500);
   }
 
   function flash(text) {

@@ -41,6 +41,11 @@
     facesMerge: document.getElementById("facesMerge"),
     faceBusy: document.getElementById("faceBusy"),
     facesPickCancel: document.getElementById("facesPickCancel"),
+    datesBtn: document.getElementById("datesBtn"),
+    datesPane: document.getElementById("datespane"),
+    datesList: document.getElementById("datesList"),
+    datesStat: document.getElementById("datesStat"),
+    datesReload: document.getElementById("datesReload"),
     trashBtn: document.getElementById("trashBtn"),
     trashPane: document.getElementById("trashpane"),
     trashStat: document.getElementById("trashStat"),
@@ -56,6 +61,7 @@
   };
 
   var state = {
+    dates: false,
     users: [],
     allRoots: [],
     selected: null,      // id выбранного пользователя
@@ -1006,9 +1012,116 @@
     return card;
   }
 
+  /** Часовой пояс браузера в минутах на восток: сервер считает «день» по нему. */
+  function tzMin() {
+    return -new Date().getTimezoneOffset();
+  }
+
+  /**
+   * Папки, где дата снимков похожа на ошибку. Сервер ищет два случая: дата
+   * в имени папки расходится с базой, и вся папка стоит на 1 января (нет EXIF).
+   */
+  function loadDates() {
+    el.datesStat.textContent = "Считаю…";
+    el.datesList.textContent = "";
+    api("/api/admin/dates/suspect?tz=" + tzMin()).then(function (d) {
+      renderDates(d);
+    }).catch(function (e) {
+      el.datesStat.textContent = "Ошибка: " + e.message;
+    });
+  }
+
+  function renderDates(d) {
+    var groups = (d && d.groups) || [];
+    el.datesList.textContent = "";
+    el.datesStat.textContent = groups.length ? "папок: " + groups.length : "подозрительных папок нет";
+    if (!groups.length) {
+      var ok = document.createElement("div");
+      ok.className = "notice";
+      ok.textContent = "Все даты выглядят правдоподобно.";
+      el.datesList.appendChild(ok);
+      return;
+    }
+    groups.forEach(function (g) { el.datesList.appendChild(dateCard(g)); });
+  }
+
+  function dateCard(g) {
+    var card = document.createElement("div");
+    card.className = "datecard";
+
+    var main = document.createElement("div");
+    main.className = "datecard__main";
+    var title = document.createElement("div");
+    title.className = "datecard__title";
+    title.textContent = g.title;
+    main.appendChild(title);
+    var sub = document.createElement("div");
+    sub.className = "datecard__sub";
+    sub.textContent = g.rel + " · " + g.count + " фото · сейчас " +
+      g.have.split("-").reverse().join(".") +
+      (g.kind === "stub" ? " (похоже, EXIF потерян)" : "");
+    main.appendChild(sub);
+    card.appendChild(main);
+
+    var date = document.createElement("input");
+    date.className = "input datecard__date";
+    date.type = "date";
+    date.value = g.suggest || g.have;
+    card.appendChild(date);
+
+    var days = document.createElement("input");
+    days.className = "input datecard__days";
+    days.type = "number";
+    days.min = "1";
+    days.max = "31";
+    days.value = String(g.days || 1);
+    days.title = "На сколько дней растянуть";
+    card.appendChild(days);
+
+    var go = document.createElement("button");
+    go.type = "button";
+    go.className = "btn btn--primary";
+    go.textContent = "Поставить";
+    go.addEventListener("click", function () {
+      var v = (date.value || "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+        toast("Нужна дата вида ГГГГ-ММ-ДД", "err");
+        return;
+      }
+      go.disabled = true;
+      go.textContent = "Ставлю…";
+      post("/api/admin/dates/apply", {
+        root: g.root, rel: g.rel, date: v,
+        days: parseInt(days.value, 10) || 1, tz: tzMin()
+      }).then(function (res) {
+        card.className = "datecard datecard--done";
+        go.textContent = "Готово";
+        savedFlash("Дата поставлена: " + res.count + " фото");
+        setTimeout(function () {
+          if (card.parentNode) { card.parentNode.removeChild(card); }
+        }, 700);
+      }).catch(function (e) {
+        go.disabled = false;
+        go.textContent = "Поставить";
+        toast("Ошибка: " + e.message, "err");
+      });
+    });
+    card.appendChild(go);
+    return card;
+  }
+
+  el.datesBtn.addEventListener("click", function () {
+    state.dates = !state.dates;
+    if (state.dates) { state.faces = false; state.trash = false; }
+    render();
+    if (state.dates) { loadDates(); }
+  });
+
+  el.datesReload.addEventListener("click", function () { loadDates(); });
+
   el.trashBtn.addEventListener("click", function () {
     state.trash = !state.trash;
-    if (state.trash) { state.faces = false; }
+    if (state.trash) { state.faces = false; state.dates = false; }
     render();
     if (state.trash && !state.trashLoaded.length) { loadTrash(true); }
   });
@@ -1058,7 +1171,7 @@
 
   el.facesBtn.addEventListener("click", function () {
     state.faces = !state.faces;
-    if (state.faces) { state.trash = false; }
+    if (state.faces) { state.trash = false; state.dates = false; }
     render();
     if (state.faces && !state.facesLoaded.length) { loadFaces(true); }
   });
@@ -1098,9 +1211,10 @@
 
   function render() {
     renderList();
-    el.editor.hidden = state.faces || state.trash;
+    el.editor.hidden = state.faces || state.trash || state.dates;
     el.facesPane.hidden = !state.faces;
     el.trashPane.hidden = !state.trash;
+    el.datesPane.hidden = !state.dates;
     renderEditor();
   }
 

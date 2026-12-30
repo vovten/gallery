@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Админка · Фото</title>
-<link rel="stylesheet" href="/styles.css?v=1.42.0">
-<link rel="stylesheet" href="/auth.css?v=1.42.0">
+<link rel="stylesheet" href="/styles.css?v=1.43.0">
+<link rel="stylesheet" href="/auth.css?v=1.43.0">
 </head>
 <body class="admin">
 <header class="admintop">
@@ -43,6 +43,14 @@
       <span class="setrow__name">Мусор</span>
       <span class="infodot" role="button" tabindex="0"
             data-i="Ткните фото, которое не должно быть в галерее. По вашим отметкам алгоритм спрячет похожие.">i</span>
+    </div>
+    <div class="sep"></div>
+    <div class="userlist__title">Даты</div>
+    <button class="btn" id="datesBtn" style="width:100%">📅 Даты в папках</button>
+    <div class="setrow">
+      <span class="setrow__name">Даты</span>
+      <span class="infodot" role="button" tabindex="0"
+            data-i="Папки, где дата снимков похожа на ошибку: в имени папки написана другая дата или вся папка стоит на 1 января. Дату можно поставить всей папке сразу — время суток у каждого снимка сохранится, файлы не меняются.">i</span>
     </div>
     <div class="sep"></div>
     <div class="userlist__title">Настройки</div>
@@ -199,6 +207,20 @@
     <div class="faces__more"><button class="btn" id="trashMore" hidden>Показать ещё</button></div>
   </section>
 
+  <section id="datespane" hidden>
+    <div class="faces__head">
+      <div class="faces__title">Даты в папках</div>
+      <div class="faces__stat" id="datesStat"></div>
+    </div>
+    <div class="faces__bar">
+      <span class="faces__hint">Дата ставится всей папке сразу. Время суток у каждого
+        снимка остаётся своё, файлы не меняются — правку можно снять в просмотрщике
+        кнопкой «Дата из файла».</span>
+      <button class="btn" id="datesReload" type="button">Пересчитать</button>
+    </div>
+    <div id="datesList"></div>
+  </section>
+
   <section id="facespane" hidden>
     <div class="faces__head">
       <div class="faces__title">Люди на фото</div>
@@ -229,6 +251,6 @@
 </main>
 
 <div class="infopop" id="infoPop" hidden></div>
-<script src="/admin.js?v=1.42.0"></script>
+<script src="/admin.js?v=1.43.0"></script>
 </body>
 </html>

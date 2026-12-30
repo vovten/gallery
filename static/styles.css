@@ -497,11 +497,86 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 }
 .evstrip[hidden] { display: none; }
 .evstrip__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 14px;
   font-weight: 600;
   color: var(--text);
   margin-bottom: 8px;
 }
+.evstrip__title { min-width: 0; }
+/* Свёрнутая полка — одна узкая строка, как «В этот день»: место на главной
+   дорогое, но и совсем убирать подсказку жалко. */
+.evstrip--closed { padding: 6px 12px; cursor: pointer; }
+.evstrip--closed .evstrip__head { margin-bottom: 0; }
+.evstrip--closed .evstrip__head { font-weight: 500; }
+.evstrip__chev { font-size: 12px; color: var(--muted); font-weight: 400; }
+/* Минус и крестик у полок: минус сворачивает в полоску, крестик убирает блок
+   до захода в настройки — поэтому они и стоят рядом, но делают разное. */
+.bandctl { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.bandbtn {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  padding: 5px 8px;
+  min-height: 30px;
+  min-width: 30px;
+  cursor: pointer;
+  border-radius: 7px;
+}
+.bandbtn:hover { color: var(--text); background: rgba(255, 255, 255, .07); }
+/* Дата пачкой: строка папки, дата, сколько дней и кнопка. Кнопка одна —
+   «поставить», потому что это действие, а не поле. */
+.datecard {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 10px;
+  padding: 9px 11px;
+  margin-bottom: 8px;
+}
+.datecard__main { flex: 1 1 240px; min-width: 0; }
+.datecard__title { font-size: 13px; color: var(--text); font-weight: 600; }
+.datecard__sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.datecard__date { width: 150px; }
+.datecard__days { width: 74px; }
+.datecard--done { opacity: .45; }
+
+/* Сообщение по центру экрана на полторы секунды: внизу в этот момент стоит
+   статус фильтра, и подсказка «вернуть можно в настройках» там бы потерялась. */
+.noticebox {
+  position: fixed;
+  left: 50%;
+  top: 44%;
+  transform: translate(-50%, -50%) scale(.96);
+  background: rgba(24, 27, 34, .97);
+  border: 1px solid var(--line);
+  color: var(--text);
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.3;
+  z-index: 90;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .16s ease, transform .16s ease;
+  max-width: 80vw;
+  text-align: center;
+}
+.noticebox--on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 .evstrip__row {
   display: flex;
   gap: 10px;
@@ -550,19 +625,16 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 }
 /* Синяя плашка читалась как «главная кнопка экрана», хотя это рядовое
    действие в подсказке. Теперь обе кнопки одинаковые, разница — в весе. */
-.evchip__yes {
+.evchip__yes, .evchip__no {
   border: 1px solid var(--line);
   background: none;
   color: var(--text);
-  font-weight: 600;
+  font-weight: 400;
 }
-.evchip__yes:hover { border-color: var(--muted); background: rgba(255, 255, 255, .04); }
-.evchip__no {
-  border: 1px solid var(--line);
-  background: none;
-  color: var(--muted);
+.evchip__yes:hover, .evchip__no:hover {
+  border-color: var(--muted);
+  background: rgba(255, 255, 255, .04);
 }
-.evchip__no:hover { color: var(--text); border-color: var(--muted); }
 .evchip__yes:disabled, .evchip__no:disabled { opacity: .5; cursor: default; }
 .mems {
   border: 1px solid var(--line);
