@@ -723,7 +723,9 @@
     node.classList.add("marquee--on");
   }
 
-  var MARQ_SEL = "#valbums .albumrow__name, #evstrip .evchip__title";
+  // Названия альбомов из бегущей строки убраны: в списке из восьми строк
+  // вечное движение мешало попасть пальцем по строке. Их двигают рукой.
+  var MARQ_SEL = "#evstrip .evchip__title";
 
   function startAllMarquees(root) {
     var nodes = (root || document).querySelectorAll(MARQ_SEL);
@@ -781,7 +783,7 @@
     var txt = document.createElement("span");
     txt.className = "albumrow__txt";
     var nm = document.createElement("span");
-    nm.className = "albumrow__name marquee";
+    nm.className = "albumrow__name";
     nm.textContent = a.title;
     txt.appendChild(nm);
     open.appendChild(ic);

@@ -1507,12 +1507,18 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 }
 .albumrow--active .albumrow__open { color: #bcd0ff; }
 .albumrow__icon { flex: 0 0 auto; opacity: .75; }
+/* Название не обрезается многоточием: если не влезло — его тянут пальцем
+   влево, чтобы прочитать хвост. Полоса прокрутки спрятана, иначе строка
+   выглядит как отдельное окно внутри списка. */
 .albumrow__name {
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
   max-width: 150px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
+.albumrow__name::-webkit-scrollbar { width: 0; height: 0; }
 .albumrow__count {
   color: var(--muted);
   font-size: 11.5px;
@@ -1893,8 +1899,13 @@ body.selecting .tile { cursor: pointer; }
 }
 .sidepanel__list--open { max-height: 236px; }
 /* у альбомов строки выше: в них значки под палец, отсюда свои 3 и 6 строк */
-.sidepanel__list--albums { max-height: 132px; }
-.sidepanel__list--albums.sidepanel__list--open { max-height: 268px; }
+/* У альбомов своей прокрутки нет: показываем все подборки, а едет вся
+   страница. Длинное название читают, потянув его пальцем. */
+.sidepanel__list--albums,
+.sidepanel__list--albums.sidepanel__list--open {
+  max-height: none;
+  overflow: visible;
+}
 
 /* папка: чип на всю ширину колонки */
 .sidepanel__list .folder,
