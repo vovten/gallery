@@ -193,6 +193,39 @@ TH_PICK = 3                # сколько из них показываем в 
 TH_TIMEOUT = 25.0
 EV_MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня",
              "июля", "августа", "сентября", "октября", "ноября", "декабря")
+# «Спроси у архива»: обычная фраза разбирается на фильтры. Год, сезон и
+# город — самое частое, что человек пишет словами, а не выбирает в воронке.
+ASK_YEAR_RE = re.compile(r"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)")
+ASK_SEASONS = {
+    "зима": (12, 1, 2), "зимы": (12, 1, 2), "зиме": (12, 1, 2),
+    "зиму": (12, 1, 2), "зимой": (12, 1, 2), "зимние": (12, 1, 2),
+    "зимний": (12, 1, 2), "зимняя": (12, 1, 2), "зимнее": (12, 1, 2),
+    "весна": (3, 4, 5), "весны": (3, 4, 5), "весне": (3, 4, 5),
+    "весну": (3, 4, 5), "весной": (3, 4, 5),
+    "лето": (6, 7, 8), "лета": (6, 7, 8), "лету": (6, 7, 8),
+    "летом": (6, 7, 8), "летние": (6, 7, 8), "летний": (6, 7, 8),
+    "осень": (9, 10, 11), "осени": (9, 10, 11), "осенью": (9, 10, 11),
+    "осенние": (9, 10, 11), "осенний": (9, 10, 11),
+}
+ASK_MONTHS = {
+    "январе": 1, "январь": 1, "января": 1, "феврале": 2, "февраль": 2,
+    "февраля": 2, "марте": 3, "март": 3, "марта": 3, "апреле": 4,
+    "апрель": 4, "апреля": 4, "мае": 5, "май": 5, "мая": 5, "июне": 6,
+    "июнь": 6, "июня": 6, "июле": 7, "июль": 7, "июля": 7, "августе": 8,
+    "август": 8, "августа": 8, "сентябре": 9, "сентябрь": 9, "сентября": 9,
+    "октябре": 10, "октябрь": 10, "октября": 10, "ноябре": 11,
+    "ноябрь": 11, "ноября": 11, "декабре": 12, "декабрь": 12, "декабря": 12,
+}
+# Слова, которые ничего не описывают: без них смысловой запрос чище.
+ASK_NOISE = {
+    "фото", "фотки", "фотка", "фотографии", "фотография", "фотографию",
+    "снимки", "снимок", "снимка", "кадры", "кадр", "видео", "ролик",
+    "покажи", "найди", "найти", "мне", "нам", "все", "всё", "где", "когда",
+    "наш", "наши", "наше", "нашлись", "есть", "ли", "пожалуйста", "архив",
+    "архиве", "за", "из", "на", "в", "с", "по", "и", "а", "у", "о", "об",
+}
+ASK_PLACES = {"ts": 0.0, "list": []}
+ASK_PLACES_TTL = 600.0
 SEARCH_TIMEOUT = float(os.environ.get("SEARCH_TIMEOUT", "8"))
 # Глубина пула смыслового поиска. Одна и та же с фильтром по дате и без него:
 # иначе цифры не бьются — сумма «по годам» выходит больше общего числа.
@@ -6214,6 +6247,126 @@ class Handler(BaseHTTPRequestHandler):
                 return {"kind": "person", "alias": row[0]}
         return {"kind": "text"}
 
+    def _ask_places(self, conn):
+        """Названия мест из архива — по ним узнаём город в свободной фразе."""
+        now = time.time()
+        if ASK_PLACES["list"] and now - ASK_PLACES["ts"] < ASK_PLACES_TTL:
+            return ASK_PLACES["list"]
+        rows = conn.execute(
+            "SELECT DISTINCT place FROM photos"
+            " WHERE place IS NOT NULL AND place <> '' LIMIT 4000").fetchall()
+        out = []
+        for r in rows:
+            name = (r["place"] or "").strip()
+            key = fold(name)
+            if len(key) >= 4:
+                out.append((key, name))
+        # длинные раньше: «Нижний Новгород» должен победить «Новгород»
+        out.sort(key=lambda x: -len(x[0]))
+        ASK_PLACES["list"] = out
+        ASK_PLACES["ts"] = now
+        return out
+
+    def _ask_extract(self, conn, text):
+        """Год, месяцы, сезон и город из фразы. Возвращает остаток текста.
+
+        Ничего не гадаем: год — только четыре цифры, город — только из тех,
+        что реально есть в архиве. Всё найденное вырезаем из строки описания,
+        иначе смысловой поиск начнёт искать «2019» по картинкам.
+        """
+        words = text.replace(",", " ").split()
+        drop = [False] * len(words)
+        years = []
+        months = []
+        place = ""
+
+        # 1) год
+        for i, w in enumerate(words):
+            m = ASK_YEAR_RE.search(w)
+            if m:
+                years.append(int(m.group(1)))
+                drop[i] = True
+        years = sorted(set(years))
+        year = years[0] if len(years) == 1 else None
+
+        # 2) «в этом году», «в прошлом году», «позапрошлом»
+        lowered = [fold(w) for w in words]
+        for i, w in enumerate(lowered):
+            if w in ("этом", "этот") and i + 1 < len(lowered) \
+                    and lowered[i + 1] in ("году", "год"):
+                years = [int(time.strftime("%Y", time.gmtime()))]
+                year = years[0]
+                drop[i] = drop[i + 1] = True
+            elif w in ("прошлом", "прошлый") and i + 1 < len(lowered) \
+                    and lowered[i + 1] in ("году", "год"):
+                year = int(time.strftime("%Y", time.gmtime())) - 1
+                years = [year]
+                drop[i] = drop[i + 1] = True
+            elif w in ("позапрошлом", "позапрошлый") and i + 1 < len(lowered) \
+                    and lowered[i + 1] in ("году", "год"):
+                year = int(time.strftime("%Y", time.gmtime())) - 2
+                years = [year]
+                drop[i] = drop[i + 1] = True
+
+        # 2б) «прошлым летом», «этим летом», «прошлой зимой»
+        for i, w in enumerate(lowered):
+            if i + 1 >= len(lowered):
+                continue
+            nxt = lowered[i + 1]
+            if nxt not in ASK_SEASONS:
+                continue
+            if w in ("прошлым", "прошлой", "прошлую", "прошлого"):
+                # сезон тянется через Новый год: «прошлой зимой» в январе —
+                # это зима начавшегося года, а не прошлого. Поэтому просто
+                # берём предыдущий год от текущего сезона.
+                year = int(time.strftime("%Y", time.gmtime()))
+                if nxt in ("зима", "зиму", "зимой", "зимы", "зимние"):
+                    if int(time.strftime("%m", time.gmtime())) >= 12:
+                        year = year - 1
+                else:
+                    year = year - 1 if nxt not in ("весна", "весной",
+                                                   "весну", "весны") \
+                        and int(time.strftime("%m", time.gmtime())) < 6 \
+                        else year - 1
+                years = [year]
+                drop[i] = True
+            elif w in ("этим", "этой", "эту", "этого"):
+                year = int(time.strftime("%Y", time.gmtime()))
+                years = [year]
+                drop[i] = True
+
+        # 3) сезон и месяцы
+        for i, w in enumerate(lowered):
+            if w in ASK_SEASONS:
+                months.extend(ASK_SEASONS[w])
+                drop[i] = True
+            elif w in ASK_MONTHS:
+                months.append(ASK_MONTHS[w])
+                drop[i] = True
+        months = sorted(set(months))
+
+        # 4) город: ищем самую длинную фразу из подряд идущих слов
+        keys = [fold(w) for w in words]
+        best = None
+        for key, name in self._ask_places(conn):
+            parts = key.split()
+            n = len(parts)
+            for i in range(len(keys) - n + 1):
+                if keys[i:i + n] == parts and not any(drop[i:i + n]):
+                    if best is None or n > best[0]:
+                        best = (n, i, name)
+                    break
+        if best:
+            n, i, name = best
+            place = name
+            for j in range(i, i + n):
+                drop[j] = True
+
+        rest = " ".join(w for k, w in enumerate(words)
+                        if not drop[k] and fold(w) not in ASK_NOISE)
+        return {"years": years, "year": year, "months": months,
+                "place": place, "rest": rest}
+
     def _parse_query(self, conn, text, user):
         """Разбирает строку на человека и описание.
 
@@ -6536,6 +6689,39 @@ class Handler(BaseHTTPRequestHandler):
         return out
 
     def _adaptive_search(self, query, user):
+        """«Спроси у архива»: разбираем фразу на фильтры и ищем.
+
+        Год и город из текста подставляем в обычные параметры (year, mmonly,
+        place), остаток фразы отдаём тому же адаптивному поиску, что и раньше.
+        Ответ получает поле ask — по нему клиент рисует «Понял так: …».
+        """
+        ask = None
+        q = {k: list(v) for k, v in query.items()}
+        text = (query.get("q", [""])[0] or "").strip()
+        if fold(text):
+            with db() as conn:
+                ask = self._ask_extract(conn, text)
+            if ask["years"]:
+                q["year"] = [str(ask["years"][0])]
+            if ask["months"]:
+                q["mmonly"] = [",".join("%d" % m for m in ask["months"])]
+            if ask["place"]:
+                q["place"] = [ask["place"]]
+            if ask["rest"] != text:
+                q["q"] = [ask["rest"]]
+        out = self._adaptive_search_inner(q, user)
+        if ask and isinstance(out, dict):
+            rest = out.get("rest")
+            if rest is None:
+                rest = ask["rest"]
+            out["ask"] = {
+                "years": ask["years"], "months": ask["months"],
+                "place": ask["place"], "rest": rest,
+                "person": out.get("person") or "",
+            }
+        return out
+
+    def _adaptive_search_inner(self, query, user):
         """Одно поле поиска: сам решает, человек это или описание кадра.
 
         Клиент не выбирает режим — только шлёт текст. Порядок такой:
@@ -9333,6 +9519,7 @@ document.getElementById('openApp').addEventListener('click', function (e) {
     def _static(self, path):
         mapping = {"/": "index.html", "/index.html": "index.html",
                    "/styles.css": "styles.css", "/app.js": "app.js",
+                   "/newyear.js": "newyear.js",
                    "/auth.css": "auth.css",
                    "/admin": "admin.html", "/admin.html": "admin.html",
                    "/admin.js": "admin.js",

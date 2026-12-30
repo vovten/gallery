@@ -2442,3 +2442,98 @@ body.no-scroll { overflow: hidden; }
    В альбоме или под фильтром он серый: напоминание, что сюда можно вернуться. */
 .brand__logo--on { color: var(--accent); }
 .brand__logo--on:hover { color: var(--accent); }
+
+/* ---------- Новогоднее оформление ---------------------------------------
+   Снегопад — canvas поверх интерфейса, но без перехвата касаний: он фон, а
+   не помеха. Гирлянда — тонкая полоса вверху; лампочки мерцают вразнобой,
+   чтобы это не было гирляндой из одного кадра. */
+#snow {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 900;
+}
+.garland {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 901;
+  pointer-events: none;
+  display: flex;
+  justify-content: space-between;
+  padding: 0 6px;
+}
+.garland__lamp {
+  width: 4px;
+  height: 4px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+  animation: garlandGlow 2.6s ease-in-out infinite;
+}
+.garland__lamp:nth-child(3n) { color: #7fd0ff; animation-delay: -0.7s; }
+.garland__lamp:nth-child(3n+1) { color: #ffd479; animation-delay: -1.4s; }
+.garland__lamp:nth-child(3n+2) { color: #ff8f8f; animation-delay: -2.1s; }
+@keyframes garlandGlow {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+/* Снежинка у логотипа: знак сезона, без изменения самого логотипа */
+.brand__flake {
+  color: #9fd2ff;
+  font-size: 13px;
+  margin-left: 2px;
+  opacity: 0.9;
+  animation: flakeTurn 9s linear infinite;
+  display: inline-block;
+}
+@keyframes flakeTurn {
+  0%, 100% { transform: rotate(-8deg); }
+  50% { transform: rotate(8deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #snow, .garland { display: none; }
+  .garland__lamp, .brand__flake { animation: none; }
+}
+
+/* «Понял так» — разбор свободной фразы на фильтры. Плашка объясняет выдачу:
+   человек ввёл «Ксюша на море в 2019», а получил фотографии, и видит, почему
+   именно эти. Без неё умный разбор выглядит как lost-фокус. */
+.askbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.askbar__lead { margin-right: 2px; }
+.askbar__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, .04);
+  color: var(--text);
+  white-space: nowrap;
+}
+.askbar__chip--person { border-color: rgba(91, 141, 255, .45); color: #9fc0ff; }
+.askbar__chip--time { border-color: rgba(255, 212, 121, .40); color: #ffd479; }
+.askbar__chip--place { border-color: rgba(126, 217, 168, .40); color: #8fd7b0; }
+.askbar__none { color: var(--muted); }
+.askbar__x {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 0 2px;
+  line-height: 1;
+}
+.askbar__x:hover { color: var(--text); }

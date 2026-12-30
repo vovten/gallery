@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Фотографии</title>
-  <link rel="stylesheet" href="/styles.css?v=1.49.0">
+  <link rel="stylesheet" href="/styles.css?v=1.50.0">
 </head>
 <body class="folders-collapsed">
   <header class="topbar">
@@ -19,7 +19,7 @@
           <path d="M9.5 21v-6h5v6"/>
         </svg>
       </button>
-      <span class="brand__name">Фотографии</span>
+      <span class="brand__name">Фотографии<span class="brand__flake" aria-hidden="true">❄</span></span>
     </div>
     <div class="bargroup">
       <div class="sortwrap" id="kindWrap">
@@ -241,6 +241,7 @@
   <main class="layout">
     <section class="content">
       <div class="crumbs" id="crumbs"></div>
+      <div class="askbar" id="askbar" hidden></div>
       <div class="timeline" id="timeline"></div>
       <div class="months" id="months"></div>
       <div class="evstrip" id="evstrip" hidden></div>
@@ -638,6 +639,7 @@
     </form>
   </div>
 
-  <script src="/app.js?v=1.49.0"></script>
+  <script src="/app.js?v=1.50.0"></script>
+  <script src="/newyear.js?v=1.50.0"></script>
 </body>
 </html>

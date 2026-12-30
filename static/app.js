@@ -7,6 +7,7 @@
     folderbar: document.getElementById("folderbar"),
     foldersBox: document.getElementById("foldersBox"),
     crumbs: document.getElementById("crumbs"),
+    askbar: document.getElementById("askbar"),
     timeline: document.getElementById("timeline"),
     months: document.getElementById("months"),
     mems: document.getElementById("mems"),
@@ -937,6 +938,72 @@
       empty.textContent = "Подборок пока нет — выделите фото и нажмите «В альбом»";
       el.valbums.appendChild(empty);
     }
+  }
+
+  /* «Понял так»: фраза разобрана на человека, время, место и описание.
+     Плашка нужна не для красоты — без неё непонятно, почему по запросу
+     «Ксюша на море в 2019» в ленте именно эти кадры. */
+  var ASK_SEASONS = {
+    "12,1,2": "зима", "3,4,5": "весна", "6,7,8": "лето", "9,10,11": "осень"
+  };
+
+  function askTime(ask) {
+    var out = [];
+    if (ask.months && ask.months.length) {
+      var key = ask.months.join(",");
+      if (ASK_SEASONS[key]) {
+        out.push(ASK_SEASONS[key]);
+      } else if (ask.months.length === 1) {
+        out.push(MONTHS[ask.months[0] - 1]);
+      } else {
+        out.push("месяцы " + ask.months.join(", "));
+      }
+    }
+    if (ask.years && ask.years.length) {
+      out.push(ask.years.join(", "));
+    }
+    return out.join(" ");
+  }
+
+  function renderAsk(ask) {
+    if (!el.askbar) { return; }
+    el.askbar.textContent = "";
+    if (!ask) { el.askbar.hidden = true; return; }
+    var chips = [];
+    if (ask.person) { chips.push(["person", "👤 " + ask.person]); }
+    var when = askTime(ask);
+    if (when) { chips.push(["time", "🗓 " + when]); }
+    if (ask.place) { chips.push(["place", "📍 " + ask.place]); }
+    var rest = (ask.rest || "").trim();
+    if (rest) { chips.push(["", "🔎 " + rest]); }
+    if (!chips.length) { el.askbar.hidden = true; return; }
+
+    var lead = document.createElement("span");
+    lead.className = "askbar__lead";
+    lead.textContent = "Понял так:";
+    el.askbar.appendChild(lead);
+    chips.forEach(function (c) {
+      var chip = document.createElement("span");
+      chip.className = "askbar__chip" + (c[0] ? (" askbar__chip--" + c[0]) : "");
+      chip.textContent = c[1];
+      el.askbar.appendChild(chip);
+    });
+    // крестик не «спрятать плашку», а вернуть всю ленту: скрытая плашка при
+    // живом фильтре — это худший вариант, человек не поймёт, куда делись фото
+    var x = document.createElement("button");
+    x.type = "button";
+    x.className = "askbar__x";
+    x.title = "Сбросить поиск";
+    x.setAttribute("aria-label", "Сбросить поиск");
+    x.textContent = "✕";
+    x.addEventListener("click", function () {
+      state.q = "";
+      el.search.value = "";
+      renderAsk(null);
+      refreshAll();
+    });
+    el.askbar.appendChild(x);
+    el.askbar.hidden = false;
   }
 
   function openAlbum(id, title) {
@@ -2348,6 +2415,7 @@
       state.offset = state.items.length;
       added.forEach(function (p, i) { appendTile(p, base + i); });
       renderCrumbs();
+      renderAsk(useSem ? (data.ask || null) : null);
       if (useSem) {
         // Сервер сам сказал, что понял: человек, человек + описание или кадр.
         var mode = data.mode || "semantic";
