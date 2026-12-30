@@ -783,32 +783,45 @@
     var nm = document.createElement("span");
     nm.className = "albumrow__name marquee";
     nm.textContent = a.title;
-    var cn = document.createElement("span");
-    cn.className = "albumrow__count albumrow__count--sub";
-    cn.textContent = fmtNum(a.count);
     txt.appendChild(nm);
-    // пустой альбом цифру не показывает: «0» рядом с названием читается
-    // как сломанный счётчик
-    if (a.count) { txt.appendChild(cn); }
     open.appendChild(ic);
     open.appendChild(txt);
     open.addEventListener("click", function () { openAlbum(a.id, a.title); });
     row.appendChild(open);
 
+    // Счётчик — отдельным блоком в правом конце строки. Внутри названия он
+    // делил строку на «начало текста … цифра», и длинный путь обрывался
+    // посередине, хотя справа было пусто. Пустой альбом цифру не показывает:
+    // «0» рядом с названием читается как сломанный счётчик.
+    if (a.count) {
+      var cn = document.createElement("span");
+      cn.className = "albumrow__count";
+      cn.textContent = fmtNum(a.count);
+      row.appendChild(cn);
+    }
+
     // Свой альбом можно открыть всем: настройки владельца, а не админские.
+    // Шестерёнка — всегда шестерёнка: раньше она превращалась в 👥, и человек
+    // переставал узнавать кнопку настроек. «Открыт всем» теперь отдельный
+    // значок рядом, он ничего не делает — просто говорит, что альбом общий.
     if (a.can_share || a.can_edit) {
       var cfg = document.createElement("button");
       cfg.type = "button";
-      cfg.className = "albumrow__act" + (a.visible_all ? " albumrow__act--on" : "");
-      cfg.title = a.visible_all
-        ? "Альбом открыт всем — нажмите, чтобы изменить"
-        : "Настройки альбома";
-      cfg.textContent = a.visible_all ? "👥" : "⚙";
+      cfg.className = "albumrow__act";
+      cfg.title = "Настройки альбома";
+      cfg.textContent = "⚙";
       cfg.addEventListener("click", function (e) {
         e.stopPropagation();
         openAlbumSet(a);
       });
       row.appendChild(cfg);
+    }
+    if (a.visible_all) {
+      var ppl = document.createElement("span");
+      ppl.className = "albumrow__shared";
+      ppl.textContent = "👥";
+      ppl.title = "Альбом открыт всем";
+      row.appendChild(ppl);
     }
     // Удаления в строке нет: оно живёт в настройках альбома. В списке на
     // корзину легко попасть пальцем вместо «открыть», а удаляют редко.
