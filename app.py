@@ -5989,6 +5989,54 @@ class Handler(BaseHTTPRequestHandler):
         out["truncated"] = len(order) >= SEARCH_MAX_K
         return out
 
+    def _note_hit_rows(self, query, user, text, skip, limit=200):
+        """Снимки, в заметке которых есть слова запроса.
+
+        Заметка — это то, что человек написал сам. Имя в запросе не значит,
+        что человек отмечен на самих снимках: «Юра + Ира» может жить только
+        в заметке, а лица на фото так и остались неназванными. Поэтому поиск
+        по человеку не должен терять совпадения по заметкам.
+        """
+        nsql, nparams = notes_match_sql(text)
+        if not nsql:
+            return []
+        q = {k: list(v) for k, v in query.items()}
+        q["q"] = [""]
+        # фильтр по человеку снимаем: заметка принадлежит снимку, а не лицу
+        q.pop("cluster", None)
+        where, params = self._filters(q, user)
+        if where is None:
+            return []
+        where, params = self._year_month_filters(where, params, query)
+        sql = ("SELECT id, path, name, size, w, h, kind, dur, hidden, lat, lon,"
+               " place, COALESCE(taken, mtime) AS ts FROM photos WHERE "
+               + " AND ".join(where) + " AND " + nsql +
+               " ORDER BY COALESCE(taken, mtime) DESC LIMIT ?")
+        with db() as conn:
+            rows = conn.execute(sql, params + nparams + [limit]).fetchall()
+        return [r for r in rows if r["id"] not in skip]
+
+    def _with_note_hits(self, query, user, out, text):
+        """Дописать к выдаче по человеку фото, чьи заметки содержат слова."""
+        if out.get("mode") not in ("person", "person_semantic", "birthday_person"):
+            return out
+        items = out.get("items") or []
+        have = {d.get("id") for d in items}
+        rows = self._note_hit_rows(query, user, text, have)
+        if not rows:
+            return out
+        # заметки идут после фото человека: он всё-таки главное в запросе
+        fc = self._face_counts([r["id"] for r in rows])
+        ns = self._note_snippets([r["id"] for r in rows], text)
+        added = [self._photo_out(r, fc.get(r["id"], 0), user, ns.get(r["id"]))
+                 for r in rows]
+        out["items"] = items + added
+        out["photos"] = out["items"]
+        out["total"] = (out.get("total") or 0) + len(added)
+        out["notes_added"] = len(added)
+        out["truncated"] = True
+        return out
+
     def _adaptive_search(self, query, user):
         """Одно поле поиска: сам решает, человек это или описание кадра.
 
@@ -6075,7 +6123,8 @@ class Handler(BaseHTTPRequestHandler):
         out["person_kind"] = parsed.get("kind") or ""
         out["clusters"] = clusters
         out["rest"] = rest
-        return out
+        # «Юра + Ира» может быть не только человеком, но и заметкой на снимке
+        return self._with_note_hits(query, user, out, text)
 
     @staticmethod
     def _birth_window(days, span=7):
