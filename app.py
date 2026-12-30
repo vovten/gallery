@@ -118,6 +118,37 @@ EV_PERSON_MIN = 3
 EV_TRIP_KM = 120.0   # города в пределах 120 км — одна поездка (Питер и пригороды)
 EV_TRIP_GAP_S = 40 * 3600   # ночь без снимков поездку не разрывает
 EV_TRIP_SPAN_S = 14 * 86400 # дольше двух недель — уже не поездка
+# Тематические подборки: «осенняя прогулка», «рыбалка». Разметки в архиве нет,
+# зато есть эмбеддинги SigLIP — тему ищем смысловым запросом. Запрос длиннее
+# названия: модель плохо понимает одно слово («рыбалка» тянет и рыбу в реке,
+# и рыбаков на картинке), а фразу — нормально.
+EV_THEMES = (
+    ("autumn", "Осенняя прогулка", "осенний парк, жёлтая листва на деревьях"),
+    ("trail", "Лесные тропы", "лесная тропа среди деревьев"),
+    ("fishing", "Рыбалка", "рыбалка с удочкой у воды"),
+    ("sunset", "Закаты", "закат солнца над горизонтом"),
+    ("winter", "Зимний лес", "зимний лес в снегу"),
+    ("sea", "Море и пляж", "море, пляж, волны"),
+    ("mushroom", "Грибная охота", "грибы в траве в лесу"),
+    ("picnic", "Пикник на траве", "пикник на траве с едой"),
+    ("bbq", "Шашлыки", "шашлык на мангале, мясо на шампурах"),
+    ("snow", "Снежные забавы", "снеговик, игра в снежки"),
+    ("field", "Поле и травы", "поле, пшеница, высокая трава"),
+    ("night", "Ночной город", "ночной город, огни улиц"),
+    ("flowers", "Цветы", "цветы крупным планом"),
+    ("swim", "Купание", "купание в воде, плавание"),
+    ("fireworks", "Фейерверк", "фейерверк, салют в небе"),
+    ("mountains", "Горы", "горы, вершины, хребет"),
+    ("lake", "Озеро", "озеро, вода, берег"),
+)
+TH_TTL = 6 * 3600.0        # темы пересчитываем редко: они не про свежесть
+TH_CACHE = {}              # user_id → (ts, [(slug, title, ids)])
+TH_K = 200                 # сколько кандидатов просим у сервиса поиска
+TH_MIN = 12                # меньше — тема в архиве не читается, это шум
+TH_MAX = 80                # больше — «подборка» превращается во всю библиотеку
+TH_DAYS = 3                # и хотя бы три разных дня: иначе это одна прогулка
+TH_CHIPS = 2               # сколько тем показывать в полке за раз
+TH_TIMEOUT = 25.0
 EV_MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня",
              "июля", "августа", "сентября", "октября", "ноября", "декабря")
 SEARCH_TIMEOUT = float(os.environ.get("SEARCH_TIMEOUT", "8"))
@@ -7575,7 +7606,7 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 day = "%d %s" % (int(md[3:]), EV_MONTHS[int(md[:2]) - 1])
                 e = pack("birthday", key,
-                         "День рождения: %s · %s %d" % (bname, day, y), group)
+                         "ДР: %s · %s %d" % (bname, day, y), group)
                 if e:
                     # Свой день рождения виден всегда: детектор мог не поймать
                     # именинника, а «ДР Владимира» — это подсказка ему самому.
@@ -7711,6 +7742,17 @@ class Handler(BaseHTTPRequestHandler):
                     keep.append(e)
             events = keep
 
+        # --- тематические подборки ------------------------------------------
+        # Считаются после личного фильтра: тема — это содержимое кадра, а не
+        # «где был я», и лицо владельца в ней не обязательно.
+        theme_packed = []
+        for th in self._theme_events(user, skipped):
+            e = pack("theme", th["key"], th["title"], th["group"])
+            if e:
+                theme_packed.append(e)
+        theme_packed.sort(key=lambda e: -e["photos"])
+        events.extend(theme_packed[:TH_CHIPS])
+
         # Крупное вперёд, но по очереди: если сортировать только по размеру,
         # пять чипов забьют поездки, и праздники с днями рождения человек
         # вообще не увидит. Поэтому берём по одному из каждого вида.
@@ -7729,6 +7771,95 @@ class Handler(BaseHTTPRequestHandler):
         EV_CACHE.update({"ts": now, "user": user["id"], "tz": tz,
                          "data": events, "stale": False})
         return events
+
+    def _theme_events(self, user, skipped):
+        """Тематические подборки: «осенняя прогулка», «рыбалка» и прочее.
+
+        Темы ищутся смысловым поиском, а не разметкой. Тема считается
+        «есть в архиве», если верх выдачи заметно выделяется на фоне всей
+        библиотеки: сервис отдаёт p99 (косинус, выше которого лишь процент
+        фото), и порог берём от него. Без этого «рыбалка» набиралась бы из
+        любых кадров у воды, а «цветы» — из всего, где есть зелень.
+
+        Кэш отдельный и долгий: темы не про свежесть, а каждый промах — это
+        десяток запросов к сервису поиска по 0.2 с.
+        """
+        if not SEARCH_URL:
+            return []
+        now = time.time()
+        got = TH_CACHE.get(user["id"])
+        if got and now - got[0] < TH_TTL:
+            found = got[1]
+        else:
+            found = []
+            for slug, title, query in EV_THEMES:
+                try:
+                    body = json.dumps({"q": query, "k": TH_K}).encode("utf-8")
+                    req = urllib.request.Request(
+                        SEARCH_URL + "/search", body,
+                        {"Content-Type": "application/json"})
+                    with urllib.request.urlopen(req, timeout=TH_TIMEOUT) as r:
+                        data = json.load(r)
+                except Exception:
+                    # сервис поиска лежит — просто нет тематических подсказок,
+                    # остальные события считаются как обычно
+                    continue
+                res = data.get("results") or []
+                if not res:
+                    continue
+                try:
+                    p99 = float(data.get("p99") or 0.0)
+                    top1 = float(res[0].get("cos") or 0.0)
+                except (TypeError, ValueError):
+                    continue
+                thr = max(p99 * 1.30, top1 * 0.70)
+                ids = [int(x["photo_id"]) for x in res
+                       if float(x.get("cos") or 0.0) >= thr]
+                if len(ids) < TH_MIN:
+                    continue
+                found.append((slug, title, ids[:TH_MAX]))
+            TH_CACHE[user["id"]] = (now, found)
+        if not found:
+            return []
+        vis, vparams = access_sql(user)
+        if vis is None:
+            return []
+        # «Документы» и мелочь отсекаем как в ленте: скан бумаги не «пикник»
+        with db() as conn:
+            docs = {r[0] for r in conn.execute(
+                "SELECT photo_id FROM doc_label WHERE label = 1")}
+            docs |= {r[0] for r in conn.execute(
+                "SELECT photo_id FROM doc_flags WHERE score >= ?",
+                (docs_threshold(),))}
+            out = []
+            for slug, title, ids in found:
+                key = "th:" + slug
+                if key in skipped:
+                    continue
+                marks = ",".join("?" * len(ids))
+                rows = conn.execute(
+                    "SELECT id, path, kind, w, h, taken AS ts FROM photos"
+                    " WHERE id IN (" + marks + ") AND " + vis,
+                    list(ids) + vparams).fetchall()
+                group = []
+                for r in rows:
+                    if r["id"] in docs or r["ts"] is None:
+                        continue
+                    w, h = r["w"] or 0, r["h"] or 0
+                    if w and h and min(w, h) < EV_TINY_PX:
+                        continue
+                    group.append({"id": r["id"], "path": r["path"],
+                                  "kind": r["kind"], "w": w, "h": h,
+                                  "ts": float(r["ts"]), "y": 0, "md": ""})
+                if len(group) < TH_MIN:
+                    continue
+                days = {time.strftime("%Y-%m-%d", time.gmtime(i["ts"]))
+                        for i in group}
+                if len(days) < TH_DAYS:
+                    continue
+                out.append({"kind": "theme", "key": key, "title": title,
+                            "group": group})
+            return out
 
     def _events_suggest(self, query, user):
         """Чипсы «Собрать?»: несколько крупнейших событий без альбома."""

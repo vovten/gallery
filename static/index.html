@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Фотографии</title>
-  <link rel="stylesheet" href="/styles.css?v=1.46.0">
+  <link rel="stylesheet" href="/styles.css?v=1.47.0">
 </head>
 <body class="folders-collapsed">
   <header class="topbar">
@@ -441,9 +441,15 @@
         смотреть файлы. Менять состав по-прежнему сможете только вы.</p>
       <!-- Гостевая ссылка: открывается без входа, только по токену. -->
       <div class="guestlink" id="albumGuest">
-        <div class="guestlink__head">Ссылка для гостей</div>
-        <p class="guestlink__note">Открывается без входа и пароля от галереи.
-          Гость увидит только этот альбом.</p>
+        <div class="guestlink__head checkrow">
+          <span class="guestlink__title">Ссылка для гостей</span>
+          <button class="checkinfo" id="albumGuestInfo" type="button"
+                  aria-label="Что умеет гостевая ссылка" aria-expanded="false">i</button>
+        </div>
+        <p class="guestlink__note" id="albumGuestNote" hidden>Открывается без входа
+          и пароля от галереи. Гость увидит только этот альбом. Ссылку можно
+          защитить паролем, ограничить сроком и разрешить загрузку — тогда гости
+          положат свои кадры в этот альбом.</p>
         <div class="guestlink__form">
           <select class="guestlink__days" id="albumGuestDays">
             <option value="7">7 дней</option>
@@ -466,9 +472,13 @@
       <!-- Чужой альбом: убрать его из своей полки. Возврат — в настройках,
            вкладка «Просмотр», чтобы скрытие не было дорогой в один конец. -->
       <div class="albumhide" id="albumSetHide" hidden>
-        <button class="prefs__row" id="albumSetHideBtn" type="button">Скрыть из моих подборок</button>
-        <p class="share__note">Альбом останется у владельца. Вернуть можно в настройках →
-          «Просмотр» → «Скрытые альбомы».</p>
+        <div class="checkrow">
+          <button class="prefs__row prefs__row--grow" id="albumSetHideBtn" type="button">Скрыть из моих подборок</button>
+          <button class="checkinfo" id="albumHideInfo" type="button"
+                  aria-label="Что значит скрыть альбом" aria-expanded="false">i</button>
+        </div>
+        <p class="share__note" id="albumHideNote" hidden>Альбом останется у владельца.
+          Вернуть можно в настройках → «Просмотр» → «Скрытые альбомы».</p>
       </div>
       <div class="share__hint" id="albumSetHint"></div>
       <button class="share__del" id="albumSetDel" type="button">Удалить альбом</button>
@@ -632,6 +642,6 @@
     </form>
   </div>
 
-  <script src="/app.js?v=1.46.0"></script>
+  <script src="/app.js?v=1.47.0"></script>
 </body>
 </html>

@@ -129,6 +129,10 @@
     albumSetHide: document.getElementById("albumSetHide"),
     albumSetHideBtn: document.getElementById("albumSetHideBtn"),
     albumGuest: document.getElementById("albumGuest"),
+    albumHideNote: document.getElementById("albumHideNote"),
+    albumHideInfo: document.getElementById("albumHideInfo"),
+    albumGuestNote: document.getElementById("albumGuestNote"),
+    albumGuestInfo: document.getElementById("albumGuestInfo"),
     prefsInfo: document.getElementById("prefsInfo"),
     prefsTabView: document.getElementById("prefsTabView"),
     prefsTabSearch: document.getElementById("prefsTabSearch"),
@@ -470,6 +474,20 @@
     }
     if (el.albumSetDel) {
       el.albumSetDel.addEventListener("click", deleteFromSettings);
+    }
+    if (el.albumHideInfo) {
+      el.albumHideInfo.addEventListener("click", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (el.albumHideNote) { el.albumHideNote.hidden = !el.albumHideNote.hidden; }
+      });
+    }
+    if (el.albumGuestInfo) {
+      el.albumGuestInfo.addEventListener("click", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (el.albumGuestNote) { el.albumGuestNote.hidden = !el.albumGuestNote.hidden; }
+      });
     }
     if (el.albumGuestMake) {
       el.albumGuestMake.addEventListener("click", createGuestLink);
@@ -934,6 +952,21 @@
     exitSelect();
     refreshAll();
     loadAlbums();
+    scrollToFeed();
+  }
+
+  /* Полка альбомов длинная: человек тапает альбом в самом её низу, а лента
+     остаётся там, где была, — и первое, что он видит, это конец списка
+     альбомов, а не фотографии. Поднимаем страницу к фильтрам и датам. */
+  function scrollToFeed() {
+    // Прокручивается не страница, а колонка .content: у неё overflow-y.
+    var scroller = document.querySelector(".content");
+    var anchor = document.getElementById("timeline") ||
+      document.getElementById("crumbs");
+    if (!scroller || !anchor) { return; }
+    var top = anchor.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top + scroller.scrollTop;
+    scroller.scrollTo({ top: Math.max(top - 8, 0), behavior: "smooth" });
   }
 
   function closeAlbum() {
@@ -1156,6 +1189,9 @@
     if (el.albumSetNameField) { el.albumSetNameField.hidden = !own; }
     if (el.albumSetAllRow) { el.albumSetAllRow.hidden = !own; }
     if (el.albumSetHide) { el.albumSetHide.hidden = !a.can_hide; }
+    // пояснения спрятаны под «i» и при открытии диалога снова закрыты
+    if (el.albumHideNote) { el.albumHideNote.hidden = true; }
+    if (el.albumGuestNote) { el.albumGuestNote.hidden = true; }
     if (el.albumGuest) { el.albumGuest.hidden = !own; }
     if (el.albumSetDel) { el.albumSetDel.hidden = !a.can_edit; }
     if (el.albumSetNote) { el.albumSetNote.hidden = true; }

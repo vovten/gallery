@@ -515,10 +515,13 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 .evstrip--closed .evstrip__head { font-weight: 500; }
 .evstrip__chev { font-size: 12px; color: var(--muted); font-weight: 400; }
 /* Крестик у полки: убирает блок до захода в настройки. Сворачивает сама
-   шапка — тап по ней, поэтому кнопка осталась одна. Отрицательный отступ
-   справа прижимает её к кромке карточки: внутренний padding кнопки иначе
-   читается как «крестик съехал влево». */
-.bandctl { display: flex; align-items: center; gap: 2px; margin-left: auto; margin-right: -6px; }
+   шапка — тап по ней, поэтому кнопка осталась одна. Стоит абсолютно в правом
+   верхнем углу карточки: в потоке шапки он всё равно читался как «съехал
+   влево», потому что справа оставался padding карточки. */
+.evstrip { position: relative; }
+.evstrip__head { padding-right: 30px; }
+.bandctl { position: absolute; top: 4px; right: 4px; display: flex; align-items: center; gap: 2px; }
+.bandbtn { background: rgba(255, 255, 255, .06); border-radius: 8px; }
 .bandbtn {
   background: none;
   border: 0;
@@ -564,27 +567,33 @@ body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--ac
 /* Лёгкий текст по центру: без рамки и фона, только буквы. Плашка внизу
    читается как ещё один элемент интерфейса, а это просто «сделано» —
    появилось и растаяло. Тень нужна: под текстом бывает и белое фото. */
+/* Сообщение внизу экрана, а не по центру: по центру оно наезжало на
+   «Сохранение…» с крутилкой, и два текста читались как один. Плашка с фоном
+   нужна потому, что под текстом бывает фотография — без подложки светлые
+   буквы на светлом кадре не видно. */
 .noticebox {
   position: fixed;
   left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  background: none;
-  border: 0;
+  bottom: 88px;
+  transform: translateX(-50%);
+  background: rgba(24, 27, 34, .96);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .55);
   color: var(--text);
-  padding: 0;
-  font-size: 15px;
+  padding: 9px 15px;
+  font-size: 14px;
   font-weight: 500;
   line-height: 1.35;
   z-index: 90;
   opacity: 0;
   pointer-events: none;
-  transition: opacity .18s ease;
-  max-width: 80vw;
+  transition: opacity .18s ease, transform .18s ease;
+  max-width: 84vw;
   text-align: center;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, .92), 0 0 12px rgba(0, 0, 0, .55);
 }
-.noticebox--on { opacity: 1; }
+.noticebox--on { transform: translate(-50%, -4px); }
+.noticebox.noticebox--on { opacity: 1; }
 .evstrip__row {
   display: flex;
   gap: 10px;
@@ -2420,3 +2429,8 @@ body.no-scroll { overflow: hidden; }
   cursor: pointer;
 }
 .prefs__info:hover { border-color: var(--accent); color: var(--accent); }
+
+/* «Скрыть из моих подборок»: абзац пояснения убран под «i», иначе он
+   отодвигал «Удалить альбом» и читался как часть кнопки. */
+.prefs__row--grow { flex: 1 1 auto; }
+.guestlink__title { flex: 1 1 auto; }
