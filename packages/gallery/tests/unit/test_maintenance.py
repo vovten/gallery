@@ -8,6 +8,13 @@
 import os
 import time
 
+from gallery import runtime as rt
+from gallery import geo as geo
+from gallery import db as db
+from gallery import settings_store as st
+from gallery import scanner as sc
+from gallery import maintenance as mt
+
 import pytest
 
 
@@ -20,9 +27,9 @@ def tree(app, monkeypatch, tmp_path):
     other.mkdir()
     trash = tmp_path / "trash"
     trash.mkdir()
-    monkeypatch.setattr(app, "ROOTS", [str(root), str(other)])
-    monkeypatch.setattr(app, "TRASH_DIR", str(trash))
-    with app.db() as conn:
+    monkeypatch.setattr(rt, "ROOTS", [str(root), str(other)])
+    monkeypatch.setattr(rt, "TRASH_DIR", str(trash))
+    with db.db() as conn:
         conn.execute("DELETE FROM photos")
         conn.commit()
     yield {"root": root, "other": other, "trash": trash}
@@ -37,30 +44,30 @@ def photo(path, color=(200, 120, 60), size=(64, 48)):
 
 def test_scan_adds_updates_and_forgets(app, tree):
     p = photo(tree["root"] / "a.jpg")
-    assert app.scan() is True
-    with app.db() as conn:
+    assert sc.scan() is True
+    with db.db() as conn:
         row = conn.execute("SELECT * FROM photos WHERE path = ?", (p,)).fetchone()
     assert row and row["kind"] == "photo" and row["w"] == 64
-    assert app.SCAN["added"] == 1
+    assert rt.SCAN["added"] == 1
 
     # Второй проход: файл не менялся — строку не трогаем.
-    app.scan()
-    assert app.SCAN["updated"] == 0 and app.SCAN["added"] == 0
+    sc.scan()
+    assert rt.SCAN["updated"] == 0 and rt.SCAN["added"] == 0
 
     # Файл переписали — размер/mtime другие, строка обновилась.
     time.sleep(0.01)
     photo(tree["root"] / "a.jpg", color=(10, 10, 200), size=(100, 90))
-    app.scan()
-    assert app.SCAN["updated"] == 1
-    with app.db() as conn:
+    sc.scan()
+    assert rt.SCAN["updated"] == 1
+    with db.db() as conn:
         assert conn.execute("SELECT w FROM photos WHERE path = ?",
                             (p,)).fetchone()["w"] == 100
 
     # Файл убрали — скан обязан убрать строку, иначе в ленте чёрная плитка.
     os.unlink(p)
-    app.scan()
-    assert app.SCAN["removed"] == 1
-    with app.db() as conn:
+    sc.scan()
+    assert rt.SCAN["removed"] == 1
+    with db.db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 0
 
 
@@ -75,8 +82,8 @@ def test_scan_ignores_junk_and_hidden_dirs(app, tree):
     (tree["root"] / "readme.txt").write_text("не фото")
     photo(tree["root"] / "ok.jpg")
 
-    app.scan()
-    with app.db() as conn:
+    sc.scan()
+    with db.db() as conn:
         names = [r["name"] for r in conn.execute("SELECT name FROM photos")]
     assert names == ["ok.jpg"]
 
@@ -84,80 +91,80 @@ def test_scan_ignores_junk_and_hidden_dirs(app, tree):
 def test_scan_does_not_reread_ffprobe_timeout(app, tree, monkeypatch):
     """Файл, на котором ffprobe уже висел, не должен тормозить каждый скан."""
     p = photo(tree["root"] / "clip.mp4" if False else tree["root"] / "a.jpg")
-    assert app.scan() is True
-    with app.db() as conn:
+    assert sc.scan() is True
+    with db.db() as conn:
         conn.execute("UPDATE photos SET err = 'ffprobe: таймаут' WHERE path = ?", (p,))
         conn.commit()
 
     calls = []
-    monkeypatch.setattr(app, "read_meta", lambda path: calls.append(path) or {})
-    app.scan()
+    monkeypatch.setattr(sc, "read_meta", lambda path: calls.append(path) or {})
+    sc.scan()
     assert calls == []
 
     # А файл с другой ошибкой перечитываем: вдруг уже читается.
-    with app.db() as conn:
+    with db.db() as conn:
         conn.execute("UPDATE photos SET err = 'ffprobe: файл не читается'"
                      " WHERE path = ?", (p,))
         conn.commit()
-    app.scan()
+    sc.scan()
     assert calls == [p]
 
 
 def test_scan_counts_meta_errors(app, tree, monkeypatch):
     photo(tree["root"] / "bad.jpg")
-    monkeypatch.setattr(app, "read_meta",
+    monkeypatch.setattr(sc, "read_meta",
                         lambda path: {"w": None, "h": None, "taken": None,
                                       "dur": None, "err": "битый файл"})
-    app.scan()
-    assert app.SCAN["errors"] == 1
-    with app.db() as conn:
+    sc.scan()
+    assert rt.SCAN["errors"] == 1
+    with db.db() as conn:
         row = conn.execute("SELECT err FROM photos").fetchone()
     assert row["err"] == "битый файл"
 
 
 def test_scan_refuses_to_run_twice(app, tree):
-    app.SCAN["running"] = True
+    rt.SCAN["running"] = True
     try:
-        assert app.scan() is False
+        assert sc.scan() is False
     finally:
-        app.SCAN["running"] = False
+        rt.SCAN["running"] = False
 
 
 def test_scan_keeps_hand_set_date(app, tree):
     """taken_fixed: дату правил человек — скан её не перезаписывает."""
     p = photo(tree["root"] / "a.jpg")
-    app.scan()
-    with app.db() as conn:
+    sc.scan()
+    with db.db() as conn:
         conn.execute("UPDATE photos SET taken = 12345, taken_fixed = 1"
                      " WHERE path = ?", (p,))
         conn.commit()
     time.sleep(0.01)
     photo(tree["root"] / "a.jpg", color=(1, 2, 3), size=(70, 70))
-    app.scan()
-    with app.db() as conn:
+    sc.scan()
+    with db.db() as conn:
         assert conn.execute("SELECT taken FROM photos WHERE path = ?",
                             (p,)).fetchone()["taken"] == 12345
 
 
 def test_forget_paths_removes_linked_rows(app, tree):
     p = photo(tree["root"] / "a.jpg")
-    app.scan()
-    with app.db() as conn:
+    sc.scan()
+    with db.db() as conn:
         pid = conn.execute("SELECT id FROM photos").fetchone()["id"]
         conn.execute("INSERT INTO favorites(user_id, photo_id, ts) VALUES (1, ?, 1)",
                      (pid,))
         conn.execute("INSERT INTO photo_notes(photo_id, user_id, text, created,"
                      " text_fold) VALUES (?, 1, 'x', 1, 'x')", (pid,))
         conn.commit()
-        assert app.forget_paths(conn, [p]) == 1
+        assert sc.forget_paths(conn, [p]) == 1
         assert conn.execute("SELECT COUNT(*) FROM favorites").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM photo_notes").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 0
 
 
 def test_forget_ids_of_unknown_photo_is_noop(app):
-    with app.db() as conn:
-        assert app.forget_ids(conn, [999999]) == 1
+    with db.db() as conn:
+        assert sc.forget_ids(conn, [999999]) == 1
 
 
 def test_purge_trash_removes_only_old_files(app, tree):
@@ -171,7 +178,7 @@ def test_purge_trash_removes_only_old_files(app, tree):
     fresh.write_bytes(b"y" * 10)
     os.symlink(str(fresh), str(tree["trash"] / "link.jpg"))
 
-    files, total = app.purge_trash(30)
+    files, total = mt.purge_trash(30)
     assert (files, total) == (1, 100)
     assert not stale.exists()
     assert fresh.exists()
@@ -182,7 +189,7 @@ def test_purge_trash_removes_only_old_files(app, tree):
 
 def test_purge_trash_refuses_to_touch_photo_roots(app, tree):
     """Один неверный PHOTO_TRASH не должен выкашивать архив."""
-    app.TRASH_DIR_ORIG = app.TRASH_DIR
+    app.TRASH_DIR_ORIG = rt.TRASH_DIR
     bad = os.path.join(str(tree["root"]), "trash")
     os.makedirs(bad)
     (open(os.path.join(bad, "keep.jpg"), "wb")).close()
@@ -198,8 +205,8 @@ def test_purge_trash_refuses_to_touch_photo_roots(app, tree):
 
 
 def test_purge_trash_without_folder(app, monkeypatch):
-    monkeypatch.setattr(app, "TRASH_DIR", "/nonexistent/trash")
-    assert app.purge_trash(1) == (0, 0)
+    monkeypatch.setattr(rt, "TRASH_DIR", "/nonexistent/trash")
+    assert mt.purge_trash(1) == (0, 0)
 
 
 def test_prune_missing_removes_rows_without_files(app, tree):
@@ -208,13 +215,13 @@ def test_prune_missing_removes_rows_without_files(app, tree):
     day.mkdir()
     photo(day / "a.jpg")
     photo(tree["root"] / "b.jpg")
-    app.scan()
-    with app.db() as conn:
+    sc.scan()
+    with db.db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 2
     import shutil
     shutil.rmtree(str(day))
-    assert app.prune_missing() == 1
-    with app.db() as conn:
+    assert mt.prune_missing() == 1
+    with db.db() as conn:
         names = [r["name"] for r in conn.execute("SELECT name FROM photos")]
     assert names == ["b.jpg"]
 
@@ -227,99 +234,99 @@ def test_prune_missing_refuses_on_mass_disappearance(app, tree):
     for i in range(60):
         (day / ("%d.jpg" % i)).write_bytes(b"x")
     photo(tree["root"] / "keep.jpg")
-    app.scan()
-    with app.db() as conn:
+    sc.scan()
+    with db.db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 61
     shutil.rmtree(str(day))
-    assert app.prune_missing() == 0
-    with app.db() as conn:
+    assert mt.prune_missing() == 0
+    with db.db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 61
 
 
 def test_prune_missing_gives_up_when_roots_are_gone(app, tree, monkeypatch):
     photo(tree["root"] / "a.jpg")
-    app.scan()
+    sc.scan()
     monkeypatch.setattr(app.os.path, "isdir", lambda p: False)
-    assert app.prune_missing() == 0
+    assert mt.prune_missing() == 0
 
 
 def test_prune_missing_on_empty_db(app, tree):
-    assert app.prune_missing() == 0
+    assert mt.prune_missing() == 0
 
 
 def test_scan_config_defaults_and_clamping(app):
-    with app.db() as conn:
-        cfg = app.scan_config(conn)
+    with db.db() as conn:
+        cfg = sc.scan_config(conn)
     assert cfg["mode"] in ("off", "interval")
     assert cfg["at"] == "04:00" and cfg["tz"] == 360
 
-    with app.db() as conn:
-        app.set_setting(conn, "scan_mode", "ежедневно")   # мусор вместо режима
-        app.set_setting(conn, "scan_every", "10")          # меньше минимума
-        app.set_setting(conn, "scan_at", "25:99")          # не время
-        app.set_setting(conn, "scan_tz", "9999")           # не часовой пояс
-        app.set_setting(conn, "scan_last", "вчера")
-        cfg = app.scan_config(conn)
-    assert cfg["every"] == app.SCAN_EVERY_MIN
+    with db.db() as conn:
+        st.set_setting(conn, "scan_mode", "ежедневно")   # мусор вместо режима
+        st.set_setting(conn, "scan_every", "10")          # меньше минимума
+        st.set_setting(conn, "scan_at", "25:99")          # не время
+        st.set_setting(conn, "scan_tz", "9999")           # не часовой пояс
+        st.set_setting(conn, "scan_last", "вчера")
+        cfg = sc.scan_config(conn)
+    assert cfg["every"] == rt.SCAN_EVERY_MIN
     assert cfg["at"] == "04:00" and cfg["tz"] == 840 and cfg["last"] == 0.0
 
-    with app.db() as conn:
-        app.set_setting(conn, "scan_mode", "daily")
-        app.set_setting(conn, "scan_every", "0")
-        app.set_setting(conn, "scan_tz", "-9999")
-        cfg = app.scan_config(conn)
+    with db.db() as conn:
+        st.set_setting(conn, "scan_mode", "daily")
+        st.set_setting(conn, "scan_every", "0")
+        st.set_setting(conn, "scan_tz", "-9999")
+        cfg = sc.scan_config(conn)
     assert cfg["mode"] == "daily" and cfg["every"] == 0 and cfg["tz"] == -720
 
 
 def test_scan_due_interval_and_daily(app):
     now = 1715300000.0
-    assert app.scan_due({"mode": "off"}, now) is False
-    assert app.scan_due({"mode": "interval", "every": 100, "last": now - 99}, now) is False
-    assert app.scan_due({"mode": "interval", "every": 100, "last": now - 101}, now) is True
-    assert app.scan_due({"mode": "interval", "every": 0, "last": 0}, now) is False
+    assert sc.scan_due({"mode": "off"}, now) is False
+    assert sc.scan_due({"mode": "interval", "every": 100, "last": now - 99}, now) is False
+    assert sc.scan_due({"mode": "interval", "every": 100, "last": now - 101}, now) is True
+    assert sc.scan_due({"mode": "interval", "every": 0, "last": 0}, now) is False
 
     # daily: 04:00 по Омску (UTC+6) = 22:00 UTC предыдущих суток.
     cfg = {"mode": "daily", "at": "04:00", "tz": 360, "last": 0}
     target = now + 360 * 60 - ((now + 360 * 60) % 86400) - 360 * 60 + 4 * 3600
-    assert app.scan_due(cfg, target - 60) is False
-    assert app.scan_due(cfg, target + 60) is True
-    assert app.scan_due(dict(cfg, last=target + 1), target + 60) is False
+    assert sc.scan_due(cfg, target - 60) is False
+    assert sc.scan_due(cfg, target + 60) is True
+    assert sc.scan_due(dict(cfg, last=target + 1), target + 60) is False
 
 
 def test_trash_config_and_due(app):
-    with app.db() as conn:
-        cfg = app.trash_config(conn)
+    with db.db() as conn:
+        cfg = mt.trash_config(conn)
     # Удаление файлов само не включается.
     assert cfg["mode"] == "off" and cfg["days"] == 30
 
-    with app.db() as conn:
-        app.set_setting(conn, "trash_mode", "interval")
-        app.set_setting(conn, "trash_every", "5")
-        app.set_setting(conn, "trash_days", "0")
-        app.set_setting(conn, "trash_at", "nope")
-        cfg = app.trash_config(conn)
-    assert cfg["every"] == app.TRASH_EVERY_MIN
+    with db.db() as conn:
+        st.set_setting(conn, "trash_mode", "interval")
+        st.set_setting(conn, "trash_every", "5")
+        st.set_setting(conn, "trash_days", "0")
+        st.set_setting(conn, "trash_at", "nope")
+        cfg = mt.trash_config(conn)
+    assert cfg["every"] == mt.TRASH_EVERY_MIN
     assert cfg["days"] == 1 and cfg["at"] == "05:00"
 
-    with app.db() as conn:
-        app.set_setting(conn, "trash_days", "99999")
-        assert app.trash_config(conn)["days"] == app.TRASH_DAYS_MAX
+    with db.db() as conn:
+        st.set_setting(conn, "trash_days", "99999")
+        assert mt.trash_config(conn)["days"] == mt.TRASH_DAYS_MAX
 
     now = 1715300000.0
-    assert app.trash_due({"mode": "off"}, now) is False
-    assert app.trash_due({"mode": "interval", "every": 10, "last": now - 11}, now) is True
-    assert app.trash_due({"mode": "interval", "every": 0, "last": 0}, now) is False
+    assert mt.trash_due({"mode": "off"}, now) is False
+    assert mt.trash_due({"mode": "interval", "every": 10, "last": now - 11}, now) is True
+    assert mt.trash_due({"mode": "interval", "every": 0, "last": 0}, now) is False
     daily = {"mode": "daily", "at": "05:00", "tz": 0, "last": 0}
     target = now - (now % 86400) + 5 * 3600
-    assert app.trash_due(daily, target + 1) is True
-    assert app.trash_due(daily, target - 1) is False
+    assert mt.trash_due(daily, target + 1) is True
+    assert mt.trash_due(daily, target - 1) is False
 
 
 def test_scan_config_public_shape(app):
-    out = app.scan_config_public(app.scan_config(app.db()))
+    out = mt.scan_config_public(sc.scan_config(db.db()))
     assert {"mode", "every", "at", "tz", "geo", "trash", "scan"} <= set(out)
     assert out["geo"]["left"] is not None
-    assert out["trash"]["every_min"] == app.TRASH_EVERY_MIN
+    assert out["trash"]["every_min"] == mt.TRASH_EVERY_MIN
     assert "running" in out["scan"]
 
 
@@ -328,45 +335,45 @@ def test_geo_loop_fills_place(app, tree, monkeypatch):
     cities = tree["root"].parent / "cities.tsv"
     cities.write_text("Омск\t54.99\t73.37\tОмск\t1178391\n"
                       "Тара\t56.89\t74.37\tТара\t28000\n", encoding="utf-8")
-    monkeypatch.setattr(app, "CITIES_FILE", str(cities))
-    monkeypatch.setattr(app, "_CITIES", None)
-    monkeypatch.setattr(app, "_CITY_POP", None)
+    monkeypatch.setattr(geo, "CITIES_FILE", str(cities))
+    monkeypatch.setattr(geo, "_CITIES", None)
+    monkeypatch.setattr(geo, "_CITY_POP", None)
     monkeypatch.setattr(app.time, "sleep", lambda s: None)
 
     p = photo(tree["root"] / "a.jpg")
-    app.scan()
-    with app.db() as conn:
+    sc.scan()
+    with db.db() as conn:
         conn.execute("UPDATE photos SET geo_tried = 0, lat = NULL, place = NULL,"
                      " place_fold = NULL")
         conn.commit()
-    monkeypatch.setattr(app, "read_meta",
+    monkeypatch.setattr(sc, "read_meta",
                         lambda path: {"lat": 54.9912, "lon": 73.3712,
                                       "taken": None, "w": 1, "h": 1, "err": None})
-    app.GEO.update(done=0, left=0, places=0)
-    app.geo_loop()
-    with app.db() as conn:
+    rt.GEO.update(done=0, left=0, places=0)
+    sc.geo_loop()
+    with db.db() as conn:
         row = conn.execute("SELECT place, place_fold, geo_tried FROM photos"
                            " WHERE path = ?", (p,)).fetchone()
     assert row["place"] == "Омск" and row["geo_tried"] == 1
-    assert app.GEO["done"] == 1 and app.GEO["places"] == 1 and app.GEO["running"] is False
+    assert rt.GEO["done"] == 1 and rt.GEO["places"] == 1 and rt.GEO["running"] is False
 
 
 def test_geo_loop_without_dictionary(app, monkeypatch):
-    monkeypatch.setattr(app, "CITIES_FILE", "/nonexistent/cities.tsv")
-    app.GEO.update(running=False, done=0, left=0, places=0)
-    app.geo_loop()
-    assert app.GEO["running"] is False
+    monkeypatch.setattr(geo, "CITIES_FILE", "/nonexistent/cities.tsv")
+    rt.GEO.update(running=False, done=0, left=0, places=0)
+    sc.geo_loop()
+    assert rt.GEO["running"] is False
 
 
 def test_geo_loop_nothing_to_do(app, tree, monkeypatch, tmp_path):
     cities = tmp_path / "cities.tsv"
     cities.write_text("Омск\t54.99\t73.37\tОмск\t1178391\n", encoding="utf-8")
-    monkeypatch.setattr(app, "CITIES_FILE", str(cities))
-    with app.db() as conn:
+    monkeypatch.setattr(geo, "CITIES_FILE", str(cities))
+    with db.db() as conn:
         conn.execute("DELETE FROM photos")
         conn.commit()
-    app.geo_loop()
-    assert app.GEO["running"] is False
+    sc.geo_loop()
+    assert rt.GEO["running"] is False
 
 
 def _stop_after(sleeps):
@@ -381,11 +388,11 @@ def _stop_after(sleeps):
 
 
 def test_trash_loop_runs_purge_once(app, tree, monkeypatch):
-    with app.db() as conn:
-        app.set_setting(conn, "trash_mode", "interval")
-        app.set_setting(conn, "trash_every", "3600")
-        app.set_setting(conn, "trash_last", "0")
-        app.set_setting(conn, "trash_days", "1")
+    with db.db() as conn:
+        st.set_setting(conn, "trash_mode", "interval")
+        st.set_setting(conn, "trash_every", "3600")
+        st.set_setting(conn, "trash_last", "0")
+        st.set_setting(conn, "trash_days", "1")
     old = tree["trash"] / "2020-01-01"
     old.mkdir()
     f = old / "x.jpg"
@@ -395,34 +402,34 @@ def test_trash_loop_runs_purge_once(app, tree, monkeypatch):
 
     monkeypatch.setattr(app.time, "sleep", _stop_after(2))
     with pytest.raises(SystemExit):
-        app.trash_loop()
-    with app.db() as conn:
-        assert int(app.get_setting(conn, "trash_last_files")) == 1
-        assert int(app.get_setting(conn, "trash_last_bytes")) == 7
+        mt.trash_loop()
+    with db.db() as conn:
+        assert int(st.get_setting(conn, "trash_last_files")) == 1
+        assert int(st.get_setting(conn, "trash_last_bytes")) == 7
     assert not f.exists()
 
 
 def test_scan_loop_uses_schedule(app, tree, monkeypatch):
-    with app.db() as conn:
-        app.set_setting(conn, "scan_mode", "interval")
-        app.set_setting(conn, "scan_every", "1")
-        app.set_setting(conn, "scan_last", "0")
+    with db.db() as conn:
+        st.set_setting(conn, "scan_mode", "interval")
+        st.set_setting(conn, "scan_every", "1")
+        st.set_setting(conn, "scan_last", "0")
         conn.commit()
     photo(tree["root"] / "a.jpg")
     monkeypatch.setattr(app.time, "sleep", _stop_after(3))
     with pytest.raises(SystemExit):
-        app.scan_loop()
-    with app.db() as conn:
+        mt.scan_loop()
+    with db.db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 1
 
 
 def test_scan_async_is_single_flight(app, tree, monkeypatch):
     monkeypatch.setattr(app.threading, "Thread",
                         lambda **kw: type("T", (), {"start": lambda self: None})())
-    app.SCAN["running"] = False
-    assert app.scan_async() is True
-    app.SCAN["running"] = True
+    rt.SCAN["running"] = False
+    assert mt.scan_async() is True
+    rt.SCAN["running"] = True
     try:
-        assert app.scan_async() is False
+        assert mt.scan_async() is False
     finally:
-        app.SCAN["running"] = False
+        rt.SCAN["running"] = False

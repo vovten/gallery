@@ -10,6 +10,11 @@ user_kin переезжает на новую тройку.
 """
 import sqlite3
 
+from gallery import runtime as rt
+
+from gallery import db as db
+from gallery import textutil as tx
+
 import pytest
 
 LEGACY_PHOTOS = """
@@ -84,7 +89,7 @@ def legacy(tmp_path, app, monkeypatch):
     )
     conn.commit()
     conn.close()
-    monkeypatch.setattr(app, "DB_PATH", path)
+    monkeypatch.setattr(rt, "DB_PATH", path)
     return path
 
 
@@ -97,7 +102,7 @@ def columns(app, path, table):
 
 
 def test_init_db_adds_every_column_the_code_expects(legacy, app):
-    app.init_db()
+    db.init_db()
     photos = columns(app, legacy, "photos")
     assert {"name_fold", "kind", "dur", "hidden", "taken_fixed",
             "lat", "lon", "place", "place_fold", "geo_tried"} <= photos
@@ -108,14 +113,14 @@ def test_init_db_adds_every_column_the_code_expects(legacy, app):
 
 def test_init_db_backfills_folded_names(legacy, app):
     """Поиск ходит по name_fold; без бэкфилла старая база «не находится»."""
-    app.init_db()
+    db.init_db()
     conn = sqlite3.connect(legacy)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute("SELECT name, name_fold FROM photos WHERE id = 1").fetchone()
-        assert row["name_fold"] and row["name_fold"] == app.fold("Ёлка.JPG")
+        assert row["name_fold"] and row["name_fold"] == tx.fold("Ёлка.JPG")
         note = conn.execute("SELECT text_fold FROM photo_notes WHERE id = 1").fetchone()
-        assert note["text_fold"] == app.fold2("Ёлка в Омске")
+        assert note["text_fold"] == tx.fold2("Ёлка в Омске")
     finally:
         conn.close()
 
@@ -127,7 +132,7 @@ def test_init_db_rebuilds_user_kin_without_losing_rows(legacy, app):
     conn.commit()
     conn.close()
 
-    app.init_db()
+    db.init_db()
 
     conn = sqlite3.connect(legacy)
     conn.row_factory = sqlite3.Row
@@ -145,24 +150,24 @@ def test_init_db_rebuilds_user_kin_without_losing_rows(legacy, app):
 
 def test_init_db_fills_aliases_from_old_names(legacy, app):
     """До псевдонимов имя жило в face_cluster.name — его надо перенести."""
-    app.init_db()
+    db.init_db()
     conn = sqlite3.connect(legacy)
     conn.row_factory = sqlite3.Row
     try:
         alias = conn.execute("SELECT * FROM face_alias WHERE cluster_id = 3").fetchone()
-        assert alias["alias"] == "Вова" and alias["alias_fold"] == app.fold("Вова")
+        assert alias["alias"] == "Вова" and alias["alias_fold"] == tx.fold("Вова")
         # Формы имён пересобираются на старте: «Вовы» должно находиться.
         forms = {r[0] for r in conn.execute(
             "SELECT form_fold FROM name_form WHERE cluster_id = 3")}
-        assert app.fold("вовы") in forms
+        assert tx.fold("вовы") in forms
     finally:
         conn.close()
 
 
 def test_init_db_is_idempotent(legacy, app):
     """Второй старт на уже миграционной базе ничего не ломает и не дублирует."""
-    app.init_db()
-    app.init_db()
+    db.init_db()
+    db.init_db()
     conn = sqlite3.connect(legacy)
     try:
         assert conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 1

@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from gallery import app as gapp
+from gallery import runtime as rt
 
 
 def ts(*args):
@@ -54,13 +55,13 @@ def events(app, conn, admin_user):
     saved = {name: getattr(app, name) for name in
              ("EV_HOL_MIN", "EV_BD_MIN", "EV_PLACE_MIN", "EV_HOME_MIN",
               "EV_BATCH_RUN", "EV_PERSON_MIN", "EV_TTL", "SEARCH_URL")}
-    app.EV_HOL_MIN = 2
-    app.EV_BD_MIN = 2
-    app.EV_PLACE_MIN = 3
-    app.EV_HOME_MIN = 4
-    app.EV_BATCH_RUN = 20
-    app.EV_CACHE.update({"ts": 0.0, "user": None, "data": None, "stale": True})
-    app.TH_CACHE.clear()
+    rt.EV_HOL_MIN = 2
+    rt.EV_BD_MIN = 2
+    rt.EV_PLACE_MIN = 3
+    rt.EV_HOME_MIN = 4
+    rt.EV_BATCH_RUN = 20
+    rt.EV_CACHE.update({"ts": 0.0, "user": None, "data": None, "stale": True})
+    rt.TH_CACHE.clear()
     yield app, conn, admin_user
     for name, value in saved.items():
         setattr(app, name, value)
@@ -180,7 +181,7 @@ def test_a_skipped_key_stays_away(events):
     assert by_kind(compute(app, user), "holiday")
     conn.execute("INSERT INTO event_skip (key, created) VALUES ('ph:ny:2024', 0)")
     conn.commit()
-    app.EV_CACHE["stale"] = True
+    rt.EV_CACHE["stale"] = True
     assert by_kind(compute(app, user), "holiday") == []
 
 
@@ -307,7 +308,7 @@ def test_the_timezone_shifts_the_calendar_day(events):
     conn.commit()
     assert titles(by_kind(compute(app, user, "'+3 hours'"), "holiday")) == [
         "1 мая 2024"]
-    app.EV_CACHE["stale"] = True
+    rt.EV_CACHE["stale"] = True
     assert by_kind(compute(app, user, "'-5 hours'"), "holiday") == []
 
 
@@ -317,7 +318,7 @@ def test_results_are_cached_per_user_and_zone(events):
         add_photo(conn, "a%d.jpg" % j, ts(2024, 1, 1, 10 + j), "2024/01")
     conn.commit()
     first = compute(app, user)
-    assert app.EV_CACHE["data"] is not None
+    assert rt.EV_CACHE["data"] is not None
     # испорченное дерево не меняет ответ, пока кэш жив
     conn.execute("DELETE FROM photos")
     conn.commit()
@@ -362,13 +363,13 @@ def fake_search():
 
 def test_without_a_search_service_there_are_no_themes(events):
     app, conn, user = events
-    app.SEARCH_URL = ""
+    rt.SEARCH_URL = ""
     assert handler(app)._theme_events(user, set()) == []
 
 
 def test_a_confident_match_becomes_a_theme(events, fake_search):
     app, conn, user = events
-    app.SEARCH_URL = fake_search
+    rt.SEARCH_URL = fake_search
     ids = []
     for day in range(3):
         for j in range(5):
@@ -386,7 +387,7 @@ def test_a_confident_match_becomes_a_theme(events, fake_search):
 
 def test_a_weak_match_is_not_a_theme(events, fake_search):
     app, conn, user = events
-    app.SEARCH_URL = fake_search
+    rt.SEARCH_URL = fake_search
     ids = []
     for day in range(3):
         for j in range(5):
@@ -400,7 +401,7 @@ def test_a_weak_match_is_not_a_theme(events, fake_search):
 
 def test_a_theme_needs_several_days(events, fake_search):
     app, conn, user = events
-    app.SEARCH_URL = fake_search
+    rt.SEARCH_URL = fake_search
     ids = [add_photo(conn, "one%d.jpg" % j, ts(2024, 9, 10, 10, j), "2024/09")
            for j in range(15)]
     conn.commit()
@@ -411,7 +412,7 @@ def test_a_theme_needs_several_days(events, fake_search):
 
 def test_a_failing_search_service_is_not_an_error(events, fake_search):
     app, conn, user = events
-    app.SEARCH_URL = fake_search
+    rt.SEARCH_URL = fake_search
     FakeSearch.status = 500
     FakeSearch.payload = {"error": "boom"}
     assert handler(app)._theme_events(user, set()) == []

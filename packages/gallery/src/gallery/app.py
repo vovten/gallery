@@ -2,10 +2,8 @@
 """Photo gallery: indexes image trees, serves thumbnails and originals."""
 import calendar
 import collections
-import errno
 import hashlib
 import html as html_mod
-import io
 import json
 import math
 import os
@@ -14,7 +12,6 @@ import re
 import secrets
 import shutil
 import sqlite3
-import subprocess
 import threading
 import time
 import urllib.error
@@ -22,3085 +19,280 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import auth, uploads
+from . import auth, runtime as rt, uploads
 from .config import settings
+from .runtime import (  # noqa: F401 — это общий «пульт» процесса
+    ALBUMS_CACHE,
+    APP_APK,
+    APP_DIR,
+    APP_META,
+    ASK_MONTHS,
+    ASK_NOISE,
+    ASK_PLACES,
+    ASK_PLACES_TTL,
+    ASK_SEASONS,
+    ASK_YEAR_RE,
+    CACHE_DIR,
+    COOKIE_SECURE,
+    CTYPES,
+    DB_PATH,
+    DUP_CACHE,
+    DUP_TTL,
+    EV_BATCH_GAP,
+    EV_BATCH_RUN,
+    EV_BD_MIN,
+    EV_CACHE,
+    EV_HOLIDAYS,
+    EV_HOL_MIN,
+    EV_HOL_YEAR_MIN,
+    EV_HOME_MIN,
+    EV_MERGE_KM,
+    EV_MIN_DUR_S,
+    EV_MIN_PHOTOS,
+    EV_MONTHS,
+    EV_PAUSE_S,
+    EV_PERSON_MIN,
+    EV_PLACE_MIN,
+    EV_STEP_S,
+    EV_THEMES,
+    EV_TINY_PX,
+    EV_TRIP_GAP_S,
+    EV_TRIP_KM,
+    EV_TRIP_SPAN_S,
+    EV_TTL,
+    FOLDER_CACHE,
+    GUEST_MAX_FILE,
+    GUEST_TMP,
+    ID_MAX,
+    IMG_EXTS,
+    LOGIN_FAILS,
+    LOGIN_LOCK,
+    LOGIN_MAX_FAILS,
+    LOGIN_WINDOW,
+    MEDIA_EXTS,
+    PORT,
+    POSTER_SEM,
+    PREVIEW_SIZE,
+    RENDER_SEM,
+    RESCAN_SECONDS,
+    ROOTS,
+    SCAN,
+    SCAN_LOCK,
+    SCAN_ON_START,
+    SEARCH_HEALTH,
+    SEARCH_HEALTH_TTL,
+    SEARCH_MAX_K,
+    SEARCH_TIMEOUT,
+    SEARCH_URL,
+    SHARE_TTL_DAYS,
+    SKIP_DIRS,
+    SKIP_FILE_NAMES,
+    SKIP_FILE_PREFIXES,
+    STATIC_DIR,
+    THUMB_SIZE,
+    TH_BANK_MAX,
+    TH_CACHE,
+    TH_CHIPS,
+    TH_DAYS,
+    TH_K,
+    TH_MAX,
+    TH_MIN,
+    TH_PICK,
+    TH_SAMPLE,
+    TH_TIMEOUT,
+    TH_TTL,
+    TRASH_DIR,
+    TRUSTED_PROXIES,
+    TV_FULL_SIZE,
+    TV_THUMB_SIZE,
+    VID_EXTS,
+    HAVE_HEIF,
+    HAVE_PIL,
+    drop_caches,
+)
 from urllib.parse import parse_qs, quote as urlquote, unquote, urlparse
 
-try:
-    from PIL import Image, ImageFile, ImageOps
+from .settings_store import (  # noqa: F401 — константы
+    DEFAULT_SEARCH_DELAY_MS,
+    DOCS_FLAG,
+    DOCS_THR,
+    DOC_THRESHOLD,
+    DOC_THRESHOLD_DEFAULT,
+    DOC_THRESHOLD_MAX,
+    DOC_THRESHOLD_MIN,
+    FUNNEL_CODES,
+    JUNK_FLAG,
+    SEARCH_DELAY_MAX,
+    SEARCH_DELAY_MIN,
+    TRASH_FLAG,
+)
+from .media import (  # noqa: F401 — константы
+    FIX,
+    FIX_LOCK,
+    FIX_SEM,
+    FRAMES,
+    FRAME_DIR,
+    FRAME_N,
+    FRAME_SEM,
+    FRAME_SIZE,
+    FRAME_WARM,
+    NICE,
+    POSTER_WARM,
+    PROXY,
+    PROXY_CODECS,
+    PROXY_DIR,
+    PROXY_WARM,
+    WARM,
+    _PLACEHOLDER,
+)
+from .runtime import (  # noqa: F401 — константы расписания
+    PRUNE_EVERY,
+    SCAN_AT_DEFAULT,
+    SCAN_EVERY,
+    SCAN_EVERY_DEFAULT,
+    SCAN_EVERY_MIN,
+    SCAN_MODES,
+    SCAN_TICK,
+    SCAN_TZ_DEFAULT,
+)
+from .maintenance import (  # noqa: F401 — константы
+    TRASH_AT_DEFAULT,
+    TRASH_DAYS_DEFAULT,
+    TRASH_DAYS_MAX,
+    TRASH_EVERY_DEFAULT,
+    TRASH_EVERY_MIN,
+    TRASH_MODES,
+    TRASH_ST,
+)
+from .geo import (  # noqa: F401 — константы
+    CITIES_FILE,
+    CITY_BIG,
+    CITY_BIG_BONUS,
+    CITY_MAX_KM,
+    CITY_MID_KM,
+    CITY_SPRAWL_KM,
+    _CITIES,
+    _CITY_POP,
+)
+from .names import (  # noqa: F401 — константы
+    BIRTH_WORDS,
+    FORM_STOP,
+    KIN_GROUPS,
+    KIN_INDEX,
+    NAME_GROUPS,
+    QUERY_NOISE,
+)
+from .db import (  # noqa: F401 — сборка фасада для тестов и обработчика
+    db,
+    init_db,
+)
+from .settings_store import (  # noqa: F401 — сборка фасада для тестов и обработчика
+    doc_sql,
+    doc_threshold,
+    docs_hidden,
+    docs_threshold,
+    funnel_kinds,
+    get_setting,
+    hide_cond,
+    junk_hidden,
+    search_delay_ms,
+    set_setting,
+)
+from .rights import (  # noqa: F401 — сборка фасада для тестов и обработчика
+    access_sql,
+    album_path_visible,
+    allowed_path,
+    can_delete,
+    can_hide,
+    delete_one,
+    denied_path,
+    doc_hidden_path,
+    folder_roots,
+    hidden_photo_path,
+    hide_one,
+    in_personal,
+    media_allowed,
+    media_rights,
+    own_upload_base,
+    parse_ids,
+    personal_dir,
+    scan_pct,
+    shared_album_ids,
+    user_deny,
+    user_roots,
+    valbum_can_edit,
+    valbum_can_view,
+    valid_root_path,
+    visible_sql,
+)
+from .scanner import (  # noqa: F401 — сборка фасада для тестов и обработчика
+    ffprobe_json,
+    forget_ids,
+    forget_paths,
+    geo_loop,
+    is_video,
+    probe_video,
+    read_meta,
+    run_timeout,
+    scan,
+    scan_config,
+    scan_due,
+    upsert_photo,
+    walk_images,
+)
+from .maintenance import (  # noqa: F401 — сборка фасада для тестов и обработчика
+    prune_loop,
+    prune_missing,
+    purge_trash,
+    scan_async,
+    scan_config_public,
+    scan_loop,
+    trash_config,
+    trash_due,
+    trash_loop,
+)
+from .media import (  # noqa: F401 — сборка фасада для тестов и обработчика
+    _rm,
+    frame_file,
+    frame_marker,
+    frame_times,
+    grab_frame,
+    make_frames,
+    make_proxy,
+    needs_proxy,
+    placeholder,
+    poster_cache,
+    proxy_file,
+    proxy_ready,
+    render,
+    render_crop,
+    render_poster,
+    video_fix_start,
+    video_fix_state,
+    warm_frames,
+    warm_posters,
+    warm_proxies,
+)
 
+from .geo import _exif_gps, cities, city_population, nearest_city  # noqa: F401
+from .names import is_birthday_query, name_forms, rebuild_name_forms  # noqa: F401
+from .textutil import (  # noqa: F401 — реэкспорт для тестов и обработчика
+    dir_size,
+    fold,
+    fold2,
+    human_size,
+    like_prefix,
+    notes_match_sql,
+    parse_birth,
+    safe_path,
+)
+
+try:  # картинки нужны рендеру; без PIL сервер живёт на заглушках
+    from PIL import Image, ImageOps
+    from PIL import ImageFile  # noqa: F401 — настройки ниже
     ImageFile.LOAD_TRUNCATED_IMAGES = True
-    Image.MAX_IMAGE_PIXELS = 400_000_000  # большие панорамы
-    HAVE_PIL = True
 except ImportError:  # pragma: no cover
-    HAVE_PIL = False
-
-try:
-    import pillow_heif
-
-    pillow_heif.register_heif_opener()
-    HAVE_HEIF = True
-except Exception:  # pragma: no cover
-    HAVE_HEIF = False
-
-ROOTS = settings.roots
-DB_PATH = settings.db_path
-CACHE_DIR = settings.cache_dir
-THUMB_SIZE = settings.thumb_size
-PREVIEW_SIZE = settings.preview_size
-# Sizes for native clients (Android TV): ~480 in the grid, ~1920 full screen.
-TV_THUMB_SIZE = settings.tv_thumb_size
-TV_FULL_SIZE = settings.tv_full_size
-PORT = settings.port
-# Корзина ручного удаления. Лежит вне фото-корней, чтобы сканер её не видел,
-# но на том же томе, что и /data — тогда перенос это rename, а не копия 40 МБ.
-TRASH_DIR = settings.trash_dir
-# Мобильное приложение: файл и его паспорт лежат на том же томе, что и база.
-# Отдаём с главной страницы — «скачать приложение» без всяких сторов.
-APP_DIR = settings.app_dir
-APP_APK = "gallery-mobile.apk"
-APP_META = "gallery-mobile.json"
-# Гостевая ссылка на альбом: предел одного файла и папка для недопринятых
-# кусков. Куски лежат на томе /data — там же, где сама база.
-GUEST_MAX_FILE = settings.guest_max_file
-GUEST_TMP = settings.guest_tmp
-
-# --- семантический поиск -----------------------------------------------------
-# Отдельный сервис на хосте считает текстовый вектор (SigLIP 2). Здесь его
-# держать нельзя: модели нужно ~700 МБ RSS, а контейнеру выделено 550 МБ.
-# Пусто -> поиск выключен, интерфейс просто не показывает переключатель.
-SEARCH_URL = settings.search_url
-
-# Группы дубликатов считаются на PC ~3,5 с. Держим последний ответ в памяти:
-# человек открывает экран, листает, удаляет — и не ждёт каждый раз заново.
-# Ключ — порог; после удаления фото кэш сбрасывается (DUP_CACHE["stale"]).
-DUP_CACHE = {"key": None, "ts": 0.0, "data": None, "stale": True}
-DUP_TTL = 600.0
-
-# --- события («собрать альбом из этого дня?») --------------------------------
-# Событие = одна съёмочная сессия: режем архив по паузам, склеиваем соседние
-# куски по месту и по смыслу. Отчёт на реальном архиве показал цифры: шаг
-# 90 минут даёт медиану 16 фото и максимум 270 (при шаге 6 часов событие
-# раздувается до целых суток). Семантическая склейка дала 5 слияний из 3 300
-# разрезов — она есть, но решает не она, поэтому без сервиса поиска событие
-# всё равно собирается (только по месту и паузе).
-EV_STEP_S = 90 * 60          # пауза больше — новое событие
-EV_MERGE_KM = 2.0            # два куска в пределах 2 км — одно место
-EV_PAUSE_S = 2 * 3600        # дольше — не склеиваем даже на одном месте
-EV_MIN_PHOTOS = 15           # меньше — не предлагаем чипсом
-EV_MIN_DUR_S = 3 * 60
-EV_TINY_PX = 200             # иконки и превью интерфейса — не событие
-EV_BATCH_RUN = 20            # серия с шагом <1 с такой длины — закачка
-EV_BATCH_GAP = 1.0
-EV_CACHE = {"ts": 0.0, "user": None, "data": None, "stale": True}
-EV_TTL = 300.0
-# Праздники, на которые имеет смысл предлагать альбом. Только всероссийские
-# нерабочие дни и Новогодье: «просто вторник» человеку ни о чём не говорит,
-# и альбом из случайного дня съёмки — мусор в полке.
-EV_HOLIDAYS = (
-    ("ny", "Новый год", ("12-31", "01-01", "01-02")),
-    ("xmas", "Рождество", ("01-07",)),
-    ("feb23", "23 февраля", ("02-23",)),
-    ("mar8", "8 марта", ("03-08",)),
-    ("may1", "1 мая", ("05-01",)),
-    ("may9", "9 мая", ("05-09",)),
-    ("jun12", "День России", ("06-12",)),
-    ("nov4", "4 ноября", ("11-04",)),
-)
-EV_HOL_MIN = 8
-# раньше 1990 года цифровых камер не было: такая дата — дефолт устройства
-EV_HOL_YEAR_MIN = 1990       # фото в праздник: меньше — похоже на случайный кадр
-EV_BD_MIN = 5        # фото дня рождения, где есть сам именинник
-EV_PLACE_MIN = 60    # «большое скопление» по месту: поездка, а не прогулка
-EV_HOME_MIN = 300    # дома порог втрое выше: там «скопление» и в обычный день
-# Сколько кадров события должно быть с лицом самого человека, чтобы событие
-# считалось его. Поездка отца — не подсказка для учётки сестры.
-EV_PERSON_MIN = 3
-EV_TRIP_KM = 120.0   # города в пределах 120 км — одна поездка (Питер и пригороды)
-EV_TRIP_GAP_S = 40 * 3600   # ночь без снимков поездку не разрывает
-EV_TRIP_SPAN_S = 14 * 86400 # дольше двух недель — уже не поездка
-# Тематические подборки: «осенняя прогулка», «рыбалка». Разметки в архиве нет,
-# зато есть эмбеддинги SigLIP — тему ищем смысловым запросом. Запрос длиннее
-# названия: модель плохо понимает одно слово («рыбалка» тянет и рыбу в реке,
-# и рыбаков на картинке), а фразу — нормально.
-EV_THEMES = (
-    # --- природа и времена года
-    ("autumn", "Золотая осень", "осенний парк, жёлтая листва на деревьях"),
-    ("trail", "Лесные тропы", "лесная тропа среди деревьев"),
-    ("winter", "Зима и снег", "зимний лес в снегу, сугробы"),
-    ("snow", "Снежные забавы", "снеговик, санки, игра в снежки"),
-    ("spring", "Весна", "первые цветы, ручьи, капель"),
-    ("summer", "Лето", "летний луг, жара, зелень"),
-    ("field", "Поле и травы", "поле, пшеница, высокая трава"),
-    ("flowers", "Цветы", "цветы крупным планом"),
-    ("mushroom", "Грибная охота", "грибы в траве в лесу"),
-    ("mountains", "Горы", "горы, вершины, хребет"),
-    ("lake", "Озеро", "озеро, вода, берег"),
-    ("sea", "Море и пляж", "море, пляж, волны"),
-    ("sunset", "Закаты", "закат солнца над горизонтом"),
-    ("sunbeam", "Солнце в кадре", "солнце в кадре, контражур, блики"),
-    ("water", "У воды", "река, озеро, дождь, лужи"),
-    ("swim", "Купание", "купание в воде, плавание"),
-    ("sky", "Небо и облака", "облака, небо, простор"),
-    ("rain", "Дождь", "дождь, зонт, мокрая улица"),
-    # --- праздники
-    ("cake", "Торты и свечи", "праздничный торт со свечами"),
-    ("birthday", "День рождения", "день рождения, гости, подарки"),
-    ("ny", "Новый год", "новогодняя ёлка, гирлянды, подарки"),
-    ("march8", "Букеты", "букет цветов в руках"),
-    ("school", "Школа и выпускной", "школьная линейка, выпускной, букет учителю"),
-    ("wedding", "Свадьбы", "свадьба, невеста в платье, застолье"),
-    ("party", "Застолье", "большая семья за столом, тосты"),
-    ("fireworks", "Фейерверк", "фейерверк, салют в небе"),
-    ("costume", "Костюмы и утренники", "детский утренник, карнавальный костюм"),
-    # --- дети
-    ("baby", "Малыши", "младенец на руках, коляска"),
-    ("play", "Игры и шалости", "песочница, качели, дети играют"),
-    ("hobby", "Хобби и кружки", "спорт, танцы, музыкальная школа"),
-    ("siblings", "Братья и сёстры", "дети обнимаются, играют вместе"),
-    ("kids_pets", "Дети и животные", "ребёнок с кошкой или собакой"),
-    ("sleep", "Сон и отдых", "спящий ребёнок, гамак, лежак"),
-    # --- быт и традиции
-    ("kitchen", "Кухня и чаепития", "кухня, чай у самовара, пироги"),
-    ("dacha", "Дача и огород", "грядки, урожай, дачный участок"),
-    ("harvest", "Урожай", "корзина овощей и фруктов"),
-    ("food", "Еда семьи", "домашняя еда на столе, шашлык"),
-    ("road", "Дорога", "чемоданы, поезд, машина в пути"),
-    ("airport", "Аэропорт", "аэропорт, самолёт, ожидание рейса"),
-    ("repair", "Ремонт", "ремонт, обои, коробки, стройка"),
-    ("grandma", "Бабушки и дедушки", "пожилые родители с внуками"),
-    ("pets", "Питомцы", "кот или собака дома"),
-    ("picnic", "Пикник", "пикник на траве с едой"),
-    ("bbq", "Шашлыки", "шашлык на мангале, мясо на шампурах"),
-    ("fishing", "Рыбалка", "рыбалка с удочкой у воды"),
-    ("camp", "Поход с палаткой", "палатка, костёр, поход"),
-    ("city", "Город", "улица города, дома, прохожие"),
-    ("night", "Ночной город", "ночной город, огни улиц"),
-    ("museum", "Музеи и выставки", "музей, выставка, картины"),
-    ("zoo", "Зоопарк", "зоопарк, животные в вольере"),
-)
-
-TH_TTL = 2 * 3600.0        # раз в два часа проверяем новую горсть тем
-TH_CACHE = {}              # user_id → (ts, [(slug, title, ids)]) — банк тем
-TH_SAMPLE = 8              # сколько тем проверяем за один проход
-TH_BANK_MAX = 20           # сколько найденных тем держим в банке на человека
-TH_K = 200                 # сколько кандидатов просим у сервиса поиска
-TH_MIN = 12                # меньше — тема в архиве не читается, это шум
-TH_MAX = 80                # больше — «подборка» превращается во всю библиотеку
-TH_DAYS = 3                # и хотя бы три разных дня: иначе это одна прогулка
-TH_CHIPS = 6               # сколько тем кладём в кэш событий
-TH_PICK = 3                # сколько из них показываем в полке за раз
-TH_TIMEOUT = 25.0
-EV_MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня",
-             "июля", "августа", "сентября", "октября", "ноября", "декабря")
-# «Спроси у архива»: обычная фраза разбирается на фильтры. Год, сезон и
-# город — самое частое, что человек пишет словами, а не выбирает в воронке.
-ASK_YEAR_RE = re.compile(r"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)")
-ASK_SEASONS = {
-    "зима": (12, 1, 2), "зимы": (12, 1, 2), "зиме": (12, 1, 2),
-    "зиму": (12, 1, 2), "зимой": (12, 1, 2), "зимние": (12, 1, 2),
-    "зимний": (12, 1, 2), "зимняя": (12, 1, 2), "зимнее": (12, 1, 2),
-    "весна": (3, 4, 5), "весны": (3, 4, 5), "весне": (3, 4, 5),
-    "весну": (3, 4, 5), "весной": (3, 4, 5),
-    "лето": (6, 7, 8), "лета": (6, 7, 8), "лету": (6, 7, 8),
-    "летом": (6, 7, 8), "летние": (6, 7, 8), "летний": (6, 7, 8),
-    "осень": (9, 10, 11), "осени": (9, 10, 11), "осенью": (9, 10, 11),
-    "осенние": (9, 10, 11), "осенний": (9, 10, 11),
-}
-ASK_MONTHS = {
-    "январе": 1, "январь": 1, "января": 1, "феврале": 2, "февраль": 2,
-    "февраля": 2, "марте": 3, "март": 3, "марта": 3, "апреле": 4,
-    "апрель": 4, "апреля": 4, "мае": 5, "май": 5, "мая": 5, "июне": 6,
-    "июнь": 6, "июня": 6, "июле": 7, "июль": 7, "июля": 7, "августе": 8,
-    "август": 8, "августа": 8, "сентябре": 9, "сентябрь": 9, "сентября": 9,
-    "октябре": 10, "октябрь": 10, "октября": 10, "ноябре": 11,
-    "ноябрь": 11, "ноября": 11, "декабре": 12, "декабрь": 12, "декабря": 12,
-}
-# Слова, которые ничего не описывают: без них смысловой запрос чище.
-ASK_NOISE = {
-    "фото", "фотки", "фотка", "фотографии", "фотография", "фотографию",
-    "снимки", "снимок", "снимка", "кадры", "кадр", "видео", "ролик",
-    "покажи", "найди", "найти", "мне", "нам", "все", "всё", "где", "когда",
-    "наш", "наши", "наше", "нашлись", "есть", "ли", "пожалуйста", "архив",
-    "архиве", "за", "из", "на", "в", "с", "по", "и", "а", "у", "о", "об",
-}
-ASK_PLACES = {"ts": 0.0, "list": []}
-ASK_PLACES_TTL = 600.0
-SEARCH_TIMEOUT = settings.search_timeout
-# Глубина пула смыслового поиска. Одна и та же с фильтром по дате и без него:
-# иначе цифры не бьются — сумма «по годам» выходит больше общего числа.
-#
-# Почему не больше: за топ-1000 косинус упирается в дно распределения
-# (0,074 против top1 0,142), и глубже идёт уже шум. С k=5000 «море» без
-# фильтра показывало 4399 фото — враньё.
-# Плата за честность: в узком месяце результатов мало (июль 2019 + «море» = 1).
-# Это не баг, а настоящее пересечение: из тысячи лучших морских кадров только
-# один снят в том июле.
-SEARCH_MAX_K = 1000
-# «Собрать альбом» из выборки: больше в один альбом не кладём
-ID_MAX = 5000
-SEARCH_HEALTH = {"ok": None, "ts": 0.0}
-SEARCH_HEALTH_TTL = 30.0
-SCAN_ON_START = settings.scan_on_start
-# Срок жизни публичной ссылки на фото (дни). 0 = бессрочно.
-SHARE_TTL_DAYS = settings.share_ttl_days
-RESCAN_SECONDS = settings.rescan_seconds
-# Кука сессии: на LAN по http без Secure, иначе браузер её не отдаст.
-COOKIE_SECURE = settings.cookie_secure
-
-# Грубая защита от перебора: 8 промахов с одного IP — пауза на 60 с.
-LOGIN_FAILS = {}
-LOGIN_LOCK = threading.Lock()
-LOGIN_MAX_FAILS = 8
-LOGIN_WINDOW = 60.0
-
-# Адреса обратных прокси, которым можно верить в заголовках X-Real-IP /
-# X-Forwarded-For. За прокси иначе все клиенты выглядят как один IP и лимит
-# попыток входа становится общим на весь интернет.
-TRUSTED_PROXIES = settings.trusted_proxies
-
-# Рендер миниатюр ограничен 3 одновременно: иначе сетка из 120 плиток даёт
-# 120 потоков, и каждый держит распакованный кадр (3456×4608 RGB ≈ 47 МБ).
-RENDER_SEM = threading.BoundedSemaphore(3)
-# Обложки видео — отдельная очередь в два слота: ffmpeg при разборе 4K-кадра
-# ест сотни мегабайт, а на NAS всего 2 ГБ на контейнер. Фото рендерятся
-# отдельным семафором и обложки им не мешают.
-POSTER_SEM = threading.BoundedSemaphore(2)
-
-IMG_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif",
-            ".tif", ".tiff", ".avif", ".jfif"}
-# Видео лежит в той же таблице, что и фото: сетка, годы, папки и ссылки
-# работают одинаково, различает их только поле kind.
-VID_EXTS = {".mp4", ".m4v", ".mov", ".3gp", ".3gpp", ".avi", ".mkv",
-            ".webm", ".mts", ".m2ts", ".mpg", ".mpeg", ".wmv", ".flv",
-            ".ogv", ".ts"}
-MEDIA_EXTS = IMG_EXTS | VID_EXTS
-
-# Content-Type по расширению: и для отдачи файла, и для скачивания по ссылке.
-CTYPES = {
-    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
-    ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp",
-    ".heic": "image/heic", ".heif": "image/heif", ".avif": "image/avif",
-    ".tif": "image/tiff", ".tiff": "image/tiff", ".jfif": "image/jpeg",
-    ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
-    ".3gp": "video/3gpp", ".3gpp": "video/3gpp", ".webm": "video/webm",
-    ".mkv": "video/x-matroska", ".avi": "video/x-msvideo",
-    ".mts": "video/mp2t", ".m2ts": "video/mp2t", ".ts": "video/mp2t",
-    ".mpg": "video/mpeg", ".mpeg": "video/mpeg", ".wmv": "video/x-ms-wmv",
-    ".flv": "video/x-flv", ".ogv": "video/ogg",
-}
-SKIP_DIRS = {"@DockerData", "@apps", "@cache", "@system", "@thumbnail", "@videoframe",
-             "@TerraSyncTrash", "@desktop", "@zlog", "lost+found", "@RecycleBox"}
-SKIP_FILE_PREFIXES = (".trashed-", ".@__thumb", "@eaDir", "._")
-SKIP_FILE_NAMES = {"Thumbs.db", "desktop.ini"}
-# Assets live in <repo>/web (formerly static/). The path is resolved from the
-# package location so the container layout (/app/src/gallery + /app/web) works
-# without extra configuration; STATIC_DIR overrides it when needed.
-STATIC_DIR = settings.static_dir
-
-SCAN = {
-    "running": False, "seen": 0, "added": 0, "updated": 0, "removed": 0,
-    "errors": 0, "started": None, "finished": None, "current": "", "last_error": "",
-    # Сколько файлов ожидаем найти: от этого считается процент у кнопки.
-    "expect": 0,
-}
-SCAN_LOCK = threading.Lock()
-FOLDER_CACHE = {"ts": 0.0, "data": {}}
-# Список альбомов (папки + обложки) считается редко меняющимся: кэш на минуту,
-# сбрасывается вместе с папками, как только меняется состав фото.
-ALBUMS_CACHE = {"ts": 0.0, "data": {}}
-
-
-def drop_caches():
-    """Данные фото изменились — забыть и папки, и альбомы."""
-    FOLDER_CACHE["ts"] = 0.0
-    FOLDER_CACHE["data"].clear()
-    ALBUMS_CACHE["ts"] = 0.0
-    ALBUMS_CACHE["data"].clear()
-
-
-# ---------------------------------------------------------------- database ---
-def db():
-    conn = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    conn.create_function("fold", 1, fold, deterministic=True)
-    return conn
-
-
-def init_db():
-    parent = os.path.dirname(DB_PATH)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    with db() as conn:
-        uploads.ensure_schema(conn)
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS photos (
-                   id INTEGER PRIMARY KEY AUTOINCREMENT,
-                   path TEXT NOT NULL UNIQUE,
-                   root TEXT NOT NULL,
-                   rel TEXT NOT NULL,
-                   name TEXT NOT NULL,
-                   ext TEXT NOT NULL,
-                   size INTEGER NOT NULL,
-                   mtime REAL NOT NULL,
-                   taken REAL,
-                   w INTEGER,
-                   h INTEGER,
-                   err TEXT,
-                   name_fold TEXT
-               )"""
-        )
-        # Готовая свёрнутая форма имени: fold() — питоновская функция, и любой
-        # запрос с fold(name) заставляет SQLite прогонять её по всем строкам
-        # (24 806 → 250–500 мс). Колонка считается один раз при вставке.
-        cols = [r[1] for r in conn.execute("PRAGMA table_info(photos)")]
-        if "name_fold" not in cols:
-            conn.execute("ALTER TABLE photos ADD COLUMN name_fold TEXT")
-            cols.append("name_fold")
-        # kind: 'photo' или 'video'. dur — длительность видео в секундах.
-        # Колонки добавляются миграцией: база уже живёт с 25 тысячами строк.
-        if "kind" not in cols:
-            conn.execute("ALTER TABLE photos ADD COLUMN kind TEXT NOT NULL"
-                         " DEFAULT 'photo'")
-            cols.append("kind")
-        if "dur" not in cols:
-            conn.execute("ALTER TABLE photos ADD COLUMN dur REAL")
-            cols.append("dur")
-        # hidden: файл скрыт от всех, кроме админа. Сам файл остаётся на месте —
-        # это не корзина: снять галочку можно в любой момент, и ничего не пропадёт.
-        if "hidden" not in cols:
-            conn.execute("ALTER TABLE photos ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
-            cols.append("hidden")
-        # taken_fixed: дату правил человек (админка). Скан такую строку не перезаписывает:
-        # EXIF в файле остаётся прежним, а показанная дата — та, что поставили руками.
-        if "taken_fixed" not in cols:
-            conn.execute("ALTER TABLE photos ADD COLUMN taken_fixed INTEGER NOT NULL DEFAULT 0")
-            cols.append("taken_fixed")
-        # Место съёмки: координаты из EXIF и ближайший город из справочника
-        # (data/cities_ru.tsv). place_fold — свёрнутое имя города, по нему ищет
-        # строка поиска; lat/lon отдаём клиенту, он показывает их в просмотре.
-        if "lat" not in cols:
-            conn.execute("ALTER TABLE photos ADD COLUMN lat REAL")
-            cols.append("lat")
-        if "lon" not in cols:
-            conn.execute("ALTER TABLE photos ADD COLUMN lon REAL")
-            cols.append("lon")
-        if "place" not in cols:
-            conn.execute("ALTER TABLE photos ADD COLUMN place TEXT")
-            cols.append("place")
-        if "place_fold" not in cols:
-            conn.execute("ALTER TABLE photos ADD COLUMN place_fold TEXT")
-            cols.append("place_fold")
-        # geo_tried: файл уже смотрели на предмет координат. Нужен, чтобы
-        # досчёт после обновления не перечитывал 28 тысяч файлов при каждом
-        # старте — у большинства снимков GPS нет вовсе.
-        if "geo_tried" not in cols:
-            conn.execute("ALTER TABLE photos ADD COLUMN geo_tried INTEGER NOT NULL DEFAULT 0")
-            cols.append("geo_tried")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_hidden ON photos(hidden)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_kind ON photos(kind)")
-        # Кэш перекодированных копий: path → состояние (done/fail/skip/gone).
-        # Отдельная таблица, потому что к сканированию она отношения не имеет.
-        conn.execute("CREATE TABLE IF NOT EXISTS proxy ("
-                     " path TEXT PRIMARY KEY, state TEXT NOT NULL,"
-                     " ts REAL NOT NULL, codec TEXT)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_name_fold"
-                     " ON photos(name_fold)")
-        if conn.execute("SELECT COUNT(*) FROM photos WHERE name_fold IS NULL"
-                        ).fetchone()[0]:
-            conn.executemany(
-                "UPDATE photos SET name_fold = ? WHERE id = ?",
-                [(fold(r[1]), r[0]) for r in conn.execute(
-                    "SELECT id, name FROM photos WHERE name_fold IS NULL")])
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_taken ON photos(taken)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_mtime ON photos(mtime)")
-        # Галерея всегда листает по COALESCE(taken, mtime) DESC. Без индекса
-        # на выражении SQLite сортирует все 24 806 строк на каждый лист:
-        # 40 мс на первом, 103 мс на шестом тысяче. С индексом — 1 и 12 мс.
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_sort"
-                     " ON photos(COALESCE(taken, mtime) DESC)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_root ON photos(root)")
-        # Публичные ссылки на отдельные фото: живут вне сессии, отдаются без входа.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS shares (
-                   token TEXT PRIMARY KEY,
-                   path TEXT NOT NULL,
-                   name TEXT NOT NULL,
-                   created REAL NOT NULL,
-                   expires REAL NOT NULL,
-                   created_by INTEGER,
-                   views INTEGER NOT NULL DEFAULT 0
-               )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_shares_path ON shares(path)")
-        # Глобальные настройки (одна строка на ключ). Правит только админ.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS settings (
-                   key TEXT PRIMARY KEY,
-                   value TEXT NOT NULL
-               )"""
-        )
-        # Оценки «это документ/скан/схема». Считаются офлайн (на хосте),
-        # сюда только импортируются: в контейнере нет ни numpy, ни torch.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS doc_flags (
-                   photo_id INTEGER PRIMARY KEY,
-                   score REAL NOT NULL
-               )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_flags_score ON doc_flags(score)")
-        # Оценки обученного фильтра мусора. ОТДЕЛЬНАЯ таблица от doc_flags:
-        # doc_flags — ручная офлайн-модель документов, trash_flags — центроид
-        # на ручных отметках админа. Шкалы разные, смешивать нельзя.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS trash_flags (
-                   photo_id INTEGER PRIMARY KEY,
-                   score REAL NOT NULL
-               )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_trash_flags_score"
-                     " ON trash_flags(score)")
-        # Ручные отметки администратора: «это мусор» / «это не мусор».
-        # label 1 = мусор, 0 = явно не мусор (защита от ложных срабатываний).
-        # По этим отметкам на хосте обучается классификатор, результат едет
-        # обратно в doc_flags. Здесь только хранилище, никаких вычислений.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS doc_label (
-                   photo_id INTEGER PRIMARY KEY,
-                   label INTEGER NOT NULL,
-                   created REAL NOT NULL
-               )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_label_label ON doc_label(label)")
-        # Избранное: личные закладки. Ключ (пользователь, файл) — у каждого свой
-        # список, поэтому user_id обязателен: «сердечко» Вовы не должно всплывать
-        # у Ксюши. Отдельная таблица, а не колонка в photos: фото пересканируются
-        # и строки перезаписываются, закладки при этом должны выжить.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS favorites (
-                   user_id INTEGER NOT NULL,
-                   photo_id INTEGER NOT NULL,
-                   ts REAL NOT NULL,
-                   PRIMARY KEY (user_id, photo_id)
-               )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_favorites_user ON favorites(user_id, ts DESC)")
-        # Заметки к фото и видео: общие на всю семью, с автором. Отдельная
-        # таблица, а не колонка в photos: строки фото перезаписывает скан,
-        # а заметки должны выжить. Видны всем, кому видно само фото.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS photo_notes (
-                   id INTEGER PRIMARY KEY AUTOINCREMENT,
-                   photo_id INTEGER NOT NULL,
-                   user_id INTEGER NOT NULL,
-                   text TEXT NOT NULL,
-                   created REAL NOT NULL,
-                   updated REAL
-               )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_photo_notes_photo"
-                     " ON photo_notes(photo_id, created)")
-        # Нормализованный текст заметки: по нему идёт поиск, иначе «Ёлка»
-        # не находится запросом «елка», а «ПОЕЗДКА» — запросом «поездка».
-        cols = [r[1] for r in conn.execute("PRAGMA table_info(photo_notes)")]
-        if "text_fold" not in cols:
-            conn.execute("ALTER TABLE photo_notes"
-                         " ADD COLUMN text_fold TEXT NOT NULL DEFAULT ''")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_photo_notes_fold"
-                     " ON photo_notes(text_fold)")
-        # Бэкфилл: заметки, написанные до появления колонки, иначе поиск их
-        # не увидит. Один раз, по пустому text_fold.
-        if conn.execute("SELECT COUNT(*) FROM photo_notes WHERE text_fold = ''"
-                        ).fetchone()[0]:
-            conn.executemany(
-                "UPDATE photo_notes SET text_fold = ? WHERE id = ?",
-                [(fold2(r[1]), r[0]) for r in conn.execute(
-                    "SELECT id, text FROM photo_notes WHERE text_fold = ''")])
-        # Виртуальные альбомы: не папки на диске, а списки фото в базе.
-        # owner_id IS NULL — общий альбом (создаёт только админ), иначе личный.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS albums (
-                   id INTEGER PRIMARY KEY AUTOINCREMENT,
-                   title TEXT NOT NULL,
-                   owner_id INTEGER,
-                   created_ts REAL NOT NULL
-               )"""
-        )
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS album_photos (
-                   album_id INTEGER NOT NULL,
-                   photo_id INTEGER NOT NULL,
-                   ts REAL NOT NULL,
-                   PRIMARY KEY (album_id, photo_id)
-               )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_album_photos_photo ON album_photos(photo_id)")
-        # visible_all: владелец сам открыл альбом всем. По умолчанию закрыт —
-        # альбомы личные, пока человек не решил иначе.
-        acols = [r[1] for r in conn.execute("PRAGMA table_info(albums)")]
-        if "visible_all" not in acols:
-            conn.execute("ALTER TABLE albums ADD COLUMN visible_all INTEGER NOT NULL DEFAULT 0")
-        # Альбом, который человек спрятал у себя: чужой альбом открыли всем или
-        # выдали доступ, а видеть его в своей полке он не хочет. Скрытие личное:
-        # на других не влияет, вернуть можно в настройках → «Просмотр» (30.12).
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS album_hidden (
-                   user_id INTEGER NOT NULL,
-                   album_id INTEGER NOT NULL,
-                   ts REAL NOT NULL,
-                   PRIMARY KEY (user_id, album_id)
-               )"""
-        )
-        # Кому выдан доступ к альбому (админ раздаёт вручную).
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS album_access (
-                   album_id INTEGER NOT NULL,
-                   user_id INTEGER NOT NULL,
-                   ts REAL NOT NULL,
-                   PRIMARY KEY (album_id, user_id)
-               )"""
-        )
-        # Гостевые ссылки на альбом: /g/<токен> без входа. Пароль (если задан)
-        # лежит хешем, expires = NULL — бессрочно, can_upload — можно ли досылать.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS album_links (
-                   token TEXT PRIMARY KEY,
-                   album_id INTEGER NOT NULL,
-                   created REAL NOT NULL,
-                   expires REAL,
-                   password TEXT,
-                   can_upload INTEGER NOT NULL DEFAULT 1,
-                   created_by INTEGER,
-                   views INTEGER NOT NULL DEFAULT 0,
-                   uploads INTEGER NOT NULL DEFAULT 0
-               )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_album_links_album"
-                     " ON album_links(album_id)")
-        # События: «собрать альбом из этого дня?» Событие считается на лету
-        # из дат, мест и пауз; в базе живут только два следа — какие события
-        # человек отклонил («Не надо») и какой альбом из какого события вырос.
-        # Ключ события: ev:<начало в секундах>:<город>. Он не зависит от
-        # порядка обхода, поэтому отклонение переживает пересчёт.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS event_skip (
-                   key TEXT PRIMARY KEY,
-                   created REAL NOT NULL
-               )"""
-        )
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS album_events (
-                   album_id INTEGER PRIMARY KEY,
-                   key TEXT NOT NULL,
-                   start_ts REAL NOT NULL,
-                   end_ts REAL NOT NULL,
-                   place TEXT,
-                   created REAL NOT NULL
-               )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_album_events_key"
-                     " ON album_events(key)")
-        # Кластеры лиц. Считаются офлайн на хосте (InsightFace + greedy centroid),
-        # сюда импортируются. Имя кластера задаёт админ, оно же — метка человека.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS face_cluster (
-                   id INTEGER PRIMARY KEY,
-                   size INTEGER NOT NULL,
-                   photo_id INTEGER NOT NULL,
-                   x1 REAL, y1 REAL, x2 REAL, y2 REAL,
-                   name TEXT
-               )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_face_cluster_size ON face_cluster(size DESC)")
-        # Дата рождения человека: по ней ищется «день рождения мамы».
-        # Храним ISO-дату; год может отсутствовать — тогда «--05-14».
-        cols_fc = {r[1] for r in conn.execute("PRAGMA table_info(face_cluster)")}
-        if "birth" not in cols_fc:
-            conn.execute("ALTER TABLE face_cluster ADD COLUMN birth TEXT")
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS face_member (
-                   face_id INTEGER PRIMARY KEY,
-                   cluster_id INTEGER NOT NULL,
-                   photo_id INTEGER NOT NULL
-               )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_face_member_cl ON face_member(cluster_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_face_member_photo ON face_member(photo_id)")
-        # Псевдонимы: у одного человека может быть несколько имён («Вова»,
-        # «Владимир», «Вовка»). Храним каждое отдельно, чтобы поиск не склеивал
-        # соседние слова из строки «Вова, Владимир».
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS face_alias (
-                   cluster_id INTEGER NOT NULL,
-                   alias TEXT NOT NULL,
-                   alias_fold TEXT NOT NULL,
-                   PRIMARY KEY (cluster_id, alias_fold)
-               )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_face_alias_fold ON face_alias(alias_fold)")
-        # Формы имён: падежи и «домашние» варианты. Нужны, чтобы «Вовы»
-        # находило Вову точно, без нечёткого угадывания.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS name_form (
-                   form_fold TEXT NOT NULL,
-                   cluster_id INTEGER NOT NULL,
-                   alias_fold TEXT NOT NULL,
-                   PRIMARY KEY (form_fold, cluster_id)
-               )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_name_form_fold ON name_form(form_fold)")
-        # Родня на пользователя: «мама» у Вовы — Галя, у Ксюши — Баба Ната.
-        # Ключ — тройка (пользователь, термин, человек): одно и то же слово
-        # бывает у двух людей сразу — два брата, две бабушки. С прежним ключом
-        # (пользователь, термин) второй молча затирал первого, и в редакторе
-        # это выглядело как «ввожу роль, а она исчезает».
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS user_kin (
-                   user_id INTEGER NOT NULL,
-                   term TEXT NOT NULL,
-                   term_fold TEXT NOT NULL,
-                   cluster_id INTEGER NOT NULL,
-                   PRIMARY KEY (user_id, term_fold, cluster_id)
-               )"""
-        )
-        # Старая база: ключ без cluster_id. Перекладываем и меняем схему.
-        pk_cols = [r[1] for r in conn.execute("PRAGMA table_info(user_kin)")
-                   if r[5]]
-        if "cluster_id" not in pk_cols:
-            conn.execute("ALTER TABLE user_kin RENAME TO user_kin_old")
-            conn.execute(
-                """CREATE TABLE user_kin (
-                       user_id INTEGER NOT NULL,
-                       term TEXT NOT NULL,
-                       term_fold TEXT NOT NULL,
-                       cluster_id INTEGER NOT NULL,
-                       PRIMARY KEY (user_id, term_fold, cluster_id)
-                   )"""
-            )
-            conn.execute(
-                "INSERT OR IGNORE INTO user_kin(user_id, term, term_fold, cluster_id)"
-                " SELECT user_id, term, term_fold, cluster_id FROM user_kin_old"
-            )
-            conn.execute("DROP TABLE user_kin_old")
-        # Разовое заполнение для имён, заданных до появления псевдонимов.
-        have = conn.execute("SELECT COUNT(*) FROM face_alias").fetchone()[0]
-        if not have:
-            for cid, name in conn.execute(
-                    "SELECT id, name FROM face_cluster "
-                    "WHERE name IS NOT NULL AND name <> ''").fetchall():
-                conn.execute(
-                    "INSERT OR IGNORE INTO face_alias VALUES (?, ?, ?)",
-                    (cid, name, fold(name)))
-        # Формы пересобираем при каждом старте: их десятки на кластер, зато
-        # таблица не разъезжается с правилами после правки кода (было:
-        # «тёщой» вместо «тёщей» до повторного сохранения имени).
-        for (cid,) in conn.execute(
-                "SELECT DISTINCT cluster_id FROM face_alias").fetchall():
-            rebuild_name_forms(conn, cid)
-        conn.commit()
-    with db() as conn:
-        auth.init_auth(conn)
-
-
-# ------------------------------------------------------------ permissions ---
-DEFAULT_SEARCH_DELAY_MS = 1200
-SEARCH_DELAY_MIN = 300
-SEARCH_DELAY_MAX = 5000
-
-# Пункты воронки. "" (всё) в настройке зовётся "all": пустую строку в CSV не запишешь.
-# "all" в списке = включено всé и поштучно менять нельзя (остальные галочки серые).
-FUNNEL_CODES = ("all", "photo", "video", "fav", "notes", "hidden")
-
-
-def get_setting(conn, key, default=None):
-    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
-    return row[0] if row else default
-
-
-def set_setting(conn, key, value):
-    conn.execute(
-        "INSERT INTO settings(key, value) VALUES(?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (key, str(value)))
-    conn.commit()
-
-
-def funnel_kinds(conn):
-    """Какие пункты воронки (Всё / Фото / Видео / Избранное) видят обычные
-    пользователи. Админ видит все всегда и отмечает галочками в самой воронке.
-    Код "all" в списке = включено всё (это и значение по умолчанию): клиенты
-    трактуют его как «все пункты разрешены». Пустое или битое значение =
-    тоже всё включено: настройка никого не должна оставлять без единого фильтра.
-    """
-    try:
-        raw = str(get_setting(conn, "funnel_kinds", "") or "").strip()
-    except Exception:
-        raw = ""
-    if not raw:
-        return ["all"]
-    out = []
-    for part in raw.split(","):
-        code = part.strip()
-        if code in FUNNEL_CODES and code not in out:
-            out.append(code)
-    return out or ["all"]
-
-
-def search_delay_ms(conn):
-    """Задержка авто-поиска после последней буквы, мс. Общая для всех."""
-    try:
-        val = int(get_setting(conn, "search_delay_ms", DEFAULT_SEARCH_DELAY_MS))
-    except (TypeError, ValueError):
-        return DEFAULT_SEARCH_DELAY_MS
-    return max(SEARCH_DELAY_MIN, min(SEARCH_DELAY_MAX, val))
-
-
-DOC_THRESHOLD = 0.90
-DOC_THRESHOLD_MIN = -1.0
-DOC_THRESHOLD_MAX = 1.0
-DOC_THRESHOLD_DEFAULT = 0.85
-TRASH_FLAG = {"val": None, "ts": 0.0}
-DOCS_FLAG = {"on": None, "ts": 0.0}
-# «Прятать похожий мусор» — отдельный флаг, чтобы переключатель документов
-# не прятал всё подряд (см. junk_hidden()).
-JUNK_FLAG = {"on": None, "ts": 0.0}
-
-
-def doc_threshold():
-    """Порог скрытия мусора для обученного фильтра (trash_flags).
-
-    Хранится в settings: шкала после обучения другая (0 — типичное фото,
-    1 — типичный мусор), поэтому порог обязан быть настраиваемым.
-    """
-    now = time.time()
-    if TRASH_FLAG["val"] is not None and now - TRASH_FLAG["ts"] < 30:
-        return TRASH_FLAG["val"]
-    try:
-        with db() as conn:
-            raw = get_setting(conn, "doc_threshold", DOC_THRESHOLD_DEFAULT)
-        val = float(raw)
-    except (TypeError, ValueError, sqlite3.Error):
-        val = DOC_THRESHOLD_DEFAULT
-    val = max(DOC_THRESHOLD_MIN, min(DOC_THRESHOLD_MAX, val))
-    TRASH_FLAG["val"] = val
-    TRASH_FLAG["ts"] = now
-    return val
-
-
-DOCS_THR = {"val": None, "ts": 0.0}
-
-
-def docs_threshold():
-    """Порог распознавания документов (модель doc_flags), из настроек.
-
-    Раньше это была константа DOC_THRESHOLD, а настройка doc_threshold
-    управляла только мусором. Пороги — разные вещи: документы и «мусор»
-    (обученный на метках админа фильтр) настраиваются отдельно, поэтому
-    у документов теперь своя настройка docs_threshold.
-    """
-    now = time.time()
-    if DOCS_THR["val"] is not None and now - DOCS_THR["ts"] < 30:
-        return DOCS_THR["val"]
-    try:
-        with db() as conn:
-            raw = get_setting(conn, "docs_threshold", DOC_THRESHOLD)
-        val = float(raw)
-    except (TypeError, ValueError, sqlite3.Error):
-        val = DOC_THRESHOLD
-    val = max(DOC_THRESHOLD_MIN, min(DOC_THRESHOLD_MAX, val))
-    DOCS_THR["val"] = val
-    DOCS_THR["ts"] = now
-    return val
-
-
-def junk_hidden():
-    """Прятать ли «похожий мусор» (модель trash_flags).
-
-    Отдельный флаг, а не тот же самый, что у документов: раньше один
-    переключатель прятал и сканы бумаг, и просто мусор, хотя это разные вещи.
-    По умолчанию включён — так было до разделения, поведение не меняется.
-    """
-    now = time.time()
-    if JUNK_FLAG["on"] is not None and now - JUNK_FLAG["ts"] < 30:
-        return JUNK_FLAG["on"]
-    try:
-        with db() as conn:
-            raw = str(get_setting(conn, "hide_junk", "1")).strip().lower()
-        on = raw in ("1", "true", "yes", "on")
-    except sqlite3.Error:
-        on = True
-    JUNK_FLAG["on"] = on
-    JUNK_FLAG["ts"] = now
-    return on
-
-
-def docs_hidden():
-    """Включена ли настройка «скрывать документы» (кэш 30 с, чтобы не лезть в БД)."""
-    now = time.time()
-    if DOCS_FLAG["on"] is not None and now - DOCS_FLAG["ts"] < 30:
-        return DOCS_FLAG["on"]
-    try:
-        with db() as conn:
-            raw = str(get_setting(conn, "hide_documents", "0")).strip().lower()
-        on = raw in ("1", "true", "yes", "on")
-    except sqlite3.Error:
-        on = False
-    DOCS_FLAG["on"] = on
-    DOCS_FLAG["ts"] = now
-    return on
-
-
-def hide_cond(prefix="id"):
-    """SQL-условие «фото сейчас скрыто» + параметры.
-
-    Ручная отметка админа сильнее автоматической оценки:
-      label 1 — скрыто всегда, даже если настройка выключена;
-      label 0 — не скрыто никогда, даже если оценка выше порога.
-    """
-    parts = ["%s IN (SELECT photo_id FROM doc_label WHERE label = 1)" % prefix]
-    params = []
-    no_keep = "%s NOT IN (SELECT photo_id FROM doc_label WHERE label = 0)" % prefix
-    # Документы и мусор — две разные модели и две разные галочки: «документы»
-    # отвечает только за сканы бумаг, за мусор — свой переключатель.
-    if docs_hidden():
-        parts.append(
-            "(%s IN (SELECT photo_id FROM doc_flags WHERE score >= ?) AND %s)"
-            % (prefix, no_keep))
-        params.append(docs_threshold())
-    if junk_hidden():
-        parts.append(
-            "(%s IN (SELECT photo_id FROM trash_flags WHERE score >= ?) AND %s)"
-            % (prefix, no_keep))
-        params.append(doc_threshold())
-    return "(" + " OR ".join(parts) + ")", params
-
-
-def doc_sql():
-    """ФИЛЬТР-ИСКЛЮЧЕНИЕ: (clause, params) или (None, []) если скрывать нечего.
-
-    Возвращает готовое «NOT (...)· — все вызывающие добавляют его через AND.
-    """
-    cond, params = hide_cond()
-    if not cond or cond == "()":
-        return None, []
-    return "NOT " + cond, params
-
-
-def access_sql(user):
-    """Права + скрытие документов одним куском: (clause, params) или (None, []).
-
-    None означает «нельзя показать ничего» (нет прав).
-    """
-    clause, params = visible_sql(user)
-    if clause is None:
-        return None, []
-    doc, docparams = doc_sql()
-    if doc:
-        clause = "(" + clause + ") AND " + doc
-        params = list(params) + docparams
-    return clause, params
-
-
-def hidden_photo_path(real):
-    """Скрыт ли файл вручную (колонка hidden) — защита прямых ссылок на /img/."""
-    try:
-        with db() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM photos WHERE path = ? AND hidden = 1 LIMIT 1",
-                (real,)).fetchone()
-        return row is not None
-    except sqlite3.Error:
-        return False
-
-
-def doc_hidden_path(real):
-    """Скрыт ли конкретный файл как документ/мусор (защита прямых ссылок на /img/)."""
-    try:
-        with db() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM photos p JOIN doc_label d ON d.photo_id = p.id"
-                " WHERE p.path = ? AND d.label = 1 LIMIT 1",
-                (real,)).fetchone()
-            if row is not None:
-                return True
-            # Документы и мусор — разные галочки, поэтому и проверяем по частям.
-            checks = []
-            if docs_hidden():
-                checks.append("p.id IN (SELECT photo_id FROM doc_flags WHERE score >= ?)")
-            if junk_hidden():
-                checks.append("p.id IN (SELECT photo_id FROM trash_flags WHERE score >= ?)")
-            if not checks:
-                return False
-            params = [real]
-            if docs_hidden():
-                params.append(docs_threshold())
-            if junk_hidden():
-                params.append(doc_threshold())
-            row = conn.execute(
-                "SELECT 1 FROM photos p where p.path = ? AND p.id NOT IN"
-                " (SELECT photo_id FROM doc_label WHERE label = 0) AND ("
-                + " OR ".join(checks) + ")"
-                " LIMIT 1", params).fetchone()
-        return row is not None
-    except sqlite3.Error:
-        return False
-
-
-def scan_pct():
-    """Прогресс полного скана в процентах — для подписи у кнопки.
-
-    Скан идёт фоном и может занять минуты, поэтому клиенты не держат запрос,
-    а опрашивают состояние: плашка «Сохранение…» тут была бы враньём.
-    """
-    if SCAN["running"]:
-        exp = int(SCAN.get("expect") or 0)
-        if exp <= 0:
-            return 0
-        return max(1, min(99, int(SCAN["seen"] * 100 / exp)))
-    return 100 if SCAN.get("finished") else 0
-
-
-def can_hide(user):
-    """Может ли человек скрывать фото от всех.
-
-    Админ — всегда. Обычному пользователю это право выдаётся галочкой в его
-    карточке: полных админских прав при этом не появляется, только глазик
-    в просмотре.
-    """
-    if not user:
-        return False
-    return bool(user.get("is_admin") or user.get("can_hide"))
-
-
-def can_delete(user):
-    """Может ли человек удалять фото (файл уезжает в корзину на сервере)."""
-    if not user:
-        return False
-    return bool(user.get("is_admin") or user.get("can_delete"))
-
-
-def personal_dir(user):
-    """Личный каталог человека на диске.
-
-    Загрузчик кладёт файлы в `<корень>/<логин>/phone`, значит личный каталог —
-    это `<корень>/<логин>`: он создаётся вместе с учёткой, и в нём человек
-    распоряжается своими файлами сам. Логика пути повторяет `uploads._base_dir`,
-    чтобы «своё» в правах и «своё» в загрузке не разъезжались.
-    """
-    if not user:
-        return ""
-    try:
-        base = uploads._base_dir(user) or ""
-    except Exception:
-        return ""
-    if not base:
-        return ""
-    return os.path.dirname(base.rstrip("/")) or ""
-
-
-def in_personal(path, user):
-    """Лежит ли файл в личном каталоге этого человека."""
-    d = personal_dir(user)
-    if not d or not path:
-        return False
-    # Сравниваем нормализованные строки: realpath на каждый кадр — лишние
-    # syscall'ы в ленте, а пути в базе и так абсолютные и без «..».
-    d = os.path.normpath(d)
-    p = os.path.normpath(path)
-    return p == d or p.startswith(d + "/")
-
-
-def media_rights(user, path):
-    """Что человек может сделать именно с этим файлом: (скрыть, удалить).
-
-    Право даётся галочками в карточке учётки, но в **своём личном каталоге**
-    оно есть всегда: иначе человек не смог бы убрать собственный случайный
-    снимок, а админ бегал бы за ним с галочкой.
-    """
-    if not user:
-        return False, False
-    if user.get("is_admin"):
-        return True, True
-    hide_ok = can_hide(user)
-    del_ok = can_delete(user)
-    if hide_ok and del_ok:
-        return True, True
-    if in_personal(path, user):
-        return True, True
-    return hide_ok, del_ok
-
-
-def media_allowed(user, pid, need):
-    """Разрешено ли скрыть/удалить фото с этим id (проверка по пути файла)."""
-    if not user:
-        return False
-    if user.get("is_admin"):
-        return True
-    with db() as conn:
-        row = conn.execute("SELECT path FROM photos WHERE id = ?",
-                           (int(pid),)).fetchone()
-    if row is None:
-        return False
-    hide_ok, del_ok = media_rights(user, row["path"])
-    return hide_ok if need == "hide" else del_ok
-
-
-def user_roots(user):
-    """Корни, доступные пользователю. Админ видит всё.
-
-    Всегда пересекаем с ROOTS: выданный путь вне корней — невалидный
-    (защита от того, что админ по ошибке выдал /etc).
-    """
-    if user is None:
-        return []
-    if user["is_admin"]:
-        return list(ROOTS)
-    out = []
-    for p in user["roots"]:
-        for root in ROOTS:
-            if p == root or p.startswith(root + "/"):
-                out.append(p)
-                break
-    return out
-
-
-def user_deny(user):
-    """Пути, вычеркнутые из выданного корня (только для этого человека)."""
-    if not user:
-        return []
-    return list(user.get("deny") or [])
-
-
-def denied_path(real, user):
-    """Лежит ли путь внутри вычеркнутой папки."""
-    if not real:
-        return False
-    for d in user_deny(user):
-        rd = os.path.realpath(d)
-        if real == rd or real.startswith(rd + os.sep):
-            return True
-    return False
-
-
-def own_upload_base(user):
-    """Личная папка выгрузок с телефона — то, что человек точно должен видеть.
-
-    Считается там же, где кладёт файлы загрузчик (`uploads._base_dir`), иначе
-    получится «счётчик есть, а внутри пусто».
-    """
-    if not user:
-        return ""
-    try:
-        # The module is imported once at the top of this file; a local
-        # `import uploads` stopped resolving after the move to the `gallery`
-        # package and silently disabled personal-folder rights.
-        return uploads._base_dir(user) or ""
-    except Exception:
-        return ""
-
-
-def folder_roots(user):
-    """Корни для окна папок.
-
-    У «только альбомы» корней нет, но если он включил выгрузку с телефона,
-    у него есть своя папка — иначе кнопка 📁 открывала бы пустой список,
-    хотя файлы на диске лежат.
-    """
-    roots = list(user_roots(user))
-    if user and user.get("albums_only") and not user.get("is_admin") \
-            and user.get("phone_upload"):
-        base = own_upload_base(user)
-        if base:
-            real = os.path.realpath(base)
-            if real not in [os.path.realpath(r) for r in roots]:
-                roots.append(base)
-    return roots
-
-
-def allowed_path(real, user):
-    """Лежит ли resolved-путь внутри доступных пользователю корней."""
-    if not real:
-        return False
-    if user and user.get("albums_only") and not user.get("is_admin"):
-        # Свои выгрузки с телефона доступны всегда: галочку он включил сам,
-        # файлы лежат в его папке, и «только альбомы» их не отменяет.
-        base = own_upload_base(user)
-        if base:
-            rb = os.path.realpath(base)
-            if real == rb or real.startswith(rb + os.sep):
-                return True
-        # прямые ссылки /img/ и /share/ для такого пользователя — только из альбомов
-        return album_path_visible(real, user)
-    # Файл из альбома, который открыт всем или выдан этому человеку: альбом и есть
-    # разрешение, чужие корни тут ни при чём. Без этого альбом в полке виден,
-    # а внутри пусто — ровно то, на что наткнулся Вова 28.12.
-    if user and not user.get("is_admin") and album_path_visible(real, user):
-        return True
-    if user and not user.get("is_admin") and denied_path(real, user):
-        return False
-    for root in user_roots(user):
-        rroot = os.path.realpath(root)
-        if real == rroot or real.startswith(rroot + os.sep):
-            return True
-    return False
-
-
-def valbum_can_view(user, vid, conn):
-    """Можно ли этому человеку смотреть альбом."""
-    if user["is_admin"]:
-        return True
-    row = conn.execute("SELECT owner_id, visible_all FROM albums WHERE id = ?",
-                       (vid,)).fetchone()
-    if row is None:
-        return False
-    if row["owner_id"] is None or row["owner_id"] == user["id"]:
-        return True
-    # Владелец открыл альбом всем — смотреть может любой вошедший.
-    if row["visible_all"]:
-        return True
-    return conn.execute(
-        "SELECT 1 FROM album_access WHERE album_id = ? AND user_id = ?",
-        (vid, user["id"])).fetchone() is not None
-
-
-def valbum_can_edit(user, vid, conn):
-    """Менять состав альбома: владелец или админ. Общий альбом правит только админ."""
-    if user["is_admin"]:
-        return True
-    row = conn.execute("SELECT owner_id FROM albums WHERE id = ?", (vid,)).fetchone()
-    return row is not None and row["owner_id"] == user["id"]
-
-
-def hide_one(pid, on=None):
-    """Скрыть или вернуть один файл. Возвращает (код ответа, тело)."""
-    with db() as conn:
-        row = conn.execute(
-            "SELECT id, hidden FROM photos WHERE id = ?", (pid,)).fetchone()
-        if row is None:
-            return 404, {"error": "not found", "id": pid}
-        want = (not bool(row["hidden"])) if on is None else bool(on)
-        conn.execute("UPDATE photos SET hidden = ? WHERE id = ?",
-                     (1 if want else 0, pid))
-        auto_off = False
-        if not want:
-            # «Вернуть» из скрытых должно возвращать по-настоящему. Файл мог
-            # быть спрятан не руками, а моделью документов/мусора — тогда без
-            # метки «не мусор» он остался бы скрытым, и кнопка бы «не работала».
-            has_auto = conn.execute(
-                "SELECT 1 FROM doc_flags WHERE photo_id = ? AND score >= ?"
-                " UNION ALL SELECT 1 FROM trash_flags WHERE photo_id = ? AND score >= ?"
-                " LIMIT 1", (pid, docs_threshold(), pid, doc_threshold())).fetchone()
-            if has_auto:
-                conn.execute(
-                    "INSERT OR REPLACE INTO doc_label (photo_id, label, created)"
-                    " VALUES (?, 0, ?)", (pid, time.time()))
-                conn.commit()
-                auto_off = True
-        conn.commit()
-    return 200, {"id": pid, "hidden": want, "auto_off": auto_off}
-
-
-def delete_one(pid):
-    """Убрать один файл в корзину и вычистить его записи. (код, тело)."""
-    with db() as conn:
-        row = conn.execute("SELECT id, path, name, size FROM photos WHERE id = ?",
-                           (pid,)).fetchone()
-    if row is None:
-        return 404, {"error": "фотография не найдена", "id": pid}
-    src = row["path"]
-    real = os.path.realpath(src)
-    # Только внутри фото-корней и только обычный файл, не симлинк.
-    if not valid_root_path(real) or os.path.islink(src):
-        return 403, {"error": "файл вне разрешённых корней", "id": pid}
-    moved, missing = None, not os.path.exists(real)
-    if not missing:
-        if not os.path.isfile(real):
-            return 409, {"error": "это не обычный файл", "id": pid}
-        dest_dir = os.path.join(TRASH_DIR, datetime.now().strftime("%Y-%m-%d"))
-        dest = os.path.join(dest_dir, "%d_%s" % (pid, os.path.basename(real)))
-        try:
-            os.makedirs(dest_dir, exist_ok=True)
-            stem, ext = os.path.splitext(dest)
-            n = 1
-            while os.path.exists(dest):
-                dest = "%s-%d%s" % (stem, n, ext)
-                n += 1
-            try:
-                os.replace(src, dest)
-            except OSError as exc:
-                if exc.errno != errno.EXDEV:
-                    raise
-                shutil.copy2(src, dest)
-                os.unlink(src)
-            moved = dest
-        except PermissionError:
-            return 500, {"error": "нет прав на запись: фото-корни смонтированы "
-                                  "только для чтения", "id": pid}
-        except OSError as exc:
-            return 500, {"error": "не удалось удалить файл: %s" % str(exc)[:150],
-                         "id": pid}
-    with db() as conn:
-        conn.execute("DELETE FROM photos WHERE id = ?", (pid,))
-        for table in ("doc_flags", "trash_flags", "doc_label", "album_photos",
-                      "photo_notes"):
-            conn.execute("DELETE FROM %s WHERE photo_id = ?" % table, (pid,))
-    drop_caches()
-    return 200, {"ok": True, "id": pid, "name": row["name"],
-                 "trashed": moved, "missing": missing}
-
-
-def parse_ids(data):
-    """Достать список id из тела запроса. (ids, ошибка) — ровно одно из двух."""
-    if not isinstance(data, dict):
-        return None, "нужен JSON"
-    raw = data.get("ids")
-    if raw is None and data.get("id") is not None:
-        raw = [data.get("id")]
-    if not isinstance(raw, list):
-        return None, "нужен список ids"
-    out = []
-    for v in raw:
-        try:
-            out.append(int(v))
-        except (TypeError, ValueError):
-            continue
-    # Больше 500 за раз не берём: это сотни файлов и минуты работы на NAS.
-    return out[:500], None
-
-
-def valid_root_path(path):
-    """Путь допускается, если это корень или его потомок (и реально существует)."""
-    if not isinstance(path, str) or not path:
-        return False
-    for root in ROOTS:
-        if path == root or path.startswith(root + "/"):
-            return True
-    return False
-
-
-def album_path_visible(real, user):
-    """Виден ли файл «гостю альбомов»: он должен лежать в доступном ему альбоме."""
-    try:
-        with db() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM photos p"
-                " JOIN album_photos ap ON ap.photo_id = p.id"
-                " JOIN albums al ON al.id = ap.album_id"
-                " LEFT JOIN album_access aa ON aa.album_id = al.id AND aa.user_id = ?"
-                " WHERE p.path = ? AND (al.owner_id = ? OR al.visible_all = 1"
-                " OR aa.user_id IS NOT NULL)"
-                " LIMIT 1", (user["id"], real, user["id"])).fetchone()
-        return row is not None
-    except sqlite3.Error:
-        return False
-
-
-def shared_album_ids(user):
-    """Альбомы, которые открыты человеку сверх его корней: всем или лично ему."""
-    if not user or user.get("is_admin"):
-        return []
-    with db() as conn:
-        rows = conn.execute(
-            "SELECT id FROM albums WHERE visible_all = 1"
-            " OR id IN (SELECT album_id FROM album_access WHERE user_id = ?)",
-            (user["id"],)).fetchall()
-    return [r[0] for r in rows]
-
-
-def visible_sql(user):
-    """SQL-фильтр по допустимым корням: (clause, params) или (None, None) если ничего."""
-    if user and user.get("albums_only") and not user.get("is_admin"):
-        # «Гость альбомов»: корней у него нет, вся лента закрыта. Видно только то,
-        # что лежит в его собственных или выданных ему альбомах.
-        clause = ("EXISTS (SELECT 1 FROM album_photos ap"
-                  " JOIN albums al ON al.id = ap.album_id"
-                  " LEFT JOIN album_access aa ON aa.album_id = al.id AND aa.user_id = ?"
-                  " WHERE ap.photo_id = photos.id"
-                  " AND (al.owner_id = ? OR al.visible_all = 1"
-                  " OR aa.user_id IS NOT NULL))")
-        params = [user["id"], user["id"]]
-        # Своя папка выгрузок с телефона — исключение из «только альбомы».
-        base = own_upload_base(user)
-        if base:
-            clause = "(" + clause + " OR path LIKE ? ESCAPE '\\')"
-            params.append(like_prefix(os.path.realpath(base)) + "/%")
-        return clause, params
-    roots = user_roots(user)
-    if not roots:
-        # Корней нет, но альбомы ему всё же открыты — показываем хотя бы их.
-        shared = shared_album_ids(user)
-        if not shared:
-            return None, None
-        marks = ",".join("?" * len(shared))
-        return ("EXISTS (SELECT 1 FROM album_photos ap WHERE ap.photo_id = photos.id"
-                " AND ap.album_id IN (" + marks + "))", list(shared))
-    parts, params = [], []
-    for root in roots:
-        parts.append("path LIKE ? ESCAPE '\\'")
-        params.append(like_prefix(os.path.realpath(root)) + "/%")
-        if root in ROOTS:
-            parts.append("path = ?")
-            params.append(os.path.realpath(root))
-    clause = "(" + " OR ".join(parts) + ")"
-    # Вычеркнутые папки: корень выдан целиком, но эти подпапки — нет.
-    dparts, dparams = [], []
-    for d in user_deny(user):
-        real = os.path.realpath(d)
-        dparts.append("path LIKE ? ESCAPE '\\'")
-        dparams.append(like_prefix(real) + "/%")
-        dparts.append("path = ?")
-        dparams.append(real)
-    if dparts:
-        clause = clause + " AND NOT (" + " OR ".join(dparts) + ")"
-        params = params + dparams
-    # Альбомы, открытые этому человеку сверх его корней: открытые всем и выданные
-    # вручную. Иначе в полке альбом есть, а файлов в нём не видно.
-    shared = shared_album_ids(user)
-    if shared:
-        marks = ",".join("?" * len(shared))
-        clause = ("(" + clause + ") OR EXISTS (SELECT 1 FROM album_photos ap"
-                  " WHERE ap.photo_id = photos.id AND ap.album_id IN (" + marks + "))")
-        params = params + shared
-    return clause, params
-
-
-# ----------------------------------------------------------------- scanner ---
-def walk_images():
-    for root in ROOTS:
-        if not os.path.isdir(root):
-            continue
-        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
-            for fn in filenames:
-                if fn in SKIP_FILE_NAMES or fn.startswith(SKIP_FILE_PREFIXES):
-                    continue
-                if os.path.splitext(fn)[1].lower() in MEDIA_EXTS:
-                    yield os.path.join(dirpath, fn)
-
-
-def is_video(path):
-    return os.path.splitext(path)[1].lower() in VID_EXTS
-
-
-def run_timeout(cmd, timeout):
-    """Запустить процесс и вернуть stdout, но НЕ ждать вечно.
-
-    subprocess.run(timeout=…) не спасает, если ребёнок ушёл в D state на диске:
-    kill() отправляет сигнал, а внутренний wait() висит вместе с ним. Здесь
-    таймаут завершает попытку и бросает процесс: забирать его код будет
-    отдельный демон-поток, а сканирование пойдёт дальше.
-    """
-    try:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
-        return None
-    try:
-        out, _ = p.communicate(timeout=timeout)
-        return out
-    except subprocess.TimeoutExpired:
-        try:
-            p.kill()
-        except OSError:
-            pass
-        threading.Thread(target=p.wait, daemon=True).start()
-        return None
-
-
-def ffprobe_json(path, args):
-    """Запускает ffprobe и разбирает JSON. None, если ffprobe нет или он упал."""
-    cmd = ["ffprobe", "-v", "error", "-print_format", "json"] + args + [path]
-    out = run_timeout(cmd, 20)
-    if out is None:
-        # Отдельное сообщение: такой файл не перепроверяем каждый скан
-        return {"w": None, "h": None, "dur": None, "taken": None,
-                "err": "ffprobe: таймаут"}
-    try:
-        data = json.loads(out.decode("utf-8", "replace") or "{}")
-    except ValueError:
-        data = None
-    if not data:
-        return None
-    return data
-
-
-def probe_video(path):
-    """Ширина/высота/длительность/дата съёмки видео — через ffprobe.
-
-    Дата берётся из тега creation_time (телефоны его пишут). Если тега нет,
-    остаётся mtime — как у фото без EXIF.
-    """
-    data = ffprobe_json(path, ["-select_streams", "v:0", "-show_entries",
-                               "stream=width,height:format=duration:format_tags=creation_time"])
-    # ffprobe_json либо словарь с данными, либо готовый ответ с ошибкой
-    if data and data.get("err"):
-        return data
-    if not data:
-        return {"w": None, "h": None, "dur": None, "taken": None,
-                "err": "ffprobe: файл не читается"}
-    w = h = dur = taken = None
-    for st in data.get("streams") or []:
-        if st.get("width") and st.get("height"):
-            w, h = int(st["width"]), int(st["height"])
-            break
-    fmt = data.get("format") or {}
-    try:
-        dur = float(fmt.get("duration"))
-    except (TypeError, ValueError):
-        dur = None
-    raw = (fmt.get("tags") or {}).get("creation_time")
-    if raw:
-        try:
-            # «2020-04-15T18:02:11.000000Z» — ISO 8601 с Z
-            taken = datetime.strptime(raw[:19], "%Y-%m-%dT%H:%M:%S") \
-                .replace(tzinfo=timezone.utc).timestamp()
-        except (ValueError, TypeError):
-            taken = None
-    # Мусорный тег лучше, чем ничего: встречаются ролики «снятые» в 2036-м
-    # (пустой/сбитый creation_time у конвертеров). Такой файл улетал бы
-    # в начало ленты навсегда, поэтому не верим датам из будущего и из
-    # глубокого прошлого — для них останется mtime, как у фото без EXIF.
-    if taken is not None and not (631152000 <= taken <= time.time() + 86400):
-        taken = None
-    return {"w": w, "h": h, "dur": dur, "taken": taken, "err": None}
-
-
-# ------------------------------------------------------------------ место съёмки
-# Справочник городов (geonames cities15000, имена по-русски) лежит в /data.
-# Обратного геокодера в интернете не спрашиваем: один раз загрузили в память
-# и ищем ближайший город по сетке 1°. Файла нет — фича тихо выключается.
-CITIES_FILE = settings.cities_file
-CITY_MAX_KM = 30.0        # дальше города не называем, только координаты
-CITY_SPRAWL_KM = 60.0      # пригород миллионника: Омск в 41 км от центра — Омск
-CITY_MID_KM = 45.0         # город от 50 тыс. — пригороды чуть шире обычного
-CITY_BIG = 50000          # крупный город перебивает ближний посёлок
-CITY_BIG_BONUS = 8.0      # …если он не дальше чем на столько км
-
-_CITIES = None
-
-
-def _dist_km(lat1, lon1, lat2, lon2):
-    """Расстояние по большому кругу — для «какой город ближе» хватает."""
-    dlat = math.radians(lat2 - lat1)
-    dlon = math.radians(lon2 - lon1)
-    a = (math.sin(dlat / 2) ** 2
-         + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2))
-         * math.sin(dlon / 2) ** 2)
-    return 6371.0 * 2 * math.asin(min(1.0, math.sqrt(a)))
-
-
-def cities():
-    """(список (широта, долгота, имя, население), сетка 1° → индексы)."""
-    global _CITIES
-    if _CITIES is not None:
-        return _CITIES
-    arr, grid = [], {}
-    try:
-        with io.open(CITIES_FILE, encoding="utf-8") as fh:
-            for line in fh:
-                f = line.rstrip("\n").split("\t")
-                if len(f) < 5:
-                    continue
-                try:
-                    la, lo = float(f[1]), float(f[2])
-                    pop = int(f[4] or 0)
-                except ValueError:
-                    continue
-                idx = len(arr)
-                arr.append((la, lo, f[0], pop))
-                grid.setdefault((int(math.floor(la)), int(math.floor(lo))),
-                                []).append(idx)
-        print("cities: %d из %s" % (len(arr), CITIES_FILE), flush=True)
-    except OSError as exc:
-        print("cities: нет справочника (%s)" % exc, flush=True)
-    _CITIES = (arr, grid)
-    return _CITIES
-
-
-def city_radius(pop):
-    """Докуда город ещё «этот город»: у миллионника пригороды далеко."""
-    if pop >= 500000:
-        return CITY_SPRAWL_KM
-    if pop >= CITY_BIG:
-        return CITY_MID_KM
-    return CITY_MAX_KM
-
-
-def nearest_city(lat, lon, max_km=CITY_MAX_KM):
-    """Название ближайшего города или пустая строка, если вокруг пусто."""
-    if lat is None or lon is None:
-        return ""
-    arr, grid = cities()
-    if not arr:
-        return ""
-    key = (int(math.floor(lat)), int(math.floor(lon)))
-    best = None
-    for dy in (-1, 0, 1):
-        for dx in (-1, 0, 1):
-            for idx in grid.get((key[0] + dy, key[1] + dx), ()):
-                la, lo, name, pop = arr[idx]
-                d = _dist_km(lat, lon, la, lo)
-                if d > max_km and d > city_radius(pop):
-                    continue
-                # Крупный город чуть в стороне важнее деревни под ногами:
-                # снимок в пригороде Омска должен называться Омском.
-                score = d - (CITY_BIG_BONUS if pop >= CITY_BIG else 0.0)
-                if best is None or score < best[0]:
-                    best = (score, name)
-    return best[1] if best else ""
-
-
-_CITY_POP = None
-
-
-def city_population(name):
-    """Население города по справочнику; 0 — если это не город (район, село).
-
-    Нужен, чтобы поездку по Питеру и пригородам подписать «Санкт-Петербург»,
-    а не «Адмиралтейский»: обратный геокодер иногда отдаёт район.
-    """
-    global _CITY_POP
-    if _CITY_POP is None:
-        _CITY_POP = {}
-        arr, _grid = cities()
-        for _la, _lo, nm, pop in arr:
-            _CITY_POP.setdefault(fold2(nm), pop)
-    return _CITY_POP.get(fold2(name or ""), 0)
-
-
-def _exif_gps(ex):
-    """GPS из EXIF. Возвращает (широта, долгота) или (None, None).
-
-    Внимание: числа приходят в градусах-минутах-секундах и с буквой полушария
-    отдельно (S/W — минус). Ноль-ноль тоже считаем «нет координат»: так пишут
-    телефоны, у которых геометка включена, но спутники не поймались.
-    """
-    try:
-        raw = ex.get_ifd(0x8825) if hasattr(ex, "get_ifd") else None
-        if not raw:
-            return None, None
-
-        def dms(v):
-            try:
-                d, m, sec = v
-                return float(d) + float(m) / 60.0 + float(sec) / 3600.0
-            except (TypeError, ValueError):
-                return None
-
-        lat, lon = dms(raw.get(2)), dms(raw.get(4))
-        if lat is None or lon is None:
-            return None, None
-        if str(raw.get(1, "N")).upper().startswith("S"):
-            lat = -lat
-        if str(raw.get(3, "E")).upper().startswith("W"):
-            lon = -lon
-        if abs(lat) < 0.01 and abs(lon) < 0.01:
-            return None, None
-        return round(lat, 6), round(lon, 6)
-    except Exception:
-        return None, None
-
-
-def read_meta(path):
-    if is_video(path):
-        return probe_video(path)
-    if not HAVE_PIL:
-        return {}
-    try:
-        with Image.open(path) as im:
-            w, h = im.size
-            taken = None
-            lat = lon = None
-            try:
-                ex = im.getexif()
-                # Только DateTimeOriginal (36867). Тег 306 — «дата файла»,
-                # её переписывают копировальщики и камеры без часов: в старых
-                # папках там ровно 2005:01:01 00:00, и «Новый год · 2005»
-                # собирался из летних снимков. Нет оригинала — дата из mtime,
-                # а её события не берут (см. фильтр ABS(taken - mtime) > 1).
-                raw = ex.get_ifd(0x8769).get(36867) if hasattr(ex, "get_ifd") else None
-                raw = raw or ex.get(36867)
-                if raw:
-                    taken = datetime.strptime(str(raw).strip()[:19],
-                                              "%Y:%m:%d %H:%M:%S").timestamp()
-                lat, lon = _exif_gps(ex)
-            except Exception:
-                pass
-            return {"w": w, "h": h, "taken": taken, "dur": None, "err": None,
-                    "lat": lat, "lon": lon}
-    except Exception as exc:
-        return {"w": None, "h": None, "taken": None, "dur": None,
-                "err": str(exc)[:200], "lat": None, "lon": None}
-
-
-def upsert_photo(conn, path):
-    """Завести/обновить строку `photos` для одного файла.
-
-    Нужно загрузке с телефона: полный скан ради одного нового снимка гонять
-    незачем. Логика ровно как в scan() — если меняешь там, меняй и здесь.
-    """
-    st = os.stat(path)
-    root = next((r for r in ROOTS if path.startswith(r + "/")), "")
-    rel = os.path.relpath(os.path.dirname(path), root) if root else ""
-    meta = read_meta(path)
-    kind = "video" if is_video(path) else "photo"
-    place = nearest_city(meta.get("lat"), meta.get("lon"))
-    conn.execute(
-        """INSERT INTO photos (path, root, rel, name, ext, size, mtime,
-                               taken, w, h, err, name_fold, kind, dur,
-                               lat, lon, place, place_fold, geo_tried)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
-           ON CONFLICT(path) DO UPDATE SET
-               size=excluded.size, mtime=excluded.mtime,
-               taken=CASE WHEN photos.taken_fixed = 1
-                          THEN photos.taken ELSE excluded.taken END,
-               w=excluded.w, h=excluded.h, err=excluded.err,
-               name_fold=excluded.name_fold, kind=excluded.kind,
-               dur=excluded.dur, lat=excluded.lat, lon=excluded.lon,
-               place=excluded.place, place_fold=excluded.place_fold,
-               geo_tried=1""",
-        (path, root, rel, os.path.basename(path),
-         os.path.splitext(path)[1].lower(), st.st_size, st.st_mtime,
-         meta.get("taken"), meta.get("w"), meta.get("h"), meta.get("err"),
-         fold(os.path.basename(path)), kind, meta.get("dur"),
-         meta.get("lat"), meta.get("lon"), place,
-         fold(place) if place else None),
-    )
-    conn.commit()
-    row = conn.execute("SELECT id FROM photos WHERE path = ?", (path,)).fetchone()
-    return int(row["id"]) if row else 0
-
-
-# Модуль загрузки не знает про этот файл — отдаём ему нужные функции.
-uploads.ROOTS = ROOTS
-uploads.TAKEN = lambda p: (read_meta(p) or {}).get("taken")
-uploads.UPSERT = upsert_photo
-
-
-def scan():
-    with SCAN_LOCK:
-        if SCAN["running"]:
-            return False
-        SCAN.update(running=True, seen=0, added=0, updated=0, removed=0, errors=0,
-                    started=time.time(), finished=None, current="", last_error="")
-    try:
-        conn = db()
-        set_setting(conn, "scan_last", "%.0f" % time.time())
-        # Ожидаемый объём — сколько строк уже знаем: новый файл сдвинет счётчик
-        # вперёд, поэтому процент подрезаем в [1, 99], а не ждём ровно 100.
-        try:
-            SCAN["expect"] = conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
-        except sqlite3.Error:
-            SCAN["expect"] = 0
-        existing = {}
-        for row in conn.execute("SELECT path, size, mtime, err FROM photos"):
-            existing[row["path"]] = (row["size"], row["mtime"], row["err"])
-        seen = set()
-        roots = [r for r in ROOTS if os.path.isdir(r)]
-        for path in walk_images():
-            SCAN["seen"] += 1
-            SCAN["current"] = path
-            seen.add(path)
-            try:
-                st = os.stat(path)
-            except OSError:
-                continue
-            prev = existing.get(path)
-            # файлы с прошлой ошибкой перечитываем всегда — вдруг уже читаются,
-            # кроме таймаутов ffprobe: такой файл будет тормозить каждый скан
-            if prev and prev[2] is None and prev[0] == st.st_size \
-                    and abs(prev[1] - st.st_mtime) < 1.0:
-                continue
-            if prev and (prev[2] or "").startswith("ffprobe: таймаут") \
-                    and prev[0] == st.st_size and abs(prev[1] - st.st_mtime) < 1.0:
-                continue
-            root = next((r for r in roots if path.startswith(r + "/")), "")
-            rel = os.path.relpath(os.path.dirname(path), root) if root else ""
-            # Коммитим до чтения метаданных: иначе открытая транзакция висит всё
-            # время ffprobe, а админ в это время получает «database is locked».
-            conn.commit()
-            meta = read_meta(path)
-            if meta.get("err"):
-                SCAN["errors"] += 1
-            kind = "video" if is_video(path) else "photo"
-            place = nearest_city(meta.get("lat"), meta.get("lon"))
-            try:
-                conn.execute(
-                    """INSERT INTO photos (path, root, rel, name, ext, size, mtime,
-                                           taken, w, h, err, name_fold, kind, dur,
-                                           lat, lon, place, place_fold, geo_tried)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
-                       ON CONFLICT(path) DO UPDATE SET
-                           size=excluded.size, mtime=excluded.mtime,
-                           taken=CASE WHEN photos.taken_fixed = 1
-                                      THEN photos.taken ELSE excluded.taken END,
-                           w=excluded.w, h=excluded.h, err=excluded.err,
-                           name_fold=excluded.name_fold, kind=excluded.kind,
-                           dur=excluded.dur, lat=excluded.lat, lon=excluded.lon,
-                           place=excluded.place, place_fold=excluded.place_fold,
-                           geo_tried=1""",
-                    (path, root, rel, os.path.basename(path),
-                     os.path.splitext(path)[1].lower(), st.st_size, st.st_mtime,
-                     meta.get("taken"), meta.get("w"), meta.get("h"), meta.get("err"),
-                     fold(os.path.basename(path)), kind, meta.get("dur"),
-                     meta.get("lat"), meta.get("lon"), place,
-                     fold(place) if place else None),
-                )
-                if prev:
-                    SCAN["updated"] += 1
-                else:
-                    SCAN["added"] += 1
-            except sqlite3.Error as exc:
-                SCAN["last_error"] = str(exc)[:200]
-            if SCAN["seen"] % 200 == 0:
-                conn.commit()
-        conn.commit()
-        stale = [p for p in existing if p not in seen]
-        for i in range(0, len(stale), 500):
-            chunk = stale[i:i + 500]
-            SCAN["removed"] += forget_paths(conn, chunk)
-        conn.commit()
-        conn.close()
-    except Exception as exc:  # pragma: no cover
-        SCAN["last_error"] = str(exc)[:300]
-    finally:
-        with SCAN_LOCK:
-            SCAN.update(running=False, finished=time.time(), current="")
-            drop_caches()
-    return True
-
-
-# Досчёт места съёмки для строк, которые появились до этой фичи. Идёт фоном
-# и не мешает никому: EXIF читается по одному файлу, потом пауза. Статус виден
-# в админке рядом с расписанием скана.
-GEO = {"running": False, "done": 0, "left": 0, "places": 0}
-
-
-def geo_loop():
-    if not os.path.isfile(CITIES_FILE):
-        print("geo: справочника городов нет, место съёмки отключено", flush=True)
-        return
-    with db() as conn:
-        GEO["left"] = conn.execute(
-            "SELECT COUNT(*) FROM photos WHERE geo_tried = 0"
-            " AND kind = 'photo'").fetchone()[0]
-    if not GEO["left"]:
-        return
-    GEO["running"] = True
-    print("geo: досчитываю координаты у %d файлов" % GEO["left"], flush=True)
-    while True:
-        with db() as conn:
-            rows = conn.execute(
-                "SELECT id, path FROM photos WHERE geo_tried = 0"
-                " AND kind = 'photo' LIMIT 40").fetchall()
-        if not rows:
-            break
-        for row in rows:
-            meta = read_meta(row["path"])
-            lat, lon = meta.get("lat"), meta.get("lon")
-            place = nearest_city(lat, lon)
-            with db() as conn:
-                conn.execute(
-                    "UPDATE photos SET lat = ?, lon = ?, place = ?,"
-                    " place_fold = ?, geo_tried = 1 WHERE id = ?",
-                    (lat, lon, place or None, fold(place) if place else None,
-                     row["id"]))
-                conn.commit()
-            GEO["done"] += 1
-            GEO["left"] -= 1
-            if place:
-                GEO["places"] += 1
-        time.sleep(1.0)
-    GEO["running"] = False
-    print("geo: готово, с местом %d файлов" % GEO["places"], flush=True)
-
-
-def forget_paths(conn, paths):
-    """Удалить строки фото по путям и всё, что на них ссылается. Сколько убрали."""
-    ids = []
-    for i in range(0, len(paths), 400):
-        chunk = paths[i:i + 400]
-        q = "SELECT id FROM photos WHERE path IN (%s)" % ",".join("?" * len(chunk))
-        ids.extend(r["id"] for r in conn.execute(q, chunk))
-    return forget_ids(conn, ids)
-
-
-def forget_ids(conn, ids):
-    """Строки photos по id + метки/альбомы/избранное/лица: иначе остаются сироты."""
-    for i in range(0, len(ids), 400):
-        chunk = ids[i:i + 400]
-        marks = ",".join("?" * len(chunk))
-        for table in ("doc_flags", "trash_flags", "doc_label", "album_photos",
-                      "favorites", "face_member", "photo_notes"):
-            try:
-                conn.execute("DELETE FROM %s WHERE photo_id IN (%s)" % (table, marks),
-                             chunk)
-            except Exception:
-                pass  # таблицы может не быть в старой базе
-        conn.execute("DELETE FROM photos WHERE id IN (%s)" % marks, chunk)
-    conn.commit()
-    drop_caches()
-    return len(ids)
-
-
-# Полный скан раз в столько секунд (0 — только по кнопке). Уборка сирот дешевле,
-# но не замечает новых файлов и не обновляет метаданные.
-SCAN_EVERY = settings.scan_every
-
-# Раз в сколько секунд подчищать строки, чьих файлов давно нет.
-PRUNE_EVERY = settings.prune_every
-
-# Расписание полного скана. Живёт в таблице settings, а не в окружении: Вова
-# меняет его из админки и не должен ради этого перезапускать контейнер.
-SCAN_MODES = ("off", "interval", "daily")
-SCAN_EVERY_MIN = 1800        # чаще раза в полчаса NAS не выдержит
-SCAN_EVERY_DEFAULT = SCAN_EVERY or 21600
-SCAN_AT_DEFAULT = "04:00"
-SCAN_TZ_DEFAULT = 360        # Омск, UTC+6
-SCAN_TICK = 30               # как часто проверяем, не пора ли (секунды)
-
-
-def scan_config(conn):
-    """mode: off | interval (каждые every секунд) | daily (раз в сутки в at).
-
-    at и tz нужны вместе: время в админке человек видит в своём поясе, а
-    контейнер живёт в UTC (проверено: TZ не задан), поэтому смещение храним
-    рядом с временем, иначе «04:00» означало бы 10:00 по Омску.
-    """
-    mode = str(get_setting(conn, "scan_mode", "") or "").strip()
-    if mode not in SCAN_MODES:
-        mode = "interval" if SCAN_EVERY > 0 else "off"
-    try:
-        every = int(get_setting(conn, "scan_every", SCAN_EVERY_DEFAULT) or 0)
-    except (TypeError, ValueError):
-        every = SCAN_EVERY_DEFAULT
-    every = max(SCAN_EVERY_MIN, every) if every > 0 else 0
-    at = str(get_setting(conn, "scan_at", SCAN_AT_DEFAULT) or "").strip()
-    if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", at):
-        at = SCAN_AT_DEFAULT
-    try:
-        tz = int(get_setting(conn, "scan_tz", SCAN_TZ_DEFAULT) or 0)
-    except (TypeError, ValueError):
-        tz = SCAN_TZ_DEFAULT
-    tz = max(-720, min(840, tz))
-    try:
-        last = float(get_setting(conn, "scan_last", 0) or 0)
-    except (TypeError, ValueError):
-        last = 0.0
-    return {"mode": mode, "every": every, "at": at, "tz": tz, "last": last}
-
-
-def scan_due(cfg, now=None):
-    """Пора ли запускать полный скан (по расписанию из админки)."""
-    now = time.time() if now is None else now
-    if cfg["mode"] == "interval":
-        return cfg["every"] > 0 and now - cfg["last"] >= cfg["every"]
-    if cfg["mode"] == "daily":
-        hh, mm = (int(x) for x in cfg["at"].split(":"))
-        off = cfg["tz"] * 60
-        # Полночь по часам админа в epoch-секундах: сутки считаем от смещения,
-        # а не от локального времени процесса (в контейнере оно UTC).
-        local_midnight = now + off - ((now + off) % 86400)
-        target = local_midnight - off + hh * 3600 + mm * 60
-        return now >= target and cfg["last"] < target
-    return False
-
-
-# ---------------------------------------------------- очистка корзины по времени
-# Корзина — папка TRASH_DIR (по умолчанию /data/trash), куда админское удаление
-# переносит файлы. Она растёт молча, поэтому чистка тоже по расписанию: интервал
-# или раз в сутки в заданное время. Удаляются только файлы старше N дней.
-TRASH_MODES = ("off", "interval", "daily")
-TRASH_EVERY_MIN = 3600        # чаще раза в час смысла нет
-TRASH_EVERY_DEFAULT = 604800  # раз в неделю
-TRASH_AT_DEFAULT = "05:00"
-TRASH_DAYS_DEFAULT = 30
-TRASH_DAYS_MAX = 3650
-TRASH_ST = {"running": False, "files": 0, "bytes": 0, "finished": 0,
-            "last_error": ""}
-
-
-def trash_config(conn):
-    """Расписание очистки корзины: mode/every/at/tz/days/last."""
-    mode = str(get_setting(conn, "trash_mode", "") or "").strip()
-    if mode not in TRASH_MODES:
-        mode = "off"          # удаление файлов само не включается
-    try:
-        every = int(get_setting(conn, "trash_every", TRASH_EVERY_DEFAULT) or 0)
-    except (TypeError, ValueError):
-        every = TRASH_EVERY_DEFAULT
-    every = max(TRASH_EVERY_MIN, every) if every > 0 else 0
-    at = str(get_setting(conn, "trash_at", TRASH_AT_DEFAULT) or "").strip()
-    if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", at):
-        at = TRASH_AT_DEFAULT
-    try:
-        days = int(get_setting(conn, "trash_days", TRASH_DAYS_DEFAULT) or 0)
-    except (TypeError, ValueError):
-        days = TRASH_DAYS_DEFAULT
-    days = max(1, min(TRASH_DAYS_MAX, days))
-    try:
-        tz = int(get_setting(conn, "trash_tz", SCAN_TZ_DEFAULT) or 0)
-    except (TypeError, ValueError):
-        tz = SCAN_TZ_DEFAULT
-    tz = max(-720, min(840, tz))
-    try:
-        last = float(get_setting(conn, "trash_last", 0) or 0)
-    except (TypeError, ValueError):
-        last = 0.0
-    return {"mode": mode, "every": every, "at": at, "tz": tz,
-            "days": days, "last": last}
-
-
-def purge_trash(days):
-    """Удалить из корзины файлы старше `days` дней. Возвращает (файлов, байт).
-
-    Предохранители: корзина должна существовать и НЕ лежать внутри фото-корней,
-    иначе один неверный PHOTO_TRASH выкосит архив. Симлинки не трогаем.
-    """
-    root = os.path.realpath(TRASH_DIR)
-    if not os.path.isdir(root):
-        return 0, 0
-    for r in ROOTS:
-        rr = os.path.realpath(r)
-        if root == rr or root.startswith(rr + os.sep) or rr.startswith(root + os.sep):
-            print("purge_trash: %s пересекается с корнем %s — не трогаю"
-                  % (root, rr), flush=True)
-            return 0, 0
-    cutoff = time.time() - max(1, int(days)) * 86400
-    files = 0
-    total = 0
-    for dirpath, _dirnames, filenames in os.walk(root):
-        for name in filenames:
-            full = os.path.join(dirpath, name)
-            try:
-                if os.path.islink(full):
-                    continue
-                st = os.stat(full)
-                if st.st_mtime > cutoff:
-                    continue
-                os.unlink(full)
-                files += 1
-                total += st.st_size
-            except OSError as exc:
-                print("purge_trash: %s: %s" % (full, exc), flush=True)
-    # пустые папки дней — за файлами
-    for dirpath, _dirnames, _filenames in os.walk(root, topdown=False):
-        if os.path.realpath(dirpath) == root:
-            continue
-        try:
-            os.rmdir(dirpath)
-        except OSError:
-            pass
-    return files, total
-
-
-def trash_loop():
-    """Тик раз в 30 с: перечитывает настройки, поэтому контейнер не перезапускают."""
-    time.sleep(180)
-    while True:
-        try:
-            with db() as conn:
-                cfg = trash_config(conn)
-            if trash_due(cfg) and not TRASH_ST["running"]:
-                TRASH_ST["running"] = True
-                try:
-                    files, total = purge_trash(cfg["days"])
-                    TRASH_ST.update(files=files, bytes=total,
-                                    finished=time.time(), last_error="")
-                    with db() as conn:
-                        set_setting(conn, "trash_last", "%.0f" % time.time())
-                        set_setting(conn, "trash_last_files", files)
-                        set_setting(conn, "trash_last_bytes", total)
-                    print("trash: очистка корзины — %d файлов, %d байт"
-                          % (files, total), flush=True)
-                except Exception as exc:  # pragma: no cover
-                    TRASH_ST["last_error"] = str(exc)[:200]
-                    print("trash: %s" % exc, flush=True)
-                finally:
-                    TRASH_ST["running"] = False
-        except Exception as exc:  # pragma: no cover
-            print("trash_loop: %s" % exc, flush=True)
-        time.sleep(SCAN_TICK)
-
-
-def trash_due(cfg, now=None):
-    """Пора ли чистить корзину — та же арифметика, что у расписания скана."""
-    now = time.time() if now is None else now
-    if cfg["mode"] == "interval":
-        return cfg["every"] > 0 and now - cfg["last"] >= cfg["every"]
-    if cfg["mode"] == "daily":
-        hh, mm = (int(x) for x in cfg["at"].split(":"))
-        off = cfg["tz"] * 60
-        local_midnight = now + off - ((now + off) % 86400)
-        target = local_midnight - off + hh * 3600 + mm * 60
-        return now >= target and cfg["last"] < target
-    return False
-
-
-def scan_config_public(cfg):
-    """То, что отдаём в админку: без служебного last."""
-    out = {"mode": cfg["mode"], "every": cfg["every"], "at": cfg["at"],
-           "tz": cfg["tz"], "last": cfg["last"],
-           "every_min": SCAN_EVERY_MIN}
-    # досчёт координат: сколько уже посмотрели и сколько осталось
-    out["geo"] = {k: GEO.get(k) for k in ("running", "done", "left", "places")}
-    # очистка корзины: расписание + что было в прошлый раз
-    with db() as conn:
-        tc = trash_config(conn)
-        try:
-            last_files = int(get_setting(conn, "trash_last_files", 0) or 0)
-        except (TypeError, ValueError):
-            last_files = 0
-        try:
-            last_bytes = int(get_setting(conn, "trash_last_bytes", 0) or 0)
-        except (TypeError, ValueError):
-            last_bytes = 0
-    out["trash"] = {"mode": tc["mode"], "every": tc["every"], "at": tc["at"],
-                    "tz": tc["tz"], "days": tc["days"], "last": tc["last"],
-                    "last_files": last_files, "last_bytes": last_bytes,
-                    "every_min": TRASH_EVERY_MIN, "days_max": TRASH_DAYS_MAX,
-                    "state": {k: TRASH_ST.get(k) for k in
-                              ("running", "files", "bytes", "finished",
-                               "last_error")}}
-    out["scan"] = {k: SCAN.get(k) for k in
-                   ("running", "seen", "added", "updated", "removed", "errors",
-                    "started", "finished", "last_error")}
-    return out
-
-
-def prune_missing():
-    """Убрать из базы то, что удалили с телефона или через TerraSync.
-
-    Полный скан это тоже делает, но он тяжёлый и запускается руками: без дешёвой
-    уборки в ленте копятся чёрные плитки — превью отдавать нечего, файла нет.
-    Смотрим только каталоги: их в разы меньше, чем файлов.
-    """
-    try:
-        with db() as conn:
-            # Коруны должны быть на месте: иначе «пропало всё» — это отвалившийся
-            # диск, а не уборка, и удалять строки нельзя.
-            if not all(os.path.isdir(r) for r in ROOTS):
-                return 0
-            counts = {}
-            for row in conn.execute("SELECT path FROM photos"):
-                d = os.path.dirname(row["path"])
-                counts[d] = counts.get(d, 0) + 1
-            if not counts:
-                return 0
-            gone = [d for d in counts if not os.path.isdir(d)]
-            if not gone:
-                return 0
-            victims = sum(counts[d] for d in gone)
-            # Страховка: массовая «пропажа» — почти всегда сбой монтирования.
-            if victims > max(50, sum(counts.values()) // 20):
-                print("prune: пропало %d из %d — похоже на сбой, не трогаю"
-                      % (victims, sum(counts.values())), flush=True)
-                return 0
-            ids = []
-            for d in gone:
-                for row in conn.execute("SELECT id FROM photos WHERE path LIKE ?",
-                                        (d + "/%",)):
-                    ids.append(row["id"])
-            n = forget_ids(conn, ids)
-            print("prune: убрано %d строк без файла" % n, flush=True)
-            return n
-    except Exception as exc:  # pragma: no cover
-        print("prune: ошибка: %s" % exc, flush=True)
-        return 0
-
-
-def prune_loop():
-    while True:
-        time.sleep(PRUNE_EVERY)
-        prune_missing()
-
-
-def scan_async():
-    with SCAN_LOCK:
-        if SCAN["running"]:
-            return False
-    threading.Thread(target=scan, daemon=True).start()
-    return True
-
-
-def scan_loop():
-    if SCAN_ON_START:
-        scan()
-    if RESCAN_SECONDS > 0:
-        while True:
-            time.sleep(RESCAN_SECONDS)
-            scan()
-    else:
-        # Расписание из админки. Первый проход не сразу: NAS после включения
-        # разгоняется, и морда должна открыться раньше, чем мы начнём читать
-        # 29 тысяч файлов.
-        time.sleep(180)
-        while True:
-            try:
-                with db() as conn:
-                    cfg = scan_config(conn)
-                if scan_due(cfg) and not SCAN["running"]:
-                    scan()
-            except Exception as exc:  # pragma: no cover
-                print("scan_loop: %s" % exc, flush=True)
-            time.sleep(SCAN_TICK)
-
-
-# -------------------------------------------------------------- thumbnails ---
-# Нечитаемые файлы: вместо 500 отдаём серую заглушку с кодом 200,
-# иначе браузер пишет в консоль ошибку на каждую битую фотографию.
-_PLACEHOLDER = [None]
-
-
-def placeholder(size):
-    if _PLACEHOLDER[0] is None:
-        try:
-            im = Image.new("RGB", (size, size), (235, 235, 238))
-            buf = io.BytesIO()
-            im.save(buf, "JPEG", quality=70)
-            _PLACEHOLDER[0] = buf.getvalue()
-        except Exception:
-            return None
-    return _PLACEHOLDER[0]
-
-
-def render_crop(path, box, size):
-    """Кроп лица из файла, приведённый к квадрату size×size.
-
-    box — доли 0..1 от ширины/высоты кадра. Берём превью, потому что лицо на
-    маленьком тамбе не разобрать, а оригинал декодировать дорого.
-    """
-    if not HAVE_PIL:
-        return None
-    full = render(path, PREVIEW_SIZE)
-    if full is None:
-        return None
-    try:
-        with Image.open(io.BytesIO(full)) as im:
-            W, H = im.size
-            x1, y1, x2, y2 = box
-            # Чуть расширяем рамку: InsightFace даёт тесный bbox без волос.
-            cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
-            w, h = (x2 - x1) * 1.7, (y2 - y1) * 1.7
-            left = max(0, int((cx - w / 2) * W))
-            top = max(0, int((cy - h / 2) * H))
-            right = min(W, int((cx + w / 2) * W))
-            bottom = min(H, int((cy + h / 2) * H))
-            if right - left < 8 or bottom - top < 8:
-                return None
-            crop = im.crop((left, top, right, bottom)).convert("RGB")
-        crop.thumbnail((size, size), Image.LANCZOS)
-        square = Image.new("RGB", (size, size), (24, 26, 32))
-        square.paste(crop, ((size - crop.width) // 2, (size - crop.height) // 2))
-        buf = io.BytesIO()
-        square.save(buf, "JPEG", quality=86, optimize=True)
-        return buf.getvalue()
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def poster_cache(path, size, st=None):
-    """Путь в дисковом кэше для обложки видео (или None, если файла нет).
-
-    Ключ — путь+mtime+размер: перекодированное видео само получит новую обложку.
-    """
-    if st is None:
-        try:
-            st = os.stat(path)
-        except OSError:
-            return None
-    key = hashlib.sha1(("%s|%d|%d|%d" % (path, size, st.st_mtime_ns,
-                                        st.st_size)).encode()).hexdigest()
-    return os.path.join(CACHE_DIR, str(size), key[:2], key + ".jpg")
-
-
-def render_poster(path, size, st=None):
-    """Кадр-обложка видео через ffmpeg, с тем же дисковым кэшем, что у фото.
-
-    Снимаем кадр на 2-й секунде: на нулевой часто чёрный кадр или логотип.
-
-    Главный трюк — `-skip_frame nokey`: декодируем только ключевые кадры.
-    На NAS (Celeron J3355 без AVX2) это разница 8,8 с против 0,82 с на файл
-    1080p — без него первая прогрузка сетки с видео длилась бы часами.
-
-    Кэш ключуется путём+mtime+размером, так что перекодированное видео
-    само получит новую обложку.
-    """
-    cached = poster_cache(path, size, st)
-    if not cached:
-        return None
-    if os.path.isfile(cached):
-        try:
-            with open(cached, "rb") as fh:
-                return fh.read()
-        except OSError:
-            pass
-    vf = "scale=%d:%d:force_original_aspect_ratio=decrease" % (size, size)
-    tail = ["-frames:v", "1", "-vf", vf, "-threads", "2",
-            "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "-"]
-    # По убыванию скорости: точный кадр на 2-й секунде, первая же точка
-    # (для роликов короче двух секунд), потом обычный точный seek для файлов,
-    # которые не понимают -skip_frame.
-    attempts = [
-        ["-skip_frame", "nokey", "-i", path, "-ss", "2"] + tail,
-        ["-skip_frame", "nokey", "-i", path] + tail,
-        ["-ss", "2", "-i", path] + tail,
-        ["-i", path] + tail,
-    ]
-    with POSTER_SEM:
-        if os.path.isfile(cached):
-            try:
-                with open(cached, "rb") as fh:
-                    return fh.read()
-            except OSError:
-                pass
-        data = None
-        for args in attempts:
-            cmd = ["ffmpeg", "-v", "error", "-nostdin"] + args
-            out = run_timeout(cmd, 60)
-            if out and len(out) > 200:
-                data = out
-                break
-        if data is None:
-            return None
-        try:
-            os.makedirs(os.path.dirname(cached), exist_ok=True)
-            tmp = cached + ".%d.tmp" % os.getpid()
-            with open(tmp, "wb") as fh:
-                fh.write(data)
-            os.replace(tmp, cached)
-        except OSError:
-            pass
-        return data
-
-
-POSTER_WARM = settings.poster_warm
-WARM = {"running": False, "done": 0, "total": 0}
-
-# ------------------------------------------------------------ прокси-копии ---
-# Часть архива снята кодеками, которых в Android нет вообще: старые Canon'ы
-# пишут MJPEG (последовательность JPEG-кадров), DivX/Xvid — это MPEG-4 ASP,
-# есть MJPEG-мыльницы и WMV. Такой файл не откроет ни один плеер на телефоне,
-# сколько ни меняй контейнер. Лечится только перекодированием, поэтому один
-# раз делаем H.264-копию в 720p и кладём в кэш. Приложение об этом не знает:
-# на запрос файла сервер сам отдаёт копию, и ролик просто играет.
-PROXY_DIR = settings.proxy_dir
-PROXY_WARM = settings.proxy_warm
-PROXY = {"running": False, "done": 0, "fail": 0, "skip": 0, "total": 0}
-
-# Кодеки без аппаратного декодера в Android (и без софтового в ExoPlayer).
-PROXY_CODECS = {
-    "mjpeg", "mpeg1video", "mpeg2video", "mpeg4", "msmpeg4", "msmpeg4v2",
-    "msmpeg4v3", "wmv1", "wmv2", "wmv3", "vc1", "flv1", "h263", "h263p",
-    "rv30", "rv40", "theora", "dnxhd", "prores", "cinepak", "indeo3",
-}
-
-
-def proxy_file(path):
-    """Путь кэша перекодированной копии для файла."""
-    key = hashlib.sha1(path.encode("utf-8", "replace")).hexdigest()
-    return os.path.join(PROXY_DIR, key[:2], key + ".mp4")
-
-
-def proxy_ready(path):
-    """Есть ли готовая копия (по ней же решается, что отдавать клиенту)."""
-    return os.path.isfile(proxy_file(path))
-
-
-def needs_proxy(codec, pix):
-    """Нужна ли перекодировка: кодек или формат пикселей вне аппаратных."""
-    codec = (codec or "").lower()
-    pix = (pix or "").lower()
-    if codec in PROXY_CODECS:
-        return True
-    # 10/12-битный H.264 (Hi10P) и 4:2:2/4:4:4 — тоже мимо телефонов
-    if codec in ("h264", "hevc") and (
-            "10le" in pix or "12le" in pix or "422" in pix or "444" in pix):
-        return True
-    return False
-
-
-def make_proxy(path):
-    """Перекодировать файл в H.264 720p. True — копия готова."""
-    dst = proxy_file(path)
-    # расширение важно: по нему ffmpeg выбирает мультиплексор (".part" он не понял)
-    tmp = dst + ".part.mp4"
-    try:
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        cmd = ["nice", "-n", "19", "ffmpeg", "-nostdin", "-loglevel", "error",
-               "-y", "-i", path,
-               "-map", "0:v:0", "-map", "0:a:0?",
-               "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-               # выше 720p не поднимаем: смысл копии — совместимость, а не 4K
-               "-vf", "scale=w=min(1280\\,iw):h=-2",
-               "-pix_fmt", "yuv420p",
-               "-c:a", "aac", "-b:a", "128k", "-ac", "2",
-               "-movflags", "+faststart", tmp]
-        run_timeout(cmd, 7200)
-        if not os.path.isfile(tmp) or os.path.getsize(tmp) < 1024:
-            _rm(tmp)
-            return False
-        os.replace(tmp, dst)
-        return True
-    except Exception as exc:  # noqa: BLE001
-        print("прокси: ошибка на %s (%s)" % (path, exc), flush=True)
-        _rm(tmp)
-        return False
-
-
-def _rm(path):
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
-
-
-# ------------------------------------------- перекодировка по запросу клиента ---
-# Бывает, что кодек телефону по силам, а конкретный файл — нет: 4K на 50 Мбит/с
-# не тянет ни декодер, ни Wi-Fi, и ExoPlayer падает. Раньше надпись «сервер
-# готовит копию» была враньём: копию никто не готовил, и «Повторить» не могло
-# ничего изменить. Теперь клиент сам просит перекодировать файл, а мы честно
-# говорим, что сервер его перекодирует.
-FIX = {}
-FIX_LOCK = threading.Lock()
-# Один ffmpeg на всю машину: на J3355 два одновременных 4K-декода роняют
-# и галерею, и сам ffmpeg. Остальные запросы ждут в очереди и честно
-# показывают «перекодирую» — их время придёт.
-FIX_SEM = threading.Semaphore(1)
-
-
-def video_fix_state(path):
-    """done — копия есть, running — делается, fail — не вышло, none — не начинали."""
-    if proxy_ready(path):
-        return "done"
-    with FIX_LOCK:
-        return FIX.get(path, "none")
-
-
-def video_fix_start(path):
-    """Поставить файл в перекодировку. Повторный вызов не плодит потоки."""
-    if proxy_ready(path):
-        return "done"
-    with FIX_LOCK:
-        if FIX.get(path) == "running":
-            return "running"
-        FIX[path] = "running"
-
-    def work():
-        with FIX_SEM:
-            ok = make_proxy(path)
-        with FIX_LOCK:
-            FIX[path] = "done" if ok else "fail"
-        try:
-            with db() as conn:
-                conn.execute(
-                    "INSERT OR REPLACE INTO proxy(path, state, ts, codec)"
-                    " VALUES (?,?,?,?)",
-                    (path, "done" if ok else "fail", time.time(), "on-demand"))
-                conn.commit()
-        except Exception:  # noqa: BLE001
-            pass
-        print("прокси: по запросу %s — %s"
-              % (os.path.basename(path), "готов" if ok else "ошибка"), flush=True)
-
-    threading.Thread(target=work, daemon=True).start()
-    return "running"
-
-
-def warm_proxies():
-    """Один проход: найти несовместимые ролики и сделать им копии.
-
-    Работает по одному файлу, с nice 19, и только когда скан и кадры уже
-    закончили: ffmpeg на J3355 один, и три задачи одновременно его душат.
-    Результат пишется в таблицу proxy, поэтому перезапуск продолжает с места.
-    """
-    PROXY["running"] = True
-    try:
-        time.sleep(5)
-        while SCAN["running"] or FRAMES["running"]:
-            time.sleep(10)
-        with db() as conn:
-            rows = conn.execute(
-                "SELECT p.path AS path FROM photos p"
-                " LEFT JOIN proxy x ON x.path = p.path"
-                " WHERE p.kind = 'video' AND x.path IS NULL").fetchall()
-        todo = [r["path"] for r in rows]
-        PROXY["total"] = len(todo)
-        if todo:
-            print("прокси: проверить %d роликов" % len(todo), flush=True)
-        for _i, path in enumerate(todo, 1):
-            state, codec = "skip", ""
-            if not os.path.isfile(path):
-                state = "gone"
-            else:
-                data = ffprobe_json(path, ["-select_streams", "v:0",
-                                           "-show_entries",
-                                           "stream=codec_name,pix_fmt"])
-                stream = None
-                if data and not data.get("err"):
-                    streams = data.get("streams") or []
-                    stream = streams[0] if streams else None
-                if stream:
-                    codec = stream.get("codec_name") or ""
-                    if needs_proxy(codec, stream.get("pix_fmt")):
-                        state = "done" if make_proxy(path) else "fail"
-            with db() as conn:
-                conn.execute(
-                    "INSERT OR REPLACE INTO proxy(path, state, ts, codec)"
-                    " VALUES (?,?,?,?)", (path, state, time.time(), codec))
-                conn.commit()
-            if state == "done":
-                PROXY["done"] += 1
-            elif state == "fail":
-                PROXY["fail"] += 1
-            else:
-                PROXY["skip"] += 1
-            if state == "done":
-                print("прокси: готов %s" % os.path.basename(path), flush=True)
-    except Exception as exc:  # pragma: no cover
-        print("прокси: остановлено (%s)" % exc, flush=True)
-    finally:
-        PROXY["running"] = False
-        print("прокси: готово %d, ошибок %d, не требует %d"
-              % (PROXY["done"], PROXY["fail"], PROXY["skip"]), flush=True)
-
-
-def warm_posters():
-    """Фоновая подготовка обложек видео (по одной, чтобы не грузить NAS).
-
-    Без этого первая прогрузка сетки с 4000 роликов тянула бы ffmpeg на
-    каждую плитку в момент просмотра: 0,8–3 с на кадр даже с -skip_frame nokey.
-    Заранее греем только размер сетки (400 px); крупные обложки для лайтбокса
-    делаются по требованию — их запрашивают единицы плиток.
-    """
-    WARM["running"] = True
-    try:
-        # Скан сам ест CPU и диск — подождём, пока он закончит.
-        time.sleep(5)
-        while SCAN["running"]:
-            time.sleep(5)
-        # Кадры для смыслового поиска важнее: один ffmpeg на этой машине
-        # упирается в CPU, и две грелки одновременно только мешают друг другу.
-        while FRAMES["running"]:
-            time.sleep(15)
-        with db() as conn:
-            rows = conn.execute("SELECT path FROM photos WHERE kind = 'video'")
-            paths = [r["path"] for r in rows]
-        todo = []
-        sizes = [THUMB_SIZE, TV_THUMB_SIZE]
-        for p in paths:
-            need = []
-            for s in sizes:
-                c = poster_cache(p, s)
-                if c and not os.path.isfile(c):
-                    need.append(s)
-            if need:
-                todo.append((p, need))
-        WARM.update(total=len(todo), done=0)
-        if todo:
-            print("обложки: нужно подготовить %d" % len(todo), flush=True)
-        for i, item in enumerate(todo, 1):
-            p, need = item
-            if not os.path.isfile(p):
-                continue
-            for s in need:
-                render_poster(p, s)
-            WARM["done"] = i
-            if i % 100 == 0:
-                print("обложки: %d/%d" % (i, len(todo)), flush=True)
-    except Exception as exc:  # pragma: no cover
-        print("обложки: остановлено (%s)" % exc, flush=True)
-    finally:
-        WARM["running"] = False
-        print("обложки: готово %d" % WARM["done"], flush=True)
-
-
-# ------------------------------------------------------- кадры для смысла ---
-# Семантический поиск по видео: SigLIP не умеет видео, поэтому индексируем
-# несколько кадров-«ключей» из каждого ролика. Кадры делает ffmpeg здесь, на
-# NAS (на PC его нет, а тянуть 258 ГБ видео на PC — безумие), а забирает их
-# индексатор на PC прямо из этого кэша по SSH.
-FRAME_WARM = settings.frame_warm
-FRAME_N = settings.frame_count
-FRAME_SIZE = settings.frame_size
-FRAME_DIR = os.path.join(CACHE_DIR, "frames")
-FRAME_SEM = threading.BoundedSemaphore(1)
-# Кадры — фоновая задача: на NAS всего два ядра, и без nice ffmpeg съедает
-# их целиком. Тогда HTTP-запросы галереи (в том числе health-чек сервиса
-# смыслового поиска с таймаутом 2 с) начинают отваливаться по времени.
-NICE = ["nice", "-n", "19"] if shutil.which("nice") else []
-FRAMES = {"running": False, "done": 0, "total": 0, "failed": 0, "ts": 0.0}
-
-
-def frame_file(pid, idx):
-    """Кадр номер idx ролика pid. Имя по id, а не по хэшу: индексатору на PC
-    нужно найти кадры по photo_id, которое он знает из gallery.db."""
-    return os.path.join(FRAME_DIR, str(int(pid)), "%d.jpg" % idx)
-
-
-def frame_marker(pid):
-    """Пустой файл-метка: кадры снять не удалось, повторять не надо."""
-    return os.path.join(FRAME_DIR, str(int(pid)), ".none")
-
-
-def frame_times(dur):
-    """Метки времени для кадров: 15%, 50%, 85% длительности.
-
-    Края пропускаем намеренно — в начале часто чёрный кадр или логотип,
-    в конце — затемнение.
-    """
-    try:
-        dur = float(dur or 0)
-    except (TypeError, ValueError):
-        dur = 0.0
-    if dur <= 0:
-        return [2.0]
-    if dur <= 4:
-        return [max(0.0, dur / 2.0)]
-    out = []
-    for i in range(FRAME_N):
-        frac = 0.5 if FRAME_N == 1 else 0.15 + 0.7 * (i / (FRAME_N - 1))
-        out.append(round(min(max(dur * frac, 0.3), dur - 0.3), 2))
-    return out
-
-
-def grab_frame(path, t):
-    """Один кадр на секунде t. Тот же приём, что у обложек: -skip_frame nokey,
-    иначе на J3355 один кадр 4K считается десятками секунд."""
-    vf = "scale=%d:%d:force_original_aspect_ratio=decrease" % (FRAME_SIZE, FRAME_SIZE)
-    tail = ["-frames:v", "1", "-vf", vf, "-threads", "1",
-            "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "5", "-"]
-    # Замер на 4K-ролике (3840x2160, 3 мин): -ss ДО -i + -skip_frame nokey —
-    # 3,2 с; -ss после -i (как у обложек) — 22,5 с. Разница в том, что входной
-    # seek прыгает по индексу контейнера сразу к нужному ключевому кадру, а не
-    # декодирует все ключевые кадры от начала файла.
-    attempts = [
-        ["-skip_frame", "nokey", "-ss", str(t), "-i", path] + tail,
-        ["-ss", str(t), "-i", path] + tail,
-        ["-skip_frame", "nokey", "-i", path] + tail,
-    ]
-    for args in attempts:
-        out = run_timeout(NICE + ["ffmpeg", "-v", "error", "-nostdin"] + args, 45)
-        if out and len(out) > 200:
-            return out
-    return None
-
-
-def make_frames(pid, path, dur):
-    """Снять все кадры одного ролика. Возвращает, сколько получилось."""
-    got = 0
-    for idx, t in enumerate(frame_times(dur)):
-        dst = frame_file(pid, idx)
-        if os.path.isfile(dst):
-            got += 1
-            continue
-        with FRAME_SEM:
-            data = grab_frame(path, t)
-        if not data:
-            continue
-        try:
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            tmp = dst + ".%d.tmp" % os.getpid()
-            with open(tmp, "wb") as fh:
-                fh.write(data)
-            os.replace(tmp, dst)
-            got += 1
-        except OSError:
-            return got
-    if got == 0:
-        # Битый ролик: ставим метку, чтобы не долбить его при каждом запуске.
-        try:
-            os.makedirs(os.path.dirname(frame_marker(pid)), exist_ok=True)
-            with open(frame_marker(pid), "w"):
-                pass
-        except OSError:
-            pass
-    return got
-
-
-def warm_frames():
-    """Фон: кадры для всех роликов (по одному ffmpeg за раз).
-
-    Обложки специально не ждём: кадры нужны смысловому поиску, а обложка
-    и так отрисуется по требованию при первом показе плитки.
-    """
-    FRAMES["running"] = True
-    try:
-        time.sleep(10)
-        while SCAN["running"]:
-            time.sleep(5)
-        with db() as conn:
-            rows = conn.execute(
-                "SELECT id, path, dur FROM photos WHERE kind = 'video'").fetchall()
-        todo = [(r["id"], r["path"], r["dur"]) for r in rows
-                if not os.path.isfile(frame_file(r["id"], 0))
-                and not os.path.isfile(frame_marker(r["id"]))]
-        FRAMES.update(total=len(todo), done=0)
-        if todo:
-            print("кадры: нужно снять у %d роликов" % len(todo), flush=True)
-        for i, (pid, path, dur) in enumerate(todo, 1):
-            if os.path.isfile(path):
-                if make_frames(pid, path, dur) == 0:
-                    FRAMES["failed"] += 1
-            FRAMES["done"] = i
-            if i % 50 == 0:
-                print("кадры: %d/%d, без кадров %d" % (i, len(todo),
-                                                       FRAMES["failed"]), flush=True)
-    except Exception as exc:  # pragma: no cover
-        print("кадры: остановлено (%s)" % exc, flush=True)
-    finally:
-        FRAMES["running"] = False
-        FRAMES["ts"] = time.time()
-        print("кадры: готово %d из %d" % (FRAMES["done"], FRAMES["total"]),
-              flush=True)
-
-
-def render(path, size):
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    if is_video(path):
-        return render_poster(path, size, st)
-    key = hashlib.sha1(("%s|%d|%d|%d" % (path, size, st.st_mtime_ns,
-                                        st.st_size)).encode()).hexdigest()
-    cached = os.path.join(CACHE_DIR, str(size), key[:2], key + ".jpg")
-    if os.path.isfile(cached):
-        try:
-            with open(cached, "rb") as fh:
-                return fh.read()
-        except OSError:
-            pass
-    if not HAVE_PIL:
-        return None
-    # Не больше 3 рендеров одновременно — иначе OOM на слабой машине.
-    with RENDER_SEM:
-        # Пока ждали очередь, файл мог отрендерить соседний поток.
-        if os.path.isfile(cached):
-            try:
-                with open(cached, "rb") as fh:
-                    return fh.read()
-            except OSError:
-                pass
-        try:
-            os.makedirs(os.path.dirname(cached), exist_ok=True)
-            with Image.open(path) as im:
-                # JPEG-декодер умеет отдавать сразу уменьшенную картинку.
-                # Просим ровно size, а не size*2: DCT-декодер отдаёт 1/2, 1/4
-                # или 1/8 кадра, значит мы получаем кадр в 1–2 раза больше
-                # целевого и всё равно дожимаем LANCZOS. Замер на 24 тысячах
-                # фото: 1 506 → 489 мс на кадр при PSNR 51–65 дБ (разницы
-                # не видно). Память тоже меньше — важно при 1,8 ГБ на NAS.
-                try:
-                    im.draft("RGB", (size, size))
-                except Exception:
-                    pass
-                im = ImageOps.exif_transpose(im)
-                if im.mode not in ("RGB", "L"):
-                    im = im.convert("RGB")
-                im.thumbnail((size, size), Image.LANCZOS)
-                buf = io.BytesIO()
-                im.save(buf, "JPEG", quality=82, optimize=True)
-            data = buf.getvalue()
-        except Exception:
-            return None
-        try:
-            tmp = cached + ".%d.tmp" % os.getpid()
-            with open(tmp, "wb") as fh:
-                fh.write(data)
-            os.replace(tmp, cached)
-        except OSError:
-            pass
-        return data
-
-
-# ------------------------------------------------------------------ helpers ---
-def safe_path(path):
-    try:
-        real = os.path.realpath(path)
-    except OSError:
-        return None
-    for root in ROOTS:
-        rroot = os.path.realpath(root)
-        if real == rroot or real.startswith(rroot + os.sep):
-            return real
-    return None
-
-
-def like_prefix(value):
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
-def fold(value):
-    """Регистронезависимая форма для сравнения имён.
-
-    Встроенный LIKE в SQLite понимает регистр только для латиницы: «вова»
-    не найдёт «ВОВА.JPG». Поэтому нормализуем обе стороны сами. Оставляем
-    только буквы и цифры — так «ова» находится и в «Вова.jpg», и в
-    «IMG_2020_ВОВА.JPG», где мешают подчёркивания.
-    """
-    return "".join(ch for ch in str(value or "").lower() if ch.isalnum())
-
-
-def fold2(value):
-    """Как fold(), но «ё» считается «е».
-
-    Люди пишут и «тёща», и «теща», и «Серёжа», и «Сережа». Для имён и ролей
-    это одно и то же слово, поэтому ключи сравнения приводим к «е».
-    Для имён файлов fold() не трогаем: name_fold в базе уже посчитан старым
-    правилом, и менять его на ходу — значит потерять половину совпадений.
-    """
-    return fold(value).replace("ё", "е")
-
-
-def notes_match_sql(text):
-    """Условие «в заметке есть все слова запроса» + параметры.
-
-    Нужно отдельно от LIKE по name_fold: заметки — свободный текст, там есть
-    пробелы, падежи и «ё». Поэтому слова режем сами, слова короче трёх букв
-    игнорируем (предлоги «на», «в» только шумят), а для длинных слов пробуем
-    основу без последней буквы: «даче» находит «дача», «елке» — «ёлка»
-    (fold2 уже свёл ё к е). Возвращает (sql, params) или (None, []).
-    """
-    words = [fold2(w) for w in re.split(r"[^0-9A-Za-z\u0410-\u044f\u0401\u0451]+",
-                                        str(text or "")) if w]
-    words = [w for w in words if len(w) >= 3]
-    if not words:
-        return None, []
-    parts, params = [], []
-    for w in words:
-        opts = ["%" + like_prefix(w) + "%"]
-        if len(w) >= 5:
-            opts.append("%" + like_prefix(w[:-1]) + "%")
-        parts.append("(" + " OR ".join(
-            ["text_fold LIKE ? ESCAPE '\\'"] * len(opts)) + ")")
-        params.extend(opts)
-    sql = ("id IN (SELECT photo_id FROM photo_notes WHERE "
-           + " AND ".join(parts) + ")")
-    return sql, params
-
-
-def parse_birth(raw):
-    """Дата рождения → ISO. Год можно не указывать: «14.05» → «--05-14».
-
-    Принимаем «14.05.1962», «14.05», «14/05/1962», «1962-05-14».
-    Возвращает None, если разобрать не удалось.
-    """
-    txt = " ".join(str(raw or "").split())
-    if not txt:
-        return ""
-    txt = txt.replace("/", ".").replace(",", ".")
-    parts = [p for p in txt.split(".") if p]
-    day = month = year = None
-    if len(parts) == 3 and all(p.isdigit() for p in parts):
-        if len(parts[0]) == 4:          # 1962.05.14
-            year, month, day = parts
-        else:                            # 14.05.1962
-            day, month, year = parts
-    elif len(parts) == 2 and all(p.isdigit() for p in parts):
-        day, month = parts
-    elif "-" in txt:                     # 1962-05-14 или 05-14
-        seg = txt.split("-")
-        if len(seg) == 3 and all(p.isdigit() for p in seg):
-            year, month, day = seg
-        elif len(seg) == 2 and all(p.isdigit() for p in seg):
-            month, day = seg
-        else:
-            return None
-    else:
-        return None
-    if day is None or month is None:
-        return None
-    try:
-        d, m = int(day), int(month)
-    except ValueError:
-        return None
-    if not (1 <= d <= 31 and 1 <= m <= 12):
-        return None
-    if year is not None:
-        y = int(year)
-        if not (1850 <= y <= 2100):
-            return None
-        return "%04d-%02d-%02d" % (y, m, d)
-    return "--%02d-%02d" % (m, d)
-
-
-# --------------------------------------------------------------- формы имён
-# «Домашние» варианты одного человека. Нужны, чтобы «Вовик» и «Вован» находили
-# Вову, даже если админ не вписал эти варианты руками.
-# Включаем только однозначные случаи: «Владик» — отдельный кластер в базе,
-# поэтому в семью Владимира он не попадает, иначе поиск стал бы угадывать.
-NAME_GROUPS = (
-    {"вова", "вован", "вовик", "вовка", "вовчик", "вовочка", "володя", "володька", "владимир"},
-    {"ксюша", "ксюха", "ксюшка", "ксюня", "ксения"},
-    {"полина", "поля", "полинка", "полечка"},
-    {"ярик", "ярослав"},
-    {"наташа", "наталья", "натали", "наташка", "ната"},
-    {"аня", "анюта", "аняша", "анна", "нюша"},
-    {"дима", "дмитрий", "димка", "димон"},
-    {"саша", "сашка", "сашок", "александр", "шура"},
-    {"сергей", "серёга", "серега", "серёжа", "сережа"},
-    {"юра", "юрий", "юрка", "юрчик"},
-    {"галя", "галина", "галька", "галочка"},
-    {"владислав", "влад", "владик"},
-    {"вера", "верка", "верочка"},
-    {"лёха", "леха", "алексей", "лёшка", "лешка"},
-    {"настя", "анастасия", "настюша"},
-    {"маша", "мария", "машка", "маруся"},
-    {"катя", "екатерина", "катюша"},
-    {"таня", "татьяна", "танечка"},
-    {"оля", "ольга", "олечка"},
-    {"ира", "ирина", "ирочка"},
-    {"люда", "людмила"},
-    {"света", "светлана", "светик"},
-    {"миша", "михаил", "мишка"},
-    {"паша", "павел", "пашка"},
-    {"коля", "николай", "коленька"},
-    {"витя", "виктор", "витёк"},
-    {"женя", "евгений", "евгения"},
-    {"рома", "роман", "ромка"},
-    {"стас", "станислав"},
-    {"илья", "илюша"},
-    {"максим", "макс"},
-    {"артём", "артем", "тёма", "тема"},
-    {"кирилл", "кирюша"},
-    {"егор", "егорка"},
-    {"марина", "маринка"},
-    {"оксана", "ксана"},
-    {"лена", "елена", "лёнка", "ленка"},
-    {"соня", "софья", "софия", "софа"},
-    {"боря", "борис"},
-)
-
-# служебные слова: из описания их выбрасываем, иначе «фото Вовы»
-# превратилось бы в поиск смысла слова «фото»
-QUERY_NOISE = frozenset((
-    "фото", "фотка", "фотки", "фотку", "фотографию", "фотографии", "фотография",
-    "снимок", "снимки", "кадр", "кадры", "видео", "ролик", "файл", "файлы",
-    "в", "во", "на", "с", "со", "у", "и", "а", "но", "о", "об", "от", "до",
-    "по", "за", "из", "к", "ко", "при", "для", "про", "над", "под", "без",
-    "через", "около", "после", "перед", "между", "это", "же", "ли", "бы",
-    "покажи", "найди", "где", "все", "всё",
-))
-
-
-def _case_forms(word):
-    """Падежные формы единственного числа.
-
-    Окончание ЗАМЕНЯЕТ последнюю букву, а не дописывается: «вова» → «вовы»,
-    а не «воваы». Для многосложных имён («Сергей Борисович» после fold
-    превращается в одно слово) склоняется последняя часть.
-    """
-    if len(word) < 3:
-        return set()
-    out = set()
-    if word.endswith("ия"):
-        stem = word[:-1]
-        out |= {stem + "и", stem + "ю", stem + "ей"}
-    elif word.endswith("ья"):
-        stem = word[:-2]
-        out |= {stem + "ьи", stem + "ье", stem + "ью", stem + "ьей"}
-    elif word[-1:] in "иоуыеэю":
-        # «Натали», «Сочи» — не склоняются, гадать нечего
-        return set()
-    elif word.endswith("а"):
-        stem = word[:-1]
-        # после шипящих и задненёбных в родительном «и», а не «ы»
-        gen = "и" if stem[-1:] in "кгхжчшщ" else "ы"
-        # творительный: «тёщей», а не «тёщой»
-        instr = "ей" if stem[-1:] in "жчшщц" else "ой"
-        out |= {stem + gen, stem + "е", stem + "у", stem + instr}
-    elif word.endswith("я"):
-        stem = word[:-1]
-        out |= {stem + "и", stem + "е", stem + "ю", stem + "ей"}
-    elif word.endswith("й"):
-        stem = word[:-1]
-        out |= {stem + "я", stem + "ю", stem + "ем", stem + "е"}
-    elif word.endswith("ь"):
-        stem = word[:-1]
-        # род у «-ь» не угадать: даём оба набора, лишние формы безвредны
-        out |= {stem + "я", stem + "ю", stem + "ем", stem + "е"}
-        out |= {stem + "и", stem + "ью"}
-    else:
-        out |= {word + "а", word + "у", word + "ом", word + "е"}
-    return out
-
-
-def _possessives(word):
-    """Притяжательные: Вова → Вовин, мама → мамин («Вовин день рождения»).
-
-    Строим только от слов на гласную: «Сергей» → «Сергеев» по общим правилам
-    не получается, а угадывать там нечего — такие варианты админ впишет сам.
-    """
-    if word[-1:] not in "аяоеуюыи" or len(word) < 4:
-        return set()
-    stem = word[:-1]
-    return {stem + "ин", stem + "ина", stem + "ину", stem + "иным", stem + "ином",
-            stem + "ины", stem + "иной", stem + "иных", stem + "иными"}
-
-
-# Родня: нерегулярные формы, которые общими правилами не получаются
-# («дочь» → «дочери», а не «дочи»; «дочка» — вообще другая основа).
-# Группа = одно и то же лицо в любом написании. Записано обычным регистром,
-# сравнение идёт по fold2 (ё→е), поэтому «тёща» и «теща» — одна запись.
-KIN_GROUPS = (
-    ("дочь", "дочка дочки дочке дочку дочкой дочкою дочек дочкам дочками"
-             " доченька дочурка доча дочери дочерью дочерям дочерьми"),
-    ("сын", "сына сыну сыном сыне сынок сыночек сынишка сыновья сыновей"
-            " сыновьям сыновьями"),
-    ("мать", "мама мамы маме маму мамой мамочка мамуля мамулечка мам матери"
-             " матерью матерей матерям матерями"),
-    ("отец", "папа папы папе папу папой папочка пап отца отцу отцом отце"),
-    ("жена", "жены жене жену женой жёны жён женам женами супруга супруги"
-             " супруге супругу супругой"),
-    ("муж", "мужа мужу мужем муже мужья мужей мужьям мужьями супруг супруга"),
-    ("брат", "брата брату братом брате братья братьев братьям братьями"
-             " братик братишка"),
-    ("сестра", "сестры сестре сестру сестрой сестёр сестрам сестрами"
-               " сестрёнка сестренка сестричка"),
-    ("дед", "деда деду дедом деде деды дедов дедам дедами дедушка дедушки"
-            " дедушке дедушку дедушкой дедуля"),
-    ("баба", "бабы бабе бабу бабой бабушка бабушки бабушке бабушку бабушкой"
-             " бабуля бабуся"),
-    ("тёща", "тёщи тёще тёщу тёщей теща тещи теще тещу тещей"),
-    ("тесть", "тестя тестю тестем тесте"),
-    ("свёкор", "свёкра свёкру свёкром свёкре свекор свекра свекру свекром"
-               " свекре"),
-    ("свекровь", "свекрови свекровью свёкровь"),
-    ("внук", "внука внуку внуком внуке внуки внуков внукам внуками внучка"
-             " внучки внучке внучку внучкой внучек внученька"),
-    ("тётя", "тёти тёте тётю тётей тётка тетя тети тете тетю тетей тетка"),
-    ("дядя", "дяди дяде дядю дядей дядька"),
-    ("племянник", "племянника племяннику племянником племяннике племянница"
-                  " племянницы племяннице племянницу племянницей"),
-    ("зять", "зятя зятю зятем зяте зятья зятьёв зятьев"),
-    ("невестка", "невестки невестке невестку невесткой сноха снохи снохе"
-                 " сноху снохой"),
-    ("кум", "кума куму кумом куме кума кумы куме куму кумой"),
-)
-# индекс: любое написание → вся группа
-KIN_INDEX = {}
-
-
-def is_birthday_query(words):
-    """«День рождения», «днюха», «birthday» — слова, задающие повод."""
-    low = [fold2(w) for w in words]
-    return ("рождения" in low or "рожденья" in low or "рождение" in low
-            or "рожденье" in low or "днюха" in low or "днюхи" in low
-            or "днюху" in low or "днюхой" in low or "днюхе" in low
-            or "birthday" in low)
-for _g in KIN_GROUPS:
-    _words = set()
-    for _w in _g:
-        _words |= {fold2(x) for x in _w.split()}
-    for _w in _words:
-        KIN_INDEX[_w] = _words
-
-
-def name_forms(text):
-    """Все написания, которые считаем тем же именем.
-
-    Своё написание + варианты из словаря + падежи и притяжательные.
-    Это ключи таблицы `name_form`: поиск больше не угадывает, а ищет точно.
-    """
-    word = fold2(text)
-    if not word:
-        return set()
-    forms = {word}
-    for group in NAME_GROUPS:
-        if word in group:
-            forms |= group
-            break
-    # родня: «дочери», «дочку», «дочкой» — та же дочь
-    extra = KIN_INDEX.get(word)
-    if extra:
-        forms |= extra
-    # падежи строим только от исходных написаний: склонять уже склонённое
-    # («вовы» → «вовыа») — это мусор в таблице
-    for base in list(forms):
-        forms |= _case_forms(base)
-        forms |= _possessives(base)
-    return {f for f in forms if len(f) >= 3 and f not in FORM_STOP}
-
-
-# «День рождения мамы» — не описание кадра, а дата. Эти слова выкидываем из
-# остатка запроса и включаем календарный фильтр по дате рождения человека.
-BIRTH_WORDS = frozenset((
-    "день", "рождения", "рожденья", "рождение", "рожденье",
-    "днюха", "днюхи", "днюху", "днюхой", "днюхе",
-    "др", "birthday",
-))
-
-
-# Падеж имени, совпадающий с обычным словом: «в поле», «у дома» — это не люди.
-FORM_STOP = frozenset(("поле", "дома", "горе", "море", "пора", "гости"))
-
-
-def _name_words(alias):
-    """Слова имени, которые индексируются отдельно от полной строки.
-
-    «Селюнин Юра» — это фамилия и имя, и человек ищет то «Юра», то «Селюнин».
-    Целиком такое имя fold2 склеивает в «селюнинюра», и по отдельности его не
-    найти (дефект 30.12).
-
-    Берём только двухсоставные имена. Три слова и больше — это обычно уже
-    описание («Света с работы»), и отдельные слова такого псевдонима ловили бы
-    обычные слова запроса: «работа» стала бы человеком.
-    """
-    words = [w for w in re.split(r"[\s\-—]+", (alias or "").strip()) if w]
-    if len(words) != 2:
-        return []
-    out = []
-    for w in words:
-        key = fold2(w)
-        if len(key) < 3 or key in QUERY_NOISE or key in BIRTH_WORDS:
-            continue
-        if key in FORM_STOP:
-            continue
-        out.append(w)
-    return out
-
-
-def rebuild_name_forms(conn, cluster_id):
-    """Пересобрать формы имени кластера из его псевдонимов.
-
-    Вызывается после любого изменения имён (задать имя, слияние), чтобы
-    таблица форм не разъезжалась с face_alias.
-    """
-    conn.execute("DELETE FROM name_form WHERE cluster_id = ?", (cluster_id,))
-    rows = conn.execute(
-        "SELECT alias, alias_fold FROM face_alias WHERE cluster_id = ?",
-        (cluster_id,)).fetchall()
-    for r in rows:
-        forms = name_forms(r["alias"] or r["alias_fold"])
-        # плюс каждое слово двухсоставного имени: «Юра» должен находить
-        # «Селюнин Юра», а «Селюнин» — того же человека по фамилии
-        for word in _name_words(r["alias"] or ""):
-            forms |= name_forms(word)
-        for form in forms:
-            conn.execute(
-                "INSERT OR IGNORE INTO name_form(form_fold, cluster_id, alias_fold)"
-                " VALUES (?, ?, ?)", (form, cluster_id, r["alias_fold"]))
-
-
-def human_size(num):
-    for unit in ("B", "KB", "MB", "GB"):
-        if num < 1024 or unit == "GB":
-            return ("%.0f %s" % (num, unit)) if unit == "B" else ("%.1f %s" % (num, unit))
-        num /= 1024.0
-    return str(num)
-
-
-def dir_size(path):
-    total = 0
-    for dirpath, _dirnames, filenames in os.walk(path):
-        for fn in filenames:
-            try:
-                total += os.path.getsize(os.path.join(dirpath, fn))
-            except OSError:
-                pass
-    return total
+    Image = ImageOps = None
 
 
 GUEST_PAGE = """<!DOCTYPE html>
@@ -3381,7 +573,7 @@ class Handler(BaseHTTPRequestHandler):
     def _client_ip(self):
         """Реальный IP клиента с учётом доверенного обратного прокси."""
         peer = self.client_address[0]
-        if peer not in TRUSTED_PROXIES:
+        if peer not in rt.TRUSTED_PROXIES:
             return peer
         for header in ("X-Real-IP", "X-Forwarded-For"):
             value = self.headers.get(header)
@@ -3445,7 +637,7 @@ class Handler(BaseHTTPRequestHandler):
                  "HttpOnly", "SameSite=Lax"]
         if remember:
             parts.append("Max-Age=%d" % ttl)
-        if COOKIE_SECURE:
+        if rt.COOKIE_SECURE:
             parts.append("Secure")
         return "; ".join(parts)
 
@@ -3589,7 +781,7 @@ class Handler(BaseHTTPRequestHandler):
 
         # Публичные маршруты
         if path == "/health":
-            self._json(200, {"status": "ok", "pil": HAVE_PIL, "heif": HAVE_HEIF})
+            self._json(200, {"status": "ok", "pil": rt.HAVE_PIL, "heif": rt.HAVE_HEIF})
             return
         # Клиент проверяет «сервер жив» до входа — без счётчиков и без прав.
         if path == "/api/health":
@@ -3672,7 +864,7 @@ class Handler(BaseHTTPRequestHandler):
                 delay = search_delay_ms(conn)
                 funnel = funnel_kinds(conn)
             self._json(200, {"user": user, "roots": user_roots(user),
-                             "all_roots": ROOTS, "can_scan": user["is_admin"],
+                             "all_roots": rt.ROOTS, "can_scan": user["is_admin"],
                              "can_hide": can_hide(user),
                              "can_delete": can_delete(user),
                              "must_change": bool(user.get("must_change")),
@@ -3682,8 +874,8 @@ class Handler(BaseHTTPRequestHandler):
                              "funnel_kinds": funnel,
                              "hide_documents": docs_hidden()})
         elif path == "/api/scan":
-            self._json(200, dict(SCAN, total=self._total(user), roots=user_roots(user),
-                                 all_roots=ROOTS, pct=scan_pct()))
+            self._json(200, dict(rt.SCAN, total=self._total(user), roots=user_roots(user),
+                                 all_roots=rt.ROOTS, pct=scan_pct()))
         elif path == "/api/upload/state":
             with db() as conn:
                 self._json(200, uploads.state(conn, user))
@@ -3786,7 +978,7 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 # kin — роли родни: без них редактор учётки открывается с пустыми полями,
                 # хотя в базе они есть (нашёл баг 27.12)
-                self._json(200, {"users": self._users_out(conn), "all_roots": ROOTS})
+                self._json(200, {"users": self._users_out(conn), "all_roots": rt.ROOTS})
         elif path == "/api/admin/tree":
             if not self._admin_guard(user):
                 return
@@ -3862,7 +1054,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(403, {"error": "только для администратора"})
                 return
             started = scan_async()
-            self._json(200 if started else 409, {"started": started, "scan": dict(SCAN)})
+            self._json(200 if started else 409, {"started": started, "scan": dict(rt.SCAN)})
         elif path == "/api/password":
             self._change_password(user)
         elif path == "/api/client-log":
@@ -3883,7 +1075,7 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 uploads.handle(self, conn, user, path)
             # новая папка/фото — дерево и «недавние» не должны жить в старом кэше
-            drop_caches()
+            rt.drop_caches()
         elif path.startswith("/api/admin/users"):
             if not self._admin_guard(user):
                 return
@@ -4026,17 +1218,17 @@ class Handler(BaseHTTPRequestHandler):
 
         ip = self._client_ip()
         now = time.time()
-        with LOGIN_LOCK:
-            hits = [t for t in LOGIN_FAILS.get(ip, []) if now - t < LOGIN_WINDOW]
-            LOGIN_FAILS[ip] = hits
-            if len(hits) >= LOGIN_MAX_FAILS:
-                wait = int(LOGIN_WINDOW - (now - hits[0])) + 1
+        with rt.LOGIN_LOCK:
+            hits = [t for t in rt.LOGIN_FAILS.get(ip, []) if now - t < rt.LOGIN_WINDOW]
+            rt.LOGIN_FAILS[ip] = hits
+            if len(hits) >= rt.LOGIN_MAX_FAILS:
+                wait = int(rt.LOGIN_WINDOW - (now - hits[0])) + 1
                 self._json(429, {"error": "Слишком много попыток. Подождите %d с." % wait})
                 return
 
         def failed():
-            with LOGIN_LOCK:
-                LOGIN_FAILS.setdefault(ip, []).append(time.time())
+            with rt.LOGIN_LOCK:
+                rt.LOGIN_FAILS.setdefault(ip, []).append(time.time())
             time.sleep(0.4)  # ровный темп на перебор паролей
             self._json(401, {"error": "Неверный логин или пароль"})
 
@@ -4049,13 +1241,13 @@ class Handler(BaseHTTPRequestHandler):
             if not ok or user is None or user["disabled"]:
                 failed()
                 return
-            with LOGIN_LOCK:
-                LOGIN_FAILS.pop(ip, None)
+            with rt.LOGIN_LOCK:
+                rt.LOGIN_FAILS.pop(ip, None)
             token, ttl = auth.create_session(
                 conn, user["id"], remember=remember,
                 ua=self.headers.get("User-Agent", ""),
                 ip=ip)
-            payload = {"user": user, "roots": user_roots(user), "all_roots": ROOTS,
+            payload = {"user": user, "roots": user_roots(user), "all_roots": rt.ROOTS,
                        "can_scan": user["is_admin"],
                        "must_change": bool(user.get("must_change")),
                        # нативному клиенту кука неудобна — отдаём сам токен
@@ -4228,7 +1420,7 @@ class Handler(BaseHTTPRequestHandler):
                 set_setting(conn, "docs_threshold", "%.4f" % dt)
             DOCS_THR["val"] = None
             DOCS_THR["ts"] = 0.0
-            drop_caches()
+            rt.drop_caches()
             with db() as conn:
                 flagged = self._docs_flagged(conn)
             self._json(200, {"ok": True, "docs_threshold": dt,
@@ -4251,7 +1443,7 @@ class Handler(BaseHTTPRequestHandler):
                 set_setting(conn, "doc_threshold", "%.4f" % thr)
             TRASH_FLAG["val"] = None
             TRASH_FLAG["ts"] = 0.0
-            drop_caches()
+            rt.drop_caches()
             with db() as conn:
                 flagged = self._docs_flagged(conn)
             self._json(200, {"ok": True, "docs_threshold": thr,
@@ -4269,7 +1461,7 @@ class Handler(BaseHTTPRequestHandler):
                 set_setting(conn, "hide_documents", "1" if on else "0")
             DOCS_FLAG["on"] = None
             DOCS_FLAG["ts"] = 0.0
-            drop_caches()
+            rt.drop_caches()
 
         # Мусор прячется отдельной галочкой: свой флаг, свой смысл.
         if "hide_junk" in data:
@@ -4282,7 +1474,7 @@ class Handler(BaseHTTPRequestHandler):
                 set_setting(conn, "hide_junk", "1" if jon else "0")
             JUNK_FLAG["on"] = None
             JUNK_FLAG["ts"] = 0.0
-            drop_caches()
+            rt.drop_caches()
 
         raw = data.get("search_delay_ms")
         if raw is None:
@@ -4320,19 +1512,19 @@ class Handler(BaseHTTPRequestHandler):
         with db() as conn:
             cfg = scan_config(conn)
             mode = data.get("mode", cfg["mode"])
-            if mode not in SCAN_MODES:
+            if mode not in rt.SCAN_MODES:
                 self._json(400, {"error": "mode: off, interval или daily"})
                 return
-            every = cfg["every"] or SCAN_EVERY_DEFAULT
+            every = cfg["every"] or rt.SCAN_EVERY_DEFAULT
             if "every" in data:
                 try:
                     every = int(data["every"])
                 except (TypeError, ValueError):
                     self._json(400, {"error": "every: нужно число секунд"})
                     return
-            if every and every < SCAN_EVERY_MIN:
+            if every and every < rt.SCAN_EVERY_MIN:
                 self._json(400, {"error": "every: не чаще раза в %d минут"
-                                          % (SCAN_EVERY_MIN // 60)})
+                                          % (rt.SCAN_EVERY_MIN // 60)})
                 return
             at = str(data.get("at") or cfg["at"]).strip()
             if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", at):
@@ -4389,7 +1581,7 @@ class Handler(BaseHTTPRequestHandler):
                 set_setting(conn, "trash_at", tat)
                 set_setting(conn, "trash_days", tdays)
                 set_setting(conn, "trash_tz", tz)
-        drop_caches()
+        rt.drop_caches()
         self._json(200, scan_config_public(cfg))
 
     @staticmethod
@@ -4420,7 +1612,7 @@ class Handler(BaseHTTPRequestHandler):
         Векторы живут в сервисе gallery-search (в контейнере нет numpy),
         поэтому считает он, а мы только передаём метки и принимаем score.
         """
-        if not SEARCH_URL:
+        if not rt.SEARCH_URL:
             self._json(503, {"error": "сервис поиска не настроен (SEARCH_URL)"})
             return
         with db() as conn:
@@ -4434,7 +1626,7 @@ class Handler(BaseHTTPRequestHandler):
         thr = doc_threshold()
         try:
             req = urllib.request.Request(
-                SEARCH_URL + "/train_trash",
+                rt.SEARCH_URL + "/train_trash",
                 data=json.dumps({"labels": labels, "threshold": thr}).encode("utf-8"),
                 headers={"Content-Type": "application/json"}, method="POST")
             with urllib.request.urlopen(req, timeout=120) as r:
@@ -4460,7 +1652,7 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT COUNT(*) FROM trash_flags WHERE score >= ?", (thr,)).fetchone()[0]
         DOCS_FLAG["on"] = None
         DOCS_FLAG["ts"] = 0.0
-        drop_caches()
+        rt.drop_caches()
         stats = payload.get("stats") or {}
         stats["hidden_now"] = int(hidden)
         stats["total"] = len(scores)
@@ -4618,7 +1810,7 @@ class Handler(BaseHTTPRequestHandler):
             score = conn.execute(
                 "SELECT score FROM trash_flags WHERE photo_id = ?",
                 (pid,)).fetchone()
-            drop_caches()
+            rt.drop_caches()
         self._json(200, {"ok": True, "id": pid, "label": label,
                          "score": score[0] if score else None,
                          "counts": counts})
@@ -4709,7 +1901,7 @@ class Handler(BaseHTTPRequestHandler):
             conn.execute("UPDATE photos SET taken = ?, taken_fixed = 1 WHERE id = ?",
                          (float(ts), pid))
             conn.commit()
-        drop_caches()
+        rt.drop_caches()
         self._json(200, {"ok": True, "id": pid, "ts": ts,
                          "date": iso_client(ts), "fixed": True})
 
@@ -4863,7 +2055,7 @@ class Handler(BaseHTTPRequestHandler):
                     "UPDATE photos SET taken = ?, taken_fixed = 1 WHERE id = ?",
                     (ts, r["id"]))
             conn.commit()
-        drop_caches()
+        rt.drop_caches()
         self._json(200, {"ok": True, "count": n, "date": start.isoformat(),
                          "days": days})
 
@@ -4896,7 +2088,7 @@ class Handler(BaseHTTPRequestHandler):
         if done:
             # в кэше дублей лежит снимок колонки hidden: после скрытия/возврата
             # его надо пересчитать, иначе экран покажет старые метки
-            DUP_CACHE["stale"] = True
+            rt.DUP_CACHE["stale"] = True
 
     def _admin_photo_delete(self, user):
         """Удалить фотографию с сервера.
@@ -4919,7 +2111,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         code, payload = delete_one(pid)
         if code == 200:
-            DUP_CACHE["stale"] = True
+            rt.DUP_CACHE["stale"] = True
         self._json(code, payload)
 
     def _admin_photos_delete(self, user):
@@ -4944,7 +2136,7 @@ class Handler(BaseHTTPRequestHandler):
                 errors.append({"id": pid, "error": payload.get("error")})
         if done:
             # группы дубликатов пересчитаются при следующем открытии экрана
-            DUP_CACHE["stale"] = True
+            rt.DUP_CACHE["stale"] = True
         self._json(200, {"ok": True, "ids": done, "deleted": len(done),
                          "errors": errors})
 
@@ -5460,7 +2652,7 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, sqlite3.Error) as exc:
                 self._json(400, {"error": str(exc)})
                 return
-        out = {"users": users, "all_roots": ROOTS}
+        out = {"users": users, "all_roots": rt.ROOTS}
         if dropped:
             # Роли, которые не легли: пусть админка скажет об этом прямо.
             out["kin_dropped"] = dropped
@@ -5484,8 +2676,8 @@ class Handler(BaseHTTPRequestHandler):
         clause, params = access_sql(user)
         if clause is None:
             return {"photos": 0, "bytes": 0, "human_bytes": human_size(0),
-                    "roots": [], "cache_bytes": dir_size(CACHE_DIR),
-                    "scan": dict(SCAN)}
+                    "roots": [], "cache_bytes": dir_size(rt.CACHE_DIR),
+                    "scan": dict(rt.SCAN)}
         with db() as conn:
             row = conn.execute(
                 "SELECT COUNT(*) AS n, COALESCE(SUM(size),0) AS bytes FROM photos"
@@ -5500,8 +2692,8 @@ class Handler(BaseHTTPRequestHandler):
             "bytes": row["bytes"],
             "human_bytes": human_size(row["bytes"]),
             "roots": [{"root": r["root"], "count": r["n"]} for r in roots],
-            "cache_bytes": dir_size(CACHE_DIR),
-            "scan": dict(SCAN),
+            "cache_bytes": dir_size(rt.CACHE_DIR),
+            "scan": dict(rt.SCAN),
         }
 
     def _folders(self, parent, user):
@@ -5517,8 +2709,8 @@ class Handler(BaseHTTPRequestHandler):
             real = ""
         now = time.time()
         cache_key = (user["id"], parent)
-        cached = FOLDER_CACHE["data"].get(cache_key)
-        if cached is not None and now - FOLDER_CACHE["ts"] < 60:
+        cached = rt.FOLDER_CACHE["data"].get(cache_key)
+        if cached is not None and now - rt.FOLDER_CACHE["ts"] < 60:
             return cached
         bases = [real] if real else roots
         entries = []
@@ -5526,7 +2718,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 subs = sorted(d for d in os.listdir(base)
                               if os.path.isdir(os.path.join(base, d))
-                              and d not in SKIP_DIRS and not d.startswith("."))
+                              and d not in rt.SKIP_DIRS and not d.startswith("."))
             except OSError:
                 subs = []
             with db() as conn:
@@ -5545,8 +2737,8 @@ class Handler(BaseHTTPRequestHandler):
                     if cnt:
                         entries.append({"name": name, "path": full, "count": cnt})
         result = {"parent": parent, "folders": entries}
-        FOLDER_CACHE["data"][cache_key] = result
-        FOLDER_CACHE["ts"] = now
+        rt.FOLDER_CACHE["data"][cache_key] = result
+        rt.FOLDER_CACHE["ts"] = now
         return result
 
     def _folders_find(self, q, user):
@@ -5561,8 +2753,8 @@ class Handler(BaseHTTPRequestHandler):
         needle = q.lower()
         now = time.time()
         cache_key = (user["id"], "find:" + needle)
-        cached = FOLDER_CACHE["data"].get(cache_key)
-        if cached is not None and now - FOLDER_CACHE["ts"] < 60:
+        cached = rt.FOLDER_CACHE["data"].get(cache_key)
+        if cached is not None and now - rt.FOLDER_CACHE["ts"] < 60:
             return cached
         found = []
         for root in roots:
@@ -5572,7 +2764,7 @@ class Handler(BaseHTTPRequestHandler):
             for cur, dirs, _files in os.walk(base):
                 # мусор и скрытое не обходим вовсе
                 dirs[:] = [d for d in dirs
-                           if d not in SKIP_DIRS and not d.startswith(".")
+                           if d not in rt.SKIP_DIRS and not d.startswith(".")
                            and not denied_path(os.path.realpath(os.path.join(cur, d)), user)]
                 if cur == base:
                     continue
@@ -5605,8 +2797,8 @@ class Handler(BaseHTTPRequestHandler):
                 out.append({"name": name, "path": full, "count": cnt, "rel": rel})
         out.sort(key=lambda f: (-f["count"], f["rel"].lower()))
         result = {"q": q, "folders": out}
-        FOLDER_CACHE["data"][cache_key] = result
-        FOLDER_CACHE["ts"] = now
+        rt.FOLDER_CACHE["data"][cache_key] = result
+        rt.FOLDER_CACHE["ts"] = now
         return result
 
     def _valbums(self, user):
@@ -5784,7 +2976,7 @@ class Handler(BaseHTTPRequestHandler):
         with db() as conn:
             conn.execute("UPDATE albums SET title = ? WHERE id = ?", (title, vid))
             conn.commit()
-        drop_caches()
+        rt.drop_caches()
         self._json(200, {"ok": True, "id": vid, "title": title})
 
     def _valbums_add(self, user):
@@ -5986,8 +3178,8 @@ class Handler(BaseHTTPRequestHandler):
         # перебирал 30 папок с сортировкой по всем 29 тысячам строк, и кнопка
         # «домик» думала по две секунды, а под нагрузкой — по двадцать.
         now = time.time()
-        cached = ALBUMS_CACHE["data"].get(user["id"])
-        if cached is not None and now - ALBUMS_CACHE["ts"] < 60:
+        cached = rt.ALBUMS_CACHE["data"].get(user["id"])
+        if cached is not None and now - rt.ALBUMS_CACHE["ts"] < 60:
             return cached
         top = self._folders("", user)
         out = []
@@ -6036,26 +3228,26 @@ class Handler(BaseHTTPRequestHandler):
                 })
         out.sort(key=lambda a: a["title"].lower())
         result = {"albums": out, "items": out}
-        ALBUMS_CACHE["data"][user["id"]] = result
-        ALBUMS_CACHE["ts"] = now
+        rt.ALBUMS_CACHE["data"][user["id"]] = result
+        rt.ALBUMS_CACHE["ts"] = now
         return result
 
         # ------------------------------------------------------- семантика ---
     def _search_alive(self):
         """Быстрая проверка сервиса с кэшем на 30 с: не дёргаем его на каждый запрос."""
-        if not SEARCH_URL:
+        if not rt.SEARCH_URL:
             return False
         now = time.time()
-        if SEARCH_HEALTH["ok"] is not None and now - SEARCH_HEALTH["ts"] < SEARCH_HEALTH_TTL:
-            return SEARCH_HEALTH["ok"]
+        if rt.SEARCH_HEALTH["ok"] is not None and now - rt.SEARCH_HEALTH["ts"] < rt.SEARCH_HEALTH_TTL:
+            return rt.SEARCH_HEALTH["ok"]
         ok = False
         try:
-            with urllib.request.urlopen(SEARCH_URL + "/health", timeout=6) as r:
+            with urllib.request.urlopen(rt.SEARCH_URL + "/health", timeout=6) as r:
                 ok = r.status == 200
         except Exception:
             ok = False
-        SEARCH_HEALTH["ok"] = ok
-        SEARCH_HEALTH["ts"] = now
+        rt.SEARCH_HEALTH["ok"] = ok
+        rt.SEARCH_HEALTH["ts"] = now
         return ok
 
     def _filters(self, query, user):
@@ -6271,8 +3463,8 @@ class Handler(BaseHTTPRequestHandler):
     def _ask_places(self, conn):
         """Названия мест из архива — по ним узнаём город в свободной фразе."""
         now = time.time()
-        if ASK_PLACES["list"] and now - ASK_PLACES["ts"] < ASK_PLACES_TTL:
-            return ASK_PLACES["list"]
+        if rt.ASK_PLACES["list"] and now - rt.ASK_PLACES["ts"] < rt.ASK_PLACES_TTL:
+            return rt.ASK_PLACES["list"]
         rows = conn.execute(
             "SELECT DISTINCT place FROM photos"
             " WHERE place IS NOT NULL AND place <> '' LIMIT 4000").fetchall()
@@ -6284,8 +3476,8 @@ class Handler(BaseHTTPRequestHandler):
                 out.append((key, name))
         # длинные раньше: «Нижний Новгород» должен победить «Новгород»
         out.sort(key=lambda x: -len(x[0]))
-        ASK_PLACES["list"] = out
-        ASK_PLACES["ts"] = now
+        rt.ASK_PLACES["list"] = out
+        rt.ASK_PLACES["ts"] = now
         return out
 
     def _ask_extract(self, conn, text):
@@ -6303,7 +3495,7 @@ class Handler(BaseHTTPRequestHandler):
 
         # 1) год
         for i, w in enumerate(words):
-            m = ASK_YEAR_RE.search(w)
+            m = rt.ASK_YEAR_RE.search(w)
             if m:
                 years.append(int(m.group(1)))
                 drop[i] = True
@@ -6334,7 +3526,7 @@ class Handler(BaseHTTPRequestHandler):
             if i + 1 >= len(lowered):
                 continue
             nxt = lowered[i + 1]
-            if nxt not in ASK_SEASONS:
+            if nxt not in rt.ASK_SEASONS:
                 continue
             if w in ("прошлым", "прошлой", "прошлую", "прошлого"):
                 # сезон тянется через Новый год: «прошлой зимой» в январе —
@@ -6358,11 +3550,11 @@ class Handler(BaseHTTPRequestHandler):
 
         # 3) сезон и месяцы
         for i, w in enumerate(lowered):
-            if w in ASK_SEASONS:
-                months.extend(ASK_SEASONS[w])
+            if w in rt.ASK_SEASONS:
+                months.extend(rt.ASK_SEASONS[w])
                 drop[i] = True
-            elif w in ASK_MONTHS:
-                months.append(ASK_MONTHS[w])
+            elif w in rt.ASK_MONTHS:
+                months.append(rt.ASK_MONTHS[w])
                 drop[i] = True
         months = sorted(set(months))
 
@@ -6384,7 +3576,7 @@ class Handler(BaseHTTPRequestHandler):
                 drop[j] = True
 
         rest = " ".join(w for k, w in enumerate(words)
-                        if not drop[k] and fold(w) not in ASK_NOISE)
+                        if not drop[k] and fold(w) not in rt.ASK_NOISE)
         return {"years": years, "year": year, "months": months,
                 "place": place, "rest": rest}
 
@@ -6563,14 +3755,14 @@ class Handler(BaseHTTPRequestHandler):
         body = {"q": text, "k": k, "offset": 0}
         try:
             req = urllib.request.Request(
-                SEARCH_URL + "/search",
+                rt.SEARCH_URL + "/search",
                 data=json.dumps(body).encode("utf-8"),
                 headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT) as r:
+            with urllib.request.urlopen(req, timeout=rt.SEARCH_TIMEOUT) as r:
                 payload = json.loads(r.read().decode("utf-8"))
         except Exception as e:  # noqa: BLE001
-            SEARCH_HEALTH["ok"] = False
-            SEARCH_HEALTH["ts"] = time.time()
+            rt.SEARCH_HEALTH["ok"] = False
+            rt.SEARCH_HEALTH["ts"] = time.time()
             return None, None, {"error": "сервис поиска недоступен: %s" % type(e).__name__}
         hits = payload.get("results") or []
         scores = {int(h["photo_id"]): h.get("score", 0.0) for h in hits}
@@ -6586,10 +3778,10 @@ class Handler(BaseHTTPRequestHandler):
         body = {"id": int(photo_id), "k": k, "offset": 0}
         try:
             req = urllib.request.Request(
-                SEARCH_URL + "/similar",
+                rt.SEARCH_URL + "/similar",
                 data=json.dumps(body).encode("utf-8"),
                 headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT) as r:
+            with urllib.request.urlopen(req, timeout=rt.SEARCH_TIMEOUT) as r:
                 payload = json.loads(r.read().decode("utf-8"))
         except Exception as e:  # noqa: BLE001
             return None, None, {"error": "сервис поиска недоступен: %s" % type(e).__name__}
@@ -6625,9 +3817,9 @@ class Handler(BaseHTTPRequestHandler):
         if src is None:
             return out
         out["source"] = {"id": src["id"], "name": src["name"]}
-        if not SEARCH_URL or not self._search_alive():
+        if not rt.SEARCH_URL or not self._search_alive():
             return out
-        order, scores, meta = self._similar_hits(pid, SEARCH_MAX_K)
+        order, scores, meta = self._similar_hits(pid, rt.SEARCH_MAX_K)
         if order is None:
             out["error"] = (meta or {}).get("error") or "сервис поиска недоступен"
             return out
@@ -6658,7 +3850,7 @@ class Handler(BaseHTTPRequestHandler):
         out["total"] = total
         out["items"] = items
         out["photos"] = items
-        out["truncated"] = len(order) >= SEARCH_MAX_K
+        out["truncated"] = len(order) >= rt.SEARCH_MAX_K
         return out
 
     def _note_hit_rows(self, query, user, text, skip, limit=200):
@@ -6867,7 +4059,7 @@ class Handler(BaseHTTPRequestHandler):
         base = {k: list(v) for k, v in query.items()}
         base["q"] = [""]
         base["cluster"] = [",".join(str(c) for c in clusters)]
-        base["limit"] = [str(SEARCH_MAX_K)]
+        base["limit"] = [str(rt.SEARCH_MAX_K)]
         base["offset"] = ["0"]
 
         win = self._birth_window(days)
@@ -6887,7 +4079,7 @@ class Handler(BaseHTTPRequestHandler):
         alive = self._search_alive()
         cos = {}
         if alive and fold(sem_text):
-            _ids, _scores, meta = self._sem_hits(sem_text, SEARCH_MAX_K)
+            _ids, _scores, meta = self._sem_hits(sem_text, rt.SEARCH_MAX_K)
             cos = (meta or {}).get("cos") or {}
 
         def ranked(part):
@@ -7011,7 +4203,7 @@ class Handler(BaseHTTPRequestHandler):
                " COALESCE(taken, mtime) DESC LIMIT ?")
         with db() as conn:
             file_ids = [r[0] for r in conn.execute(
-                sql, params + [pat, pat, head, pat, SEARCH_MAX_K])]
+                sql, params + [pat, pat, head, pat, rt.SEARCH_MAX_K])]
 
         # 1б) заметки: свой текст, свои слова. Стоят после имён файлов (точное
         # совпадение названия всё-таки сильнее) и перед смысловыми: человек,
@@ -7024,7 +4216,7 @@ class Handler(BaseHTTPRequestHandler):
                 note_ids = [r[0] for r in conn.execute(
                     "SELECT id FROM photos WHERE " + base_where + " AND " + nsql +
                     " ORDER BY COALESCE(taken, mtime) DESC LIMIT ?",
-                    params + nparams + [SEARCH_MAX_K])]
+                    params + nparams + [rt.SEARCH_MAX_K])]
 
         # 2) смысловые
         # 2) смысловые. В составном запросе текст описания приходит отдельно:
@@ -7034,7 +4226,7 @@ class Handler(BaseHTTPRequestHandler):
         alive = self._search_alive()
         sem_ids, scores, meta = [], {}, {}
         if alive and fold(sem_text):
-            sem_ids, scores, meta = self._sem_hits(sem_text, SEARCH_MAX_K)
+            sem_ids, scores, meta = self._sem_hits(sem_text, rt.SEARCH_MAX_K)
 
         seen, pool = set(), []
         for pid in file_ids + note_ids + (sem_ids or []):
@@ -7072,8 +4264,8 @@ class Handler(BaseHTTPRequestHandler):
         total = len(ranked)
 
         # у смысловой части нет честного «всего» — отдаём флаг усечения
-        truncated = (len(file_ids) >= SEARCH_MAX_K or
-                     (alive and len(sem_ids) >= SEARCH_MAX_K))
+        truncated = (len(file_ids) >= rt.SEARCH_MAX_K or
+                     (alive and len(sem_ids) >= rt.SEARCH_MAX_K))
         page = ranked[offset:offset + limit]
         fc = self._face_counts([r["id"] for r in page])
         cos = meta.pop("cos", {}) or {}
@@ -7100,7 +4292,7 @@ class Handler(BaseHTTPRequestHandler):
         """
         text = (query.get("q", [""])[0] or "").strip()
         if not text:
-            return self._ids_sql(query, user)[:ID_MAX]
+            return self._ids_sql(query, user)[:rt.ID_MAX]
         base_q = dict(query)
         base_q["q"] = [""]
         where, params = self._filters(base_q, user)
@@ -7115,7 +4307,7 @@ class Handler(BaseHTTPRequestHandler):
                " ORDER BY CASE WHEN name_fold LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END,"
                " COALESCE(taken, mtime) DESC LIMIT ?")
         with db() as conn:
-            pool = [r[0] for r in conn.execute(sql, params + [pat, pat, head, ID_MAX])]
+            pool = [r[0] for r in conn.execute(sql, params + [pat, pat, head, rt.ID_MAX])]
         seen = set(pool)
         # заметки идут сразу за именами файлов, как и в выдаче поиска
         nsql, nparams = notes_match_sql(text)
@@ -7124,22 +4316,22 @@ class Handler(BaseHTTPRequestHandler):
                 for (pid,) in conn.execute(
                         "SELECT id FROM photos WHERE " + " AND ".join(where) +
                         " AND " + nsql + " ORDER BY COALESCE(taken, mtime) DESC"
-                        " LIMIT ?", params + nparams + [ID_MAX]):
+                        " LIMIT ?", params + nparams + [rt.ID_MAX]):
                     if pid not in seen:
                         seen.add(pid)
                         pool.append(pid)
         if self._search_alive():
-            for pid in self._sem_hits(text, ID_MAX)[0] or []:
+            for pid in self._sem_hits(text, rt.ID_MAX)[0] or []:
                 if pid not in seen:
                     seen.add(pid)
                     pool.append(pid)
-        return pool[:ID_MAX]
+        return pool[:rt.ID_MAX]
 
     def _ids(self, query, user):
         """GET /api/ids: что именно уйдёт в альбом, если нажать «Собрать»."""
         ids = self._view_ids(query, user)
         return {"ids": ids, "total": len(ids),
-                "truncated": len(ids) >= ID_MAX}
+                "truncated": len(ids) >= rt.ID_MAX}
 
     def _ids_sql(self, query, user):
         """Все id под фильтры, без лимита страницы. Для дерева годов."""
@@ -7163,7 +4355,7 @@ class Handler(BaseHTTPRequestHandler):
         months = sorted({d[:2] for d in win if len(d) == 5})
         cos = {}
         if fold(sem_text) and self._search_alive():
-            meta = self._sem_hits(sem_text, SEARCH_MAX_K)[2] or {}
+            meta = self._sem_hits(sem_text, rt.SEARCH_MAX_K)[2] or {}
             cos = meta.get("cos") or {}
 
         def sql_ids(extra, drop_cluster=False):
@@ -7220,10 +4412,10 @@ class Handler(BaseHTTPRequestHandler):
                    " COALESCE(taken, mtime) DESC LIMIT ?")
             with db() as conn:
                 file_ids = [r[0] for r in conn.execute(
-                    sql, params + [pat, head, SEARCH_MAX_K])]
+                    sql, params + [pat, head, rt.SEARCH_MAX_K])]
         sem_ids = []
         if needle and self._search_alive():
-            sem_ids = self._sem_hits(text, SEARCH_MAX_K)[0] or []
+            sem_ids = self._sem_hits(text, rt.SEARCH_MAX_K)[0] or []
         seen, pool = set(), []
         for pid in file_ids + list(sem_ids):
             if pid not in seen:
@@ -7363,15 +4555,15 @@ class Handler(BaseHTTPRequestHandler):
     # ---------------------------------------------------------------- дубликаты
     def _dups_fetch(self, threshold):
         """Сырые группы от сервиса поиска. limit=0 — «все группы одним куском»."""
-        if not SEARCH_URL:
+        if not rt.SEARCH_URL:
             return None, "сервис поиска не настроен (SEARCH_URL)"
         body = {"threshold": threshold, "min_group": 2, "limit": 0}
         try:
             req = urllib.request.Request(
-                SEARCH_URL + "/dups",
+                rt.SEARCH_URL + "/dups",
                 data=json.dumps(body).encode("utf-8"),
                 headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT) as r:
+            with urllib.request.urlopen(req, timeout=rt.SEARCH_TIMEOUT) as r:
                 return json.loads(r.read().decode("utf-8")), None
         except Exception as e:  # noqa: BLE001
             return None, "сервис поиска недоступен: %s" % type(e).__name__
@@ -7403,10 +4595,10 @@ class Handler(BaseHTTPRequestHandler):
                "extra": 0, "extra_bytes": 0, "groups": [], "limit": limit,
                "offset": offset, "semantic": False}
         now = time.time()
-        cached = DUP_CACHE.get("data")
-        if (cached and not DUP_CACHE.get("stale")
-                and DUP_CACHE.get("key") == round(t, 4)
-                and now - DUP_CACHE.get("ts", 0) < DUP_TTL):
+        cached = rt.DUP_CACHE.get("data")
+        if (cached and not rt.DUP_CACHE.get("stale")
+                and rt.DUP_CACHE.get("key") == round(t, 4)
+                and now - rt.DUP_CACHE.get("ts", 0) < rt.DUP_TTL):
             return self._dups_pack(cached, out, limit, offset, want_auto)
 
         payload, err = self._dups_fetch(t)
@@ -7465,7 +4657,7 @@ class Handler(BaseHTTPRequestHandler):
             "extra": sum(g["n"] - 1 for g in groups),
             "extra_bytes": sum(g["extra_bytes"] for g in groups),
         }
-        DUP_CACHE.update({"key": round(t, 4), "ts": now, "data": data, "stale": False})
+        rt.DUP_CACHE.update({"key": round(t, 4), "ts": now, "data": data, "stale": False})
         out["semantic"] = True
         return self._dups_pack(data, out, limit, offset, want_auto)
 
@@ -7570,23 +4762,23 @@ class Handler(BaseHTTPRequestHandler):
         """«Санкт-Петербург, 10–14 августа 2022» — поездка, а не один день."""
         a, b = self._ev_day(start, off), self._ev_day(end, off)
         if (a.year, a.month, a.day) == (b.year, b.month, b.day):
-            day = "%d %s %d" % (a.day, EV_MONTHS[a.month - 1], a.year)
+            day = "%d %s %d" % (a.day, rt.EV_MONTHS[a.month - 1], a.year)
         elif a.year == b.year and a.month == b.month:
-            day = "%d–%d %s %d" % (a.day, b.day, EV_MONTHS[a.month - 1], a.year)
+            day = "%d–%d %s %d" % (a.day, b.day, rt.EV_MONTHS[a.month - 1], a.year)
         elif a.year == b.year:
             day = "%d %s — %d %s %d" % (
-                a.day, EV_MONTHS[a.month - 1],
-                b.day, EV_MONTHS[b.month - 1], a.year)
+                a.day, rt.EV_MONTHS[a.month - 1],
+                b.day, rt.EV_MONTHS[b.month - 1], a.year)
         else:
             day = "%d %s %d — %d %s %d" % (
-                a.day, EV_MONTHS[a.month - 1], a.year,
-                b.day, EV_MONTHS[b.month - 1], b.year)
+                a.day, rt.EV_MONTHS[a.month - 1], a.year,
+                b.day, rt.EV_MONTHS[b.month - 1], b.year)
         return ("%s, %s" % (city, day)) if city else day
 
     @staticmethod
     def _ev_holiday(md):
         """Праздник по «ММ-ДД»; None, если день обычный."""
-        for code, label, days in EV_HOLIDAYS:
+        for code, label, days in rt.EV_HOLIDAYS:
             if md in days:
                 return code, label
         return None
@@ -7604,7 +4796,7 @@ class Handler(BaseHTTPRequestHandler):
         файлов, чужие руки), а когда врёт каждый пятый из трёх разных папок,
         это дефолт камеры, и праздник из такого дня — выдумка.
         """
-        if year < EV_HOL_YEAR_MIN:
+        if year < rt.EV_HOL_YEAR_MIN:
             return False
         folders = set()
         wrong = 0
@@ -7642,11 +4834,11 @@ class Handler(BaseHTTPRequestHandler):
         перебирал бы весь архив.
         """
         now = time.time()
-        cached = EV_CACHE["data"]
-        if (cached is not None and not EV_CACHE["stale"]
-                and EV_CACHE["user"] == user["id"]
-                and EV_CACHE.get("tz") == tz
-                and now - EV_CACHE["ts"] < EV_TTL):
+        cached = rt.EV_CACHE["data"]
+        if (cached is not None and not rt.EV_CACHE["stale"]
+                and rt.EV_CACHE["user"] == user["id"]
+                and rt.EV_CACHE.get("tz") == tz
+                and now - rt.EV_CACHE["ts"] < rt.EV_TTL):
             return cached
         vis, vparams = access_sql(user)
         if vis is None:
@@ -7714,7 +4906,7 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             w, h = r["w"] or 0, r["h"] or 0
             # иконки интерфейса, превью кнопок, «сохранённые картинки» 30x20 px
-            if w and h and min(w, h) < EV_TINY_PX:
+            if w and h and min(w, h) < rt.EV_TINY_PX:
                 continue
             name = r["name"] or ""
             stem = name.rsplit(".", 1)[0] if "." in name else name
@@ -7738,13 +4930,13 @@ class Handler(BaseHTTPRequestHandler):
         if items:
             keep, run = [], [items[0]]
             for prev, cur in zip(items, items[1:], strict=False):
-                if cur["ts"] - prev["ts"] < EV_BATCH_GAP:
+                if cur["ts"] - prev["ts"] < rt.EV_BATCH_GAP:
                     run.append(cur)
                 else:
-                    if len(run) < EV_BATCH_RUN:
+                    if len(run) < rt.EV_BATCH_RUN:
                         keep.extend(run)
                     run = [cur]
-            if len(run) < EV_BATCH_RUN:
+            if len(run) < rt.EV_BATCH_RUN:
                 keep.extend(run)
             items = keep
         if not items:
@@ -7791,7 +4983,7 @@ class Handler(BaseHTTPRequestHandler):
         for (code, label, y), group in hol.items():
             group = cand_of(group)
             photos = [i for i in group if i["kind"] == "photo"]
-            if len(photos) < EV_HOL_MIN:
+            if len(photos) < rt.EV_HOL_MIN:
                 continue
             # Дата должна быть однозначной. Камера без часов пишет всем
             # снимкам один и тот же день (1980-01-01, 2005-01-01 и т. п.),
@@ -7848,12 +5040,12 @@ class Handler(BaseHTTPRequestHandler):
             for y, group in per_year.items():
                 group = cand_of(group)
                 photos = [i for i in group if i["kind"] == "photo"]
-                if len(photos) < EV_BD_MIN:
+                if len(photos) < rt.EV_BD_MIN:
                     continue
                 key = "pb:%d:%d" % (b["id"], y)
                 if key in skipped:
                     continue
-                day = "%d %s" % (int(md[3:]), EV_MONTHS[int(md[:2]) - 1])
+                day = "%d %s" % (int(md[3:]), rt.EV_MONTHS[int(md[:2]) - 1])
                 e = pack("birthday", key,
                          "ДР: %s · %s %d" % (bname, day, y), group)
                 if e:
@@ -7866,7 +5058,7 @@ class Handler(BaseHTTPRequestHandler):
         slices = []
         cur = [items[0]]
         for prev, i in zip(items, items[1:], strict=False):
-            if i["ts"] - prev["ts"] <= EV_STEP_S:
+            if i["ts"] - prev["ts"] <= rt.EV_STEP_S:
                 cur.append(i)
             else:
                 slices.append(cur)
@@ -7904,10 +5096,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 a_c, b_c = centroid(prev), centroid(sl)
                 if a_c and b_c:
-                    same = km(a_c[0], a_c[1], b_c[0], b_c[1]) <= EV_MERGE_KM
+                    same = km(a_c[0], a_c[1], b_c[0], b_c[1]) <= rt.EV_MERGE_KM
             # Заодно не даём событию разрастись в многодневку: если после
             # склейки выходит больше 18 часов, это уже не «этот день».
-            if same and gap <= EV_PAUSE_S and (sl[-1]["ts"] - prev[0]["ts"]) <= 18 * 3600:
+            if same and gap <= rt.EV_PAUSE_S and (sl[-1]["ts"] - prev[0]["ts"]) <= 18 * 3600:
                 prev.extend(sl)
             else:
                 merged.append(sl)
@@ -7938,10 +5130,10 @@ class Handler(BaseHTTPRequestHandler):
             last = trips[-1]
             gap = day[0]["ts"] - last[-1][-1]["ts"]
             a_c, b_c = centroid(last[-1]), centroid(day)
-            near = bool(a_c and b_c) and km(a_c[0], a_c[1], b_c[0], b_c[1]) <= EV_TRIP_KM
+            near = bool(a_c and b_c) and km(a_c[0], a_c[1], b_c[0], b_c[1]) <= rt.EV_TRIP_KM
             both_home = bool(home) and city_of(last[-1]) == home and city_of(day) == home
-            if (near and not both_home and gap <= EV_TRIP_GAP_S
-                    and day[-1]["ts"] - last[0][0]["ts"] <= EV_TRIP_SPAN_S):
+            if (near and not both_home and gap <= rt.EV_TRIP_GAP_S
+                    and day[-1]["ts"] - last[0][0]["ts"] <= rt.EV_TRIP_SPAN_S):
                 last.append(day)
             else:
                 trips.append([day])
@@ -7965,11 +5157,11 @@ class Handler(BaseHTTPRequestHandler):
                 # без места это «какой-то день» — такое больше не предлагаем
                 continue
             dur = flat[-1]["ts"] - flat[0]["ts"]
-            if dur < EV_MIN_DUR_S:
+            if dur < rt.EV_MIN_DUR_S:
                 continue
             group = cand_of(flat)
             photos = [i for i in group if i["kind"] == "photo"]
-            need = EV_HOME_MIN if city == home else EV_PLACE_MIN
+            need = rt.EV_HOME_MIN if city == home else rt.EV_PLACE_MIN
             if len(photos) < need:
                 continue
             key = "pp:%s:%d" % (city, int(flat[0]["ts"]))
@@ -7987,7 +5179,7 @@ class Handler(BaseHTTPRequestHandler):
             keep = []
             for e in events:
                 own = e.pop("_own", False)
-                if own or sum(1 for i in e["ids"] if i in my_photos) >= EV_PERSON_MIN:
+                if own or sum(1 for i in e["ids"] if i in my_photos) >= rt.EV_PERSON_MIN:
                     keep.append(e)
             events = keep
 
@@ -8000,7 +5192,7 @@ class Handler(BaseHTTPRequestHandler):
             if e:
                 theme_packed.append(e)
         theme_packed.sort(key=lambda e: -e["photos"])
-        events.extend(theme_packed[:TH_CHIPS])
+        events.extend(theme_packed[:rt.TH_CHIPS])
 
         # Крупное вперёд, но по очереди: если сортировать только по размеру,
         # пять чипов забьют поездки, и праздники с днями рождения человек
@@ -8017,7 +5209,7 @@ class Handler(BaseHTTPRequestHandler):
                 if buckets[k]:
                     mixed.append(buckets[k].pop(0))
         events = mixed
-        EV_CACHE.update({"ts": now, "user": user["id"], "tz": tz,
+        rt.EV_CACHE.update({"ts": now, "user": user["id"], "tz": tz,
                          "data": events, "stale": False})
         return events
 
@@ -8033,11 +5225,11 @@ class Handler(BaseHTTPRequestHandler):
         Кэш отдельный и долгий: темы не про свежесть, а каждый промах — это
         десяток запросов к сервису поиска по 0.2 с.
         """
-        if not SEARCH_URL:
+        if not rt.SEARCH_URL:
             return []
         now = time.time()
-        got = TH_CACHE.get(user["id"])
-        if got and now - got[0] < TH_TTL:
+        got = rt.TH_CACHE.get(user["id"])
+        if got and now - got[0] < rt.TH_TTL:
             found = got[1]
         else:
             # Тем почти полсотни, а каждый запрос — обращение к сервису
@@ -8046,15 +5238,15 @@ class Handler(BaseHTTPRequestHandler):
             # человек каждый раз видит другие подборки.
             found = list(got[1]) if got else []
             have = {x[0] for x in found}
-            pool = [x for x in EV_THEMES if x[0] not in have]
+            pool = [x for x in rt.EV_THEMES if x[0] not in have]
             for slug, title, query in random.sample(
-                    pool, min(TH_SAMPLE, len(pool))):
+                    pool, min(rt.TH_SAMPLE, len(pool))):
                 try:
-                    body = json.dumps({"q": query, "k": TH_K}).encode("utf-8")
+                    body = json.dumps({"q": query, "k": rt.TH_K}).encode("utf-8")
                     req = urllib.request.Request(
-                        SEARCH_URL + "/search", body,
+                        rt.SEARCH_URL + "/search", body,
                         {"Content-Type": "application/json"})
-                    with urllib.request.urlopen(req, timeout=TH_TIMEOUT) as r:
+                    with urllib.request.urlopen(req, timeout=rt.TH_TIMEOUT) as r:
                         data = json.load(r)
                 except Exception:
                     # сервис поиска лежит — просто нет тематических подсказок,
@@ -8071,13 +5263,13 @@ class Handler(BaseHTTPRequestHandler):
                 thr = max(p99 * 1.30, top1 * 0.70)
                 ids = [int(x["photo_id"]) for x in res
                        if float(x.get("cos") or 0.0) >= thr]
-                if len(ids) < TH_MIN:
+                if len(ids) < rt.TH_MIN:
                     continue
-                found.append((slug, title, ids[:TH_MAX]))
+                found.append((slug, title, ids[:rt.TH_MAX]))
             # старые темы не выбрасываем — они и есть банк; режем только
             # хвост, чтобы память не росла бесконечно
-            found = found[-TH_BANK_MAX:]
-            TH_CACHE[user["id"]] = (now, found)
+            found = found[-rt.TH_BANK_MAX:]
+            rt.TH_CACHE[user["id"]] = (now, found)
         if not found:
             return []
         vis, vparams = access_sql(user)
@@ -8107,16 +5299,16 @@ class Handler(BaseHTTPRequestHandler):
                     if r["id"] in docs or r["ts"] is None:
                         continue
                     w, h = r["w"] or 0, r["h"] or 0
-                    if w and h and min(w, h) < EV_TINY_PX:
+                    if w and h and min(w, h) < rt.EV_TINY_PX:
                         continue
                     group.append({"id": r["id"], "path": r["path"],
                                   "kind": r["kind"], "w": w, "h": h,
                                   "ts": float(r["ts"]), "y": 0, "md": ""})
-                if len(group) < TH_MIN:
+                if len(group) < rt.TH_MIN:
                     continue
                 days = {time.strftime("%Y-%m-%d", time.gmtime(i["ts"]))
                         for i in group}
-                if len(days) < TH_DAYS:
+                if len(days) < rt.TH_DAYS:
                     continue
                 out.append({"kind": "theme", "key": key, "title": title,
                             "group": group})
@@ -8132,9 +5324,9 @@ class Handler(BaseHTTPRequestHandler):
         # Тем в кэше шесть, а показываем три: каждый заход в приложение —
         # другой набор. Сами события при этом не трогаем.
         themes = [e for e in events if e.get("kind") == "theme"]
-        if len(themes) > TH_PICK:
+        if len(themes) > rt.TH_PICK:
             rest = [e for e in events if e.get("kind") != "theme"]
-            events = rest + random.sample(themes, TH_PICK)
+            events = rest + random.sample(themes, rt.TH_PICK)
         out = []
         for e in events[:limit]:
             out.append({
@@ -8162,7 +5354,7 @@ class Handler(BaseHTTPRequestHandler):
         # полуночи 31 декабря год события зависит от пояса, и с другим поясом
         # ключ не нашёлся бы — человек получил бы «обновите страницу» на ровном
         # месте.
-        tz = EV_CACHE.get("tz") if EV_CACHE.get("user") == user["id"] else None
+        tz = rt.EV_CACHE.get("tz") if rt.EV_CACHE.get("user") == user["id"] else None
         events = self._events_compute(user, tz)
         ev = next((e for e in events if e["key"] == key), None)
         if ev is None:
@@ -8205,8 +5397,8 @@ class Handler(BaseHTTPRequestHandler):
                 " VALUES (?,?,?,?,?,?)",
                 (vid, key, ev["start"], ev["end"], ev["place"], now))
             conn.commit()
-        EV_CACHE["stale"] = True
-        drop_caches()
+        rt.EV_CACHE["stale"] = True
+        rt.drop_caches()
         self._json(200, {"ok": True, "album_id": vid, "title": title,
                          "added": added})
 
@@ -8221,7 +5413,7 @@ class Handler(BaseHTTPRequestHandler):
             conn.execute("INSERT OR IGNORE INTO event_skip (key, created)"
                          " VALUES (?,?)", (key, time.time()))
             conn.commit()
-        EV_CACHE["stale"] = True
+        rt.EV_CACHE["stale"] = True
         self._json(200, {"ok": True})
 
     def _photos(self, query, user):
@@ -8406,13 +5598,13 @@ class Handler(BaseHTTPRequestHandler):
             self._serve_file(real)
             return
         if path.startswith("/img/tv/full/"):
-            size = TV_FULL_SIZE
+            size = rt.TV_FULL_SIZE
         elif path.startswith("/img/tv/thumb/"):
-            size = TV_THUMB_SIZE
+            size = rt.TV_THUMB_SIZE
         elif path.startswith("/img/thumb/"):
-            size = THUMB_SIZE
+            size = rt.THUMB_SIZE
         else:
-            size = PREVIEW_SIZE
+            size = rt.PREVIEW_SIZE
         data = render(real, size)
         if data is None:
             # Заглушку не кэшируем: файл могут починить.
@@ -8431,7 +5623,7 @@ class Handler(BaseHTTPRequestHandler):
         if os.path.isfile(alt):
             real = alt
         ext = os.path.splitext(real)[1].lower()
-        ctype = CTYPES.get(ext, "application/octet-stream")
+        ctype = rt.CTYPES.get(ext, "application/octet-stream")
         try:
             size = os.path.getsize(real)
             fh = open(real, "rb")
@@ -8507,7 +5699,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._json(404, {"error": "not found"})
             return
-        size = THUMB_SIZE
+        size = rt.THUMB_SIZE
         with db() as conn:
             row = conn.execute(
                 "SELECT photo_id, x1, y1, x2, y2 FROM face_cluster WHERE id = ?",
@@ -8718,7 +5910,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         token = secrets.token_urlsafe(18)
         now = time.time()
-        ttl = SHARE_TTL_DAYS * 86400 if SHARE_TTL_DAYS > 0 else 100 * 365 * 86400
+        ttl = rt.SHARE_TTL_DAYS * 86400 if rt.SHARE_TTL_DAYS > 0 else 100 * 365 * 86400
         expires = now + ttl
         name = os.path.basename(real)
         with db() as conn:
@@ -9039,19 +6231,19 @@ class Handler(BaseHTTPRequestHandler):
                 # Видео отдаём целиком: браузер сам играет его потоком.
                 self._serve_file(real)
                 return
-            data = render_poster(real, TV_THUMB_SIZE)
+            data = render_poster(real, rt.TV_THUMB_SIZE)
             if not data:
                 # Бывает, что ffmpeg не смог снять кадр: пусть в сетке будет
                 # заглушка, а не битая картинка.
-                data = placeholder(TV_THUMB_SIZE)
+                data = placeholder(rt.TV_THUMB_SIZE)
             if data:
                 self._send(200, data, "image/jpeg", cache=True)
                 return
             self._json(404, {"error": "no poster"})
             return
-        data = render(real, TV_FULL_SIZE if full else TV_THUMB_SIZE)
+        data = render(real, rt.TV_FULL_SIZE if full else rt.TV_THUMB_SIZE)
         if data is None:
-            placeholder_img = placeholder(TV_THUMB_SIZE)
+            placeholder_img = placeholder(rt.TV_THUMB_SIZE)
             if placeholder_img:
                 self._send(200, placeholder_img, "image/jpeg", cache=False)
             else:
@@ -9065,9 +6257,9 @@ class Handler(BaseHTTPRequestHandler):
         if row is None or photo is None:
             self._json(404 if row is not None else 403, {"error": "нет доступа"})
             return
-        data = render_poster(photo["path"], TV_FULL_SIZE)
+        data = render_poster(photo["path"], rt.TV_FULL_SIZE)
         if not data:
-            data = placeholder(TV_THUMB_SIZE)
+            data = placeholder(rt.TV_THUMB_SIZE)
         if not data:
             self._json(404, {"error": "no poster"})
             return
@@ -9124,9 +6316,9 @@ class Handler(BaseHTTPRequestHandler):
         if size <= 0:
             self._json(400, {"error": "пустой файл"})
             return
-        if size > GUEST_MAX_FILE:
+        if size > rt.GUEST_MAX_FILE:
             self._json(413, {"error": "файл больше %d МБ"
-                                      % (GUEST_MAX_FILE // (1024 * 1024))})
+                                      % (rt.GUEST_MAX_FILE // (1024 * 1024))})
             return
         name = uploads._safe_name(unquote(self.headers.get("X-File-Name") or ""))
         target = self._guest_target_dir(row)
@@ -9134,11 +6326,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"error": "некуда сохранять"})
             return
         try:
-            os.makedirs(GUEST_TMP, exist_ok=True)
+            os.makedirs(rt.GUEST_TMP, exist_ok=True)
         except OSError as exc:
             self._json(500, {"error": "нет временной папки: %s" % exc})
             return
-        tmp = os.path.join(GUEST_TMP, secrets.token_hex(8) + ".part")
+        tmp = os.path.join(rt.GUEST_TMP, secrets.token_hex(8) + ".part")
         got = 0
         try:
             with open(tmp, "wb") as fh:
@@ -9215,10 +6407,10 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.Error as exc:
             self._json(500, {"error": "файл лёг, но база не обновилась: %s" % exc})
             return
-        FOLDER_CACHE["ts"] = 0.0
-        FOLDER_CACHE["data"].clear()
-        ALBUMS_CACHE["ts"] = 0.0
-        ALBUMS_CACHE["data"].clear()
+        rt.FOLDER_CACHE["ts"] = 0.0
+        rt.FOLDER_CACHE["data"].clear()
+        rt.ALBUMS_CACHE["ts"] = 0.0
+        rt.ALBUMS_CACHE["data"].clear()
         photo = None
         if photo_id:
             with db() as conn:
@@ -9338,7 +6530,7 @@ document.getElementById('openApp').addEventListener('click', function (e) {
         if row is None or not os.path.isfile(row["path"]):
             self._send(404, b"gone", "text/plain; charset=utf-8")
             return
-        data = render_poster(row["path"], PREVIEW_SIZE)
+        data = render_poster(row["path"], rt.PREVIEW_SIZE)
         if not data:
             data = b""
             self._send(404, b"no poster", "text/plain; charset=utf-8")
@@ -9363,7 +6555,7 @@ document.getElementById('openApp').addEventListener('click', function (e) {
             real = row["path"]
             name = os.path.basename(real)
             ext = os.path.splitext(real)[1].lower()
-            ctype = CTYPES.get(ext, "application/octet-stream")
+            ctype = rt.CTYPES.get(ext, "application/octet-stream")
             if ctype.startswith("video/"):
                 ctype = "application/octet-stream"
             try:
@@ -9398,9 +6590,9 @@ document.getElementById('openApp').addEventListener('click', function (e) {
             # а обложка-кадр тут только мешала бы.
             self._serve_file(row["path"])
             return
-        data = render(row["path"], PREVIEW_SIZE)
+        data = render(row["path"], rt.PREVIEW_SIZE)
         if data is None:
-            data = placeholder(PREVIEW_SIZE)
+            data = placeholder(rt.PREVIEW_SIZE)
         if data is None:
             self._json(500, {"error": "cannot render"})
             return
@@ -9415,13 +6607,13 @@ document.getElementById('openApp').addEventListener('click', function (e) {
                 return {"parent": parent, "folders": []}
             bases = [real]
         else:
-            bases = list(ROOTS)
+            bases = list(rt.ROOTS)
         out = []
         for base in bases:
             try:
                 subs = sorted(d for d in os.listdir(base)
                               if os.path.isdir(os.path.join(base, d))
-                              and d not in SKIP_DIRS and not d.startswith("."))
+                              and d not in rt.SKIP_DIRS and not d.startswith("."))
             except OSError:
                 subs = []
             for name in subs:
@@ -9431,12 +6623,12 @@ document.getElementById('openApp').addEventListener('click', function (e) {
     def _admin_roots(self, admin):
         """Добавить/удалить путь из корней сканирования нельзя на лету (нужен рестарт),
         поэтому отдаём просто подтверждение — оставлено как заготовка."""
-        self._json(200, {"all_roots": ROOTS})
+        self._json(200, {"all_roots": rt.ROOTS})
 
     # ---- мобильное приложение
     @staticmethod
     def _app_path():
-        return os.path.join(APP_DIR, APP_APK)
+        return os.path.join(rt.APP_DIR, rt.APP_APK)
 
     def _app_version(self):
         """Паспорт APK: версия, размер, дата. Врать не умеем — нет файла, нет и версии."""
@@ -9444,7 +6636,7 @@ document.getElementById('openApp').addEventListener('click', function (e) {
         if not os.path.isfile(full):
             return {"ok": False, "version": "", "size": 0, "url": "/app.apk"}
         meta = {}
-        mpath = os.path.join(APP_DIR, APP_META)
+        mpath = os.path.join(rt.APP_DIR, rt.APP_META)
         if os.path.isfile(mpath):
             try:
                 with open(mpath, "r", encoding="utf-8") as fh:
@@ -9477,7 +6669,7 @@ document.getElementById('openApp').addEventListener('click', function (e) {
         if size > 200 * 1024 * 1024:
             self._json(413, {"error": "файл больше 200 МБ"})
             return
-        os.makedirs(APP_DIR, exist_ok=True)
+        os.makedirs(rt.APP_DIR, exist_ok=True)
         tmp = self._app_path() + ".part"
         left = size
         with open(tmp, "wb") as fh:
@@ -9502,7 +6694,7 @@ document.getElementById('openApp').addEventListener('click', function (e) {
             "uploaded": int(time.time()),
             "by": user.get("username", ""),
         }
-        with open(os.path.join(APP_DIR, APP_META), "w", encoding="utf-8") as fh:
+        with open(os.path.join(rt.APP_DIR, rt.APP_META), "w", encoding="utf-8") as fh:
             json.dump(meta, fh, ensure_ascii=False)
         print("APK обновлён:", meta, flush=True)
         self._json(200, dict(ok=True, **meta))
@@ -9529,7 +6721,7 @@ document.getElementById('openApp').addEventListener('click', function (e) {
             shutil.copyfileobj(fh, self.wfile, 64 * 1024)
 
     def _static_file(self, name, ctype):
-        full = os.path.join(STATIC_DIR, name)
+        full = os.path.join(rt.STATIC_DIR, name)
         if not os.path.isfile(full):
             self._json(404, {"error": "not found"})
             return
@@ -9548,7 +6740,7 @@ document.getElementById('openApp').addEventListener('click', function (e) {
         if not name:
             self._json(404, {"error": "not found"})
             return
-        full = os.path.join(STATIC_DIR, name)
+        full = os.path.join(rt.STATIC_DIR, name)
         if not os.path.isfile(full):
             self._json(404, {"error": "not found"})
             return
@@ -9561,7 +6753,7 @@ document.getElementById('openApp').addEventListener('click', function (e) {
 
 def main():
     init_db()
-    os.makedirs(CACHE_DIR, exist_ok=True)
+    os.makedirs(rt.CACHE_DIR, exist_ok=True)
     with db() as conn:
         auth.ensure_admin(conn, log=lambda m: print(m, flush=True))
     threading.Thread(target=scan_loop, daemon=True).start()
@@ -9571,12 +6763,12 @@ def main():
         threading.Thread(target=warm_posters, daemon=True).start()
     if PROXY_WARM:
         threading.Thread(target=warm_proxies, daemon=True).start()
-    if PRUNE_EVERY > 0:
+    if rt.PRUNE_EVERY > 0:
         threading.Thread(target=prune_loop, daemon=True).start()
     threading.Thread(target=geo_loop, daemon=True).start()
     threading.Thread(target=trash_loop, daemon=True).start()
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    print("gallery listening on :%d, roots=%s" % (PORT, ROOTS), flush=True)
+    srv = ThreadingHTTPServer(("0.0.0.0", rt.PORT), Handler)
+    print("gallery listening on :%d, roots=%s" % (rt.PORT, rt.ROOTS), flush=True)
     srv.serve_forever()
 
 

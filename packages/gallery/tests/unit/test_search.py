@@ -10,6 +10,7 @@ import os
 import pytest
 
 from gallery import app as gapp
+from gallery import runtime as rt
 
 ROOT = None
 
@@ -21,7 +22,7 @@ def ts(*args):
 @pytest.fixture
 def store(app, conn, admin_user):
     global ROOT
-    ROOT = app.ROOTS[0]
+    ROOT = rt.ROOTS[0]
     for table in ("photos", "face_cluster", "face_member", "face_alias",
                   "name_form", "user_kin", "city_cache"):
         try:
