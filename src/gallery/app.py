@@ -22,8 +22,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import auth
-import uploads
+from . import auth, uploads
 from urllib.parse import parse_qs, quote as urlquote, unquote, urlparse
 
 try:
@@ -297,7 +296,11 @@ SKIP_DIRS = {"@DockerData", "@apps", "@cache", "@system", "@thumbnail", "@videof
              "@TerraSyncTrash", "@desktop", "@zlog", "lost+found", "@RecycleBox"}
 SKIP_FILE_PREFIXES = (".trashed-", ".@__thumb", "@eaDir", "._")
 SKIP_FILE_NAMES = {"Thumbs.db", "desktop.ini"}
-STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+# Assets live in <repo>/web (formerly static/). The path is resolved from the
+# package location so the container layout (/app/src/gallery + /app/web) works
+# without extra configuration; STATIC_DIR overrides it when needed.
+STATIC_DIR = os.environ.get("STATIC_DIR") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web")
 
 SCAN = {
     "running": False, "seen": 0, "added": 0, "updated": 0, "removed": 0,
@@ -1969,7 +1972,7 @@ def purge_trash(days):
     cutoff = time.time() - max(1, int(days)) * 86400
     files = 0
     total = 0
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, _dirnames, filenames in os.walk(root):
         for name in filenames:
             full = os.path.join(dirpath, name)
             try:
@@ -1984,7 +1987,7 @@ def purge_trash(days):
             except OSError as exc:
                 print("purge_trash: %s: %s" % (full, exc), flush=True)
     # пустые папки дней — за файлами
-    for dirpath, dirnames, filenames in os.walk(root, topdown=False):
+    for dirpath, _dirnames, _filenames in os.walk(root, topdown=False):
         if os.path.realpath(dirpath) == root:
             continue
         try:
@@ -2428,7 +2431,7 @@ def warm_proxies():
         PROXY["total"] = len(todo)
         if todo:
             print("прокси: проверить %d роликов" % len(todo), flush=True)
-        for i, path in enumerate(todo, 1):
+        for _i, path in enumerate(todo, 1):
             state, codec = "skip", ""
             if not os.path.isfile(path):
                 state = "gone"
@@ -7716,7 +7719,7 @@ class Handler(BaseHTTPRequestHandler):
         # съёмка (камера физически не снимает по 20 кадров в секунду минутами)
         if items:
             keep, run = [], [items[0]]
-            for prev, cur in zip(items, items[1:]):
+            for prev, cur in zip(items, items[1:], strict=False):
                 if cur["ts"] - prev["ts"] < EV_BATCH_GAP:
                     run.append(cur)
                 else:
@@ -7844,7 +7847,7 @@ class Handler(BaseHTTPRequestHandler):
         # --- поездки: место, где накопилось много снимков --------------------
         slices = []
         cur = [items[0]]
-        for prev, i in zip(items, items[1:]):
+        for prev, i in zip(items, items[1:], strict=False):
             if i["ts"] - prev["ts"] <= EV_STEP_S:
                 cur.append(i)
             else:
@@ -8494,7 +8497,6 @@ class Handler(BaseHTTPRequestHandler):
         if row is None:
             self._json(404, {"error": "not found"})
             return
-        phot = None
         with db() as conn:
             rr = conn.execute("SELECT path FROM photos WHERE id = ?",
                               (row["photo_id"],)).fetchone()

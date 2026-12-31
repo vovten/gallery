@@ -24,8 +24,8 @@ import pytest
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP = os.path.join(ROOT, "app.py")
-sys.path.insert(0, ROOT)
+SRC = os.path.join(ROOT, "src")
+sys.path.insert(0, SRC)
 
 ADMIN_PASS = "adminpass1"
 
@@ -128,12 +128,13 @@ def server():
         "PYTHONUNBUFFERED": "1",
     })
     out = open(os.path.join(tmp, "server.log"), "wb")
-    cmd = [sys.executable, APP]
+    env["PYTHONPATH"] = SRC + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    cmd = [sys.executable, "-m", "gallery"]
     if os.environ.get("GALLERY_COVERAGE") == "1":
-        # Замер покрытия по-честному: сервер живёт в отдельном процессе, поэтому
-        # покрытие снимаем внутри него самого, а не в процессе тестов.
+        # Honest coverage: the server runs in its own process, so coverage is
+        # collected inside it, not in the test process.
         cmd = [sys.executable, "-m", "coverage", "run", "--parallel-mode",
-               "--source=" + ROOT, APP]
+               "--source=" + SRC, "-m", "gallery"]
     proc = subprocess.Popen(cmd, env=env, stdout=out, stderr=subprocess.STDOUT, cwd=ROOT)
 
     base = "http://127.0.0.1:%d" % port
@@ -155,7 +156,7 @@ def server():
 
     # Пользователей заводим напрямую через auth: экран входа здесь не проверяем.
     import sqlite3
-    import auth
+    from gallery import auth
     conn = sqlite3.connect(env["PHOTO_DB"])
     conn.row_factory = sqlite3.Row
     admin = auth.get_user_by_name(conn, "admin")

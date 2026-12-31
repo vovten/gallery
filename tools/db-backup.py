@@ -191,14 +191,12 @@ def main():
             sys.exit("не скопировал на шару: %s" % out[-300:])
 
         # 2) недельный снимок по понедельникам
-        weekly = ""
         if today.weekday() == 0:
             nas.sh("mkdir -p '%s/weekly'" % PUBLIC)
             wk = "gallery-%s.db" % today.isoformat()
             nas.sh("cp '%s/%s' '%s/weekly/%s'" % (PUBLIC, name, PUBLIC, wk))
             nas.sh("ls -1t '%s/weekly'/*.db | tail -n +%d | xargs -r rm -f" % (
                 PUBLIC, args.weekly_keep + 1))
-            weekly = wk
             print("недельный снимок: %s" % wk)
 
         # 3) чистка на шаре — те же 14

@@ -137,3 +137,24 @@ $D run -d --name gallery --restart unless-stopped -p 8091:80 \
 - Публичные ссылки `/share/<token>` — единственное, что открыто без входа кроме `/health` и `/login`.
 - `/cache` растёт по мере просмотра. При 24806 фото полный кэш миниатюр
   будет ~1–2 GB. 20 MB после первых просмотров.
+
+## Раскладка репозитория и запуск (с 31.12.2026, ветка `refactor/maven-layout`)
+
+Код переехал в `src/gallery/`, статика — в `web/`, запуск через `python -m gallery`
+(или консольная команда `gallery` после `pip install .`). Путь к статике берётся из
+`STATIC_DIR`, по умолчанию — `<корень репозитория>/web`.
+
+```
+src/gallery/app.py      HTTP-сервер и вся доменная логика (пока монолит)
+src/gallery/auth.py     пользователи, сессии, права на каталоги
+src/gallery/uploads.py  приём файлов с телефона
+web/                    index.html, app.js, styles.css, admin.*, login, newyear.js
+```
+
+Docker-образ ставит пакет внутрь (`pip install --no-deps .`) и стартует
+`python -m gallery`; `web/` копируется в `/app/web`, `STATIC_DIR=/app/web`.
+
+**Важно для деплоя:** прежние скрипты (`deploy_app2.py`, `push_file.py`) копировали
+один файл `app.py` в `/app/app.py`. После переезда копировать нужно каталог
+`src/gallery/` целиком (и `web/` при правке фронта). Пока ветка не слита в `main`,
+процедура на прод не применяется — новый деплой-скрипт появится на этапе P5.

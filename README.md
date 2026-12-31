@@ -147,6 +147,34 @@ MIT
 (`*_index.json`), логи и `.venv` — это гигабайты, они восстанавливаются запуском
 скриптов, а не из гита.
 
+## Структура
+
+```
+src/gallery/    код сервиса (app.py, auth.py, uploads.py) — запуск `python -m gallery`
+web/            статика: главная, админка, вход
+tests/          unit/ и integration/ (pytest, живой сервер на временной базе)
+tools/          бэкапы базы и публикация APK
+semantic/       PC: индексация SigLIP, лица, кадры видео
+search/         PC: сервис смыслового поиска, порт 8092
+docs/           план рефакторинга и правила разработки
+```
+
+Модули и правила — в `docs/CONTRIBUTING.md`, поэтапный план — в `docs/PLAN.md`.
+
+## Тесты
+
+```bash
+uv sync --extra dev          # или: pip install -e ".[dev]"
+pytest -q
+```
+
+С покрытием (сервер гасится по SIGINT, иначе coverage не пишет данные):
+
+```bash
+GALLERY_COVERAGE=1 pytest -q
+coverage combine && coverage report --include="src/*"
+```
+
 ## Тесты
 
 ```bash

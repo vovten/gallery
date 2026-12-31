@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "gallery"
 version = "1.50.0"
 description = "Self-hosted photo and video gallery: scanning, thumbnails, events, semantic search"
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "pillow==11.1.0",
@@ -13,33 +14,56 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Everything needed to run the test suite. Installed into the semantic venv on the PC,
+# Everything needed to run the test suite and the linter. Installed on the PC,
 # because the NAS has no build tools.
 dev = [
     "pytest==9.2.0",
     "pytest-cov==7.0.0",
+    "ruff==0.14.0",
 ]
+
+[project.scripts]
+gallery = "gallery.app:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# Integration tests boot the real server on a free port, so the whole suite is a couple
-# of seconds; still, they are marked so a quick unit-only run stays possible.
+# Integration tests boot the real server on a free port, so the whole suite runs in
+# a couple of seconds; the marker still allows a unit-only run.
 markers = [
     "integration: boots the real server and talks HTTP",
     "unit: pure logic, no sockets, no filesystem outside tmp",
 ]
 addopts = "-q"
 
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+# Legacy single-file workers are excluded until they are moved under src/ as well.
+extend-exclude = ["semantic", "search", "index", "web", "tests"]
+
+[tool.ruff.lint]
+# Start with rules that catch real defects (undefined names, dead code, likely bugs).
+# Style rules are enabled separately once the split into modules is finished.
+select = ["F", "E9", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/gallery/app.py" = ["B008"]  # long legacy file, default args are intentional
+
 [tool.coverage.run]
 branch = true
-source = ["."]
+source = ["src"]
 omit = [
     "tests/*",
     "*/semantic/*",
     "*/search/*",
     "*/index/*",
-    "*/venv/*",
-    ".venv/*",
+    "*/.venv/*",
 ]
 
 [tool.coverage.report]

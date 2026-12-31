@@ -259,7 +259,9 @@ def create_user(conn, username, password, is_admin=False, albums_only=False,
         )
         conn.commit()
     except sqlite3.IntegrityError:
-        raise ValueError("Такое имя уже занято")
+        # The unique index on username is the only integrity rule here, so this
+        # always means "name taken"; the cause is dropped to keep the message clean.
+        raise ValueError("Такое имя уже занято") from None
     return get_user(conn, cur.lastrowid)
 
 
