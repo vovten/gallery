@@ -11,6 +11,7 @@
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -127,7 +128,13 @@ def server():
         "PYTHONUNBUFFERED": "1",
     })
     out = open(os.path.join(tmp, "server.log"), "wb")
-    proc = subprocess.Popen([sys.executable, APP], env=env, stdout=out, stderr=subprocess.STDOUT)
+    cmd = [sys.executable, APP]
+    if os.environ.get("GALLERY_COVERAGE") == "1":
+        # Замер покрытия по-честному: сервер живёт в отдельном процессе, поэтому
+        # покрытие снимаем внутри него самого, а не в процессе тестов.
+        cmd = [sys.executable, "-m", "coverage", "run", "--parallel-mode",
+               "--source=" + ROOT, APP]
+    proc = subprocess.Popen(cmd, env=env, stdout=out, stderr=subprocess.STDOUT, cwd=ROOT)
 
     base = "http://127.0.0.1:%d" % port
     ready = False
@@ -175,9 +182,11 @@ def server():
 
     yield srv
 
-    proc.terminate()
+    # Именно SIGINT, а не SIGTERM: по SIGTERM процесс умирает без обработчиков,
+    # и coverage не успевает записать данные на диск.
+    proc.send_signal(signal.SIGINT)
     try:
-        proc.wait(timeout=10)
+        proc.wait(timeout=15)
     except subprocess.TimeoutExpired:
         proc.kill()
     out.close()

@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gallery"
+version = "1.50.0"
+description = "Self-hosted photo and video gallery: scanning, thumbnails, events, semantic search"
+requires-python = ">=3.12"
+dependencies = [
+    "pillow==11.1.0",
+    "pillow-heif==0.21.0",
+]
+
+[project.optional-dependencies]
+# Everything needed to run the test suite. Installed into the semantic venv on the PC,
+# because the NAS has no build tools.
+dev = [
+    "pytest==9.2.0",
+    "pytest-cov==7.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Integration tests boot the real server on a free port, so the whole suite is a couple
+# of seconds; still, they are marked so a quick unit-only run stays possible.
+markers = [
+    "integration: boots the real server and talks HTTP",
+    "unit: pure logic, no sockets, no filesystem outside tmp",
+]
+addopts = "-q"
+
+[tool.coverage.run]
+branch = true
+source = ["."]
+omit = [
+    "tests/*",
+    "*/semantic/*",
+    "*/search/*",
+    "*/index/*",
+    "*/venv/*",
+    ".venv/*",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+]
+# Target for the refactor. Enforced from P5 on, both here and in CI:
+# fail_under = 80
