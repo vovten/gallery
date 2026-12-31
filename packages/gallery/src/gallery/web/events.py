@@ -630,9 +630,12 @@ class EventsMixin:
         ids = ev["ids"]
         now = time.time()
         with db() as conn:
+            # Владелец — тот, кто собрал. Раньше у админа писался None, а None
+            # значит «общий, виден всем»: как только в галерее появились другие
+            # пользователи, они увидели всю полку админа без выдачи доступа.
             cur = conn.execute(
                 "INSERT INTO albums (title, owner_id, created_ts) VALUES (?,?,?)",
-                (title, None if user["is_admin"] else user["id"], now))
+                (title, user["id"], now))
             vid = cur.lastrowid
             vis, vparams = access_sql(user)
             allowed = set()

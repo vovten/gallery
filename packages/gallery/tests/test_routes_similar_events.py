@@ -118,8 +118,42 @@ def test_event_accept_creates_album_from_real_event(sem_admin, sem_server):
     assert data["added"] >= 1
     row = sem_server.sql.one("SELECT title, owner_id FROM albums WHERE id = ?",
                              (data["album_id"],))
-    assert row["title"] and row["owner_id"] is None      # админ делает общий альбом
+    # Владелец — тот, кто собрал, даже если это админ. Раньше писался None,
+    # а None значит «общий, виден всем» — и вся полка админа утекала людям.
+    admin_id = sem_server.sql.one("SELECT id FROM users WHERE username = 'admin'")["id"]
+    assert row["title"] and row["owner_id"] == admin_id
     # Фото уехали в альбом, поэтому событие больше не предлагается:
     # второе «принять» честно отвечает «обновите страницу».
     code, again = sem_admin.json("/api/events/accept", "POST", {"key": ev["key"]})
     assert code == 404, again
+
+
+def test_event_album_is_not_shared_with_everyone(sem_admin, sem_server, client_cls):
+    """Собранный админом альбом не должен появляться у других пользователей."""
+    base = ts(2023, 9, 10)
+
+    def seed(rel, name, start, place, lat, lon, n):
+        for i in range(n):
+            pid = put_photo(sem_server, rel, "%s%d.jpg" % (name, i), start + i * 600)
+            with sem_server.sql.conn() as conn:
+                conn.execute("UPDATE photos SET lat = ?, lon = ?, place = ?,"
+                             " taken_fixed = 1 WHERE id = ?", (lat, lon, place, pid))
+
+    seed("2023/09", "home2", base, "Омск", 54.99, 73.37, 120)
+    seed("2023/10", "trip2", base + 30 * 86400, "Казань", 55.79, 49.12, 60)
+
+    _, shelf = sem_admin.json("/api/events/suggest?limit=20")
+    ev = (shelf.get("events") or [])[0]
+    code, data = sem_admin.json("/api/events/accept", "POST", {"key": ev["key"]})
+    assert code == 200, data
+    album = data["album_id"]
+
+    ksusha = client_cls(sem_server.base)
+    assert ksusha.login("ksusha", "ksushapass1")[0] == 200
+    ids = [a["id"] for a in ksusha.json("/api/valbums")[1]["albums"]]
+    assert album not in ids
+    # и содержимое альбома ей тоже не отдаётся — пустая выборка, без ошибки
+    code, photos = ksusha.json("/api/photos?valbum=%d" % album)
+    assert code == 200 and photos.get("total", 0) == 0, photos
+    # а админ свой альбом видит
+    assert album in [a["id"] for a in sem_admin.json("/api/valbums")[1]["albums"]]

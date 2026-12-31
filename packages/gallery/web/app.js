@@ -1622,6 +1622,19 @@
     el.accessList.textContent = "";
     accessHint("");
     el.accessDlg.hidden = false;
+    // Пояснение сверху. Пустой список галочек у альбома, который «открыт всем»
+    // или вообще общий, читается как «доступа не выдавали, а видят все» —
+    // именно так этот баг и нашли (31.12).
+    if (a.shared || a.visible_all) {
+      var note = document.createElement("div");
+      note.className = "share__hint";
+      note.style.whiteSpace = "normal";
+      note.style.marginBottom = "8px";
+      note.textContent = a.shared
+        ? "Общий альбом: виден всем вошедшим, галочки не нужны."
+        : "Открыт всем: владелец разрешил смотреть его каждому пользователю.";
+      el.accessList.appendChild(note);
+    }
     api("/api/admin/users").then(function (d) {
       // админ и так видит всё — галочка ему не нужна
       var users = (d.users || []).filter(function (u) { return !u.is_admin; });
