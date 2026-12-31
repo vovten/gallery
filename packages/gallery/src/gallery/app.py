@@ -291,6 +291,7 @@ from .web.albums import AlbumsMixin
 from .web.auth import AuthMixin
 from .web.events import EventsMixin
 from .web.feed import FeedMixin
+from .web.filters import FiltersMixin
 from .web.guest import GuestMixin
 from .web.media import MediaMixin
 from .web.notes import NotesMixin
@@ -302,7 +303,7 @@ from .web.trash import TrashMixin
 from .web.valbums import ValbumsMixin
 
 
-class Handler(AuthMixin, SettingsMixin, TrashMixin, PeopleMixin, FeedMixin, AlbumsMixin, ValbumsMixin, SearchMixin, EventsMixin, MediaMixin, ShareMixin, GuestMixin, NotesMixin, BaseHTTPRequestHandler):
+class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, FeedMixin, AlbumsMixin, ValbumsMixin, SearchMixin, EventsMixin, MediaMixin, ShareMixin, GuestMixin, NotesMixin, BaseHTTPRequestHandler):
     server_version = "Gallery/1.0"
     protocol_version = "HTTP/1.1"
 
