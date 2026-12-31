@@ -15,6 +15,7 @@ from gallery import settings_store as st
 from gallery import scanner as sc
 from gallery import maintenance as mt
 
+
 import pytest
 
 
@@ -338,7 +339,7 @@ def test_geo_loop_fills_place(app, tree, monkeypatch):
     monkeypatch.setattr(geo, "CITIES_FILE", str(cities))
     monkeypatch.setattr(geo, "_CITIES", None)
     monkeypatch.setattr(geo, "_CITY_POP", None)
-    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
 
     p = photo(tree["root"] / "a.jpg")
     sc.scan()
@@ -400,7 +401,7 @@ def test_trash_loop_runs_purge_once(app, tree, monkeypatch):
     past = time.time() - 10 * 86400
     os.utime(str(f), (past, past))
 
-    monkeypatch.setattr(app.time, "sleep", _stop_after(2))
+    monkeypatch.setattr(time, "sleep", _stop_after(2))
     with pytest.raises(SystemExit):
         mt.trash_loop()
     with db.db() as conn:
@@ -416,7 +417,7 @@ def test_scan_loop_uses_schedule(app, tree, monkeypatch):
         st.set_setting(conn, "scan_last", "0")
         conn.commit()
     photo(tree["root"] / "a.jpg")
-    monkeypatch.setattr(app.time, "sleep", _stop_after(3))
+    monkeypatch.setattr(time, "sleep", _stop_after(3))
     with pytest.raises(SystemExit):
         mt.scan_loop()
     with db.db() as conn:

@@ -7,6 +7,8 @@ of «Селюнин Юра», a kin word that belongs to nobody, two people with
 import datetime
 import os
 
+import time
+
 import pytest
 
 from gallery import app as gapp
@@ -180,7 +182,7 @@ def test_two_years_do_not_pick_one(store):
 
 
 def test_last_year_and_this_year_are_relative_words(store):
-    now = int(gapp.time.strftime("%Y", gapp.time.gmtime()))
+    now = int(time.strftime("%Y", time.gmtime()))
     got = gapp.Handler._ask_extract(handler(gapp), store, "в прошлом году на даче")
     assert got["year"] == now - 1
     got = gapp.Handler._ask_extract(handler(gapp), store, "этим летом")

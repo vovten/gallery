@@ -16,6 +16,8 @@ from gallery import geo as geo
 from gallery import scanner as sc
 from gallery import media as md
 
+from datetime import datetime as dt
+
 import pytest
 from PIL import Image
 
@@ -184,7 +186,7 @@ def test_read_meta_takes_datetime_original(app, tmp_path):
     Image.new("RGB", (30, 20), (5, 5, 5)).save(str(path), "JPEG", exif=exif)
     meta = sc.read_meta(str(path))
     assert meta["w"] == 30 and meta["h"] == 20 and meta["err"] is None
-    assert meta["taken"] == app.datetime(2020, 5, 1, 10, 0, 0).timestamp()
+    assert meta["taken"] == dt(2020, 5, 1, 10, 0, 0).timestamp()
 
 
 def test_read_meta_on_broken_photo(app, tmp_path):
@@ -369,7 +371,7 @@ def test_video_fix_short_circuits_on_ready_proxy(app, cache, tmp_path):
 
 def test_warm_proxies_marks_every_state(app, cache, tmp_path, monkeypatch):
     """Три ролика: перекодировать, не требовать, потерян."""
-    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     old = video_file(tmp_path / "old.avi")
     fine = video_file(tmp_path / "fine.mp4")
     gone = str(tmp_path / "gone.avi")
@@ -398,7 +400,7 @@ def test_warm_proxies_marks_every_state(app, cache, tmp_path, monkeypatch):
 
 
 def test_warm_proxies_skips_already_checked(app, cache, tmp_path, monkeypatch):
-    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     path = video_file(tmp_path / "v.mp4")
     with db.db() as conn:
         conn.execute("DELETE FROM photos")
@@ -415,7 +417,7 @@ def test_warm_proxies_skips_already_checked(app, cache, tmp_path, monkeypatch):
 
 
 def test_warm_posters_prepares_missing_sizes(app, cache, tmp_path, monkeypatch):
-    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     path = video_file(tmp_path / "v.mp4")
     with db.db() as conn:
         conn.execute("DELETE FROM photos")
@@ -442,7 +444,7 @@ def test_warm_posters_waits_for_scan(app, cache, tmp_path, monkeypatch):
             rt.SCAN["running"] = False
 
     rt.SCAN["running"] = True
-    monkeypatch.setattr(app.time, "sleep", fake_sleep)
+    monkeypatch.setattr(time, "sleep", fake_sleep)
     md.warm_posters()
     assert ticks[:2] == [5, 5]
 
@@ -496,7 +498,7 @@ def test_make_frames_marks_broken_video(app, cache, tmp_path, monkeypatch):
 
 
 def test_warm_frames_takes_frames_for_videos(app, cache, tmp_path, monkeypatch):
-    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     good = video_file(tmp_path / "good.mp4")
     bad = video_file(tmp_path / "bad.mp4")
     with db.db() as conn:
@@ -518,7 +520,7 @@ def test_warm_frames_takes_frames_for_videos(app, cache, tmp_path, monkeypatch):
 
 
 def test_warm_frames_skips_already_done(app, cache, tmp_path, monkeypatch):
-    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     good = video_file(tmp_path / "good.mp4")
     with db.db() as conn:
         conn.execute("DELETE FROM photos")
