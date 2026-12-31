@@ -5,7 +5,6 @@ secrets whose SHA-256 (never the token itself) is stored in SQLite.
 """
 import hashlib
 import hmac
-import os
 import secrets
 import re
 import sqlite3
@@ -456,8 +455,10 @@ def ensure_admin(conn, log=print):
     """
     if count_users(conn):
         return None
-    username = (os.environ.get("ADMIN_USER") or "admin").strip() or "admin"
-    password = os.environ.get("ADMIN_PASS") or ""
+    from .config import settings
+
+    username = settings.admin_user
+    password = settings.admin_pass
     generated = False
     if not password:
         password = secrets.token_urlsafe(12)

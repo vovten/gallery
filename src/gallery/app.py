@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import auth, uploads
+from .config import settings
 from urllib.parse import parse_qs, quote as urlquote, unquote, urlparse
 
 try:
@@ -42,33 +43,33 @@ try:
 except Exception:  # pragma: no cover
     HAVE_HEIF = False
 
-ROOTS = [p.rstrip("/") for p in os.environ.get("PHOTO_ROOTS", "/photos").split(":") if p.strip()]
-DB_PATH = os.environ.get("PHOTO_DB", "/data/gallery.db")
-CACHE_DIR = os.environ.get("PHOTO_CACHE", "/cache")
-THUMB_SIZE = int(os.environ.get("THUMB_SIZE", "400"))
-PREVIEW_SIZE = int(os.environ.get("PREVIEW_SIZE", "1600"))
-# Размеры для нативных клиентов (Android TV): сетка просит ~480, полный экран ~1920.
-TV_THUMB_SIZE = int(os.environ.get("TV_THUMB_SIZE", "480"))
-TV_FULL_SIZE = int(os.environ.get("TV_FULL_SIZE", "1920"))
-PORT = int(os.environ.get("PORT", "80"))
+ROOTS = settings.roots
+DB_PATH = settings.db_path
+CACHE_DIR = settings.cache_dir
+THUMB_SIZE = settings.thumb_size
+PREVIEW_SIZE = settings.preview_size
+# Sizes for native clients (Android TV): ~480 in the grid, ~1920 full screen.
+TV_THUMB_SIZE = settings.tv_thumb_size
+TV_FULL_SIZE = settings.tv_full_size
+PORT = settings.port
 # Корзина ручного удаления. Лежит вне фото-корней, чтобы сканер её не видел,
 # но на том же томе, что и /data — тогда перенос это rename, а не копия 40 МБ.
-TRASH_DIR = os.environ.get("PHOTO_TRASH", "/data/trash")
+TRASH_DIR = settings.trash_dir
 # Мобильное приложение: файл и его паспорт лежат на том же томе, что и база.
 # Отдаём с главной страницы — «скачать приложение» без всяких сторов.
-APP_DIR = os.environ.get("APP_DIR", "/data/mobile")
+APP_DIR = settings.app_dir
 APP_APK = "gallery-mobile.apk"
 APP_META = "gallery-mobile.json"
 # Гостевая ссылка на альбом: предел одного файла и папка для недопринятых
 # кусков. Куски лежат на томе /data — там же, где сама база.
-GUEST_MAX_FILE = int(os.environ.get("GUEST_MAX_FILE", str(1024 * 1024 * 1024)))
-GUEST_TMP = os.environ.get("GUEST_TMP", "/data/guest_tmp")
+GUEST_MAX_FILE = settings.guest_max_file
+GUEST_TMP = settings.guest_tmp
 
 # --- семантический поиск -----------------------------------------------------
 # Отдельный сервис на хосте считает текстовый вектор (SigLIP 2). Здесь его
 # держать нельзя: модели нужно ~700 МБ RSS, а контейнеру выделено 550 МБ.
 # Пусто -> поиск выключен, интерфейс просто не показывает переключатель.
-SEARCH_URL = (os.environ.get("SEARCH_URL", "") or "").rstrip("/")
+SEARCH_URL = settings.search_url
 
 # Группы дубликатов считаются на PC ~3,5 с. Держим последний ответ в памяти:
 # человек открывает экран, листает, удаляет — и не ждёт каждый раз заново.
@@ -225,7 +226,7 @@ ASK_NOISE = {
 }
 ASK_PLACES = {"ts": 0.0, "list": []}
 ASK_PLACES_TTL = 600.0
-SEARCH_TIMEOUT = float(os.environ.get("SEARCH_TIMEOUT", "8"))
+SEARCH_TIMEOUT = settings.search_timeout
 # Глубина пула смыслового поиска. Одна и та же с фильтром по дате и без него:
 # иначе цифры не бьются — сумма «по годам» выходит больше общего числа.
 #
@@ -240,12 +241,12 @@ SEARCH_MAX_K = 1000
 ID_MAX = 5000
 SEARCH_HEALTH = {"ok": None, "ts": 0.0}
 SEARCH_HEALTH_TTL = 30.0
-SCAN_ON_START = os.environ.get("SCAN_ON_START", "1") == "1"
+SCAN_ON_START = settings.scan_on_start
 # Срок жизни публичной ссылки на фото (дни). 0 = бессрочно.
-SHARE_TTL_DAYS = int(os.environ.get("SHARE_TTL_DAYS", "30"))
-RESCAN_SECONDS = int(os.environ.get("RESCAN_SECONDS", "0"))
+SHARE_TTL_DAYS = settings.share_ttl_days
+RESCAN_SECONDS = settings.rescan_seconds
 # Кука сессии: на LAN по http без Secure, иначе браузер её не отдаст.
-COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "0") == "1"
+COOKIE_SECURE = settings.cookie_secure
 
 # Грубая защита от перебора: 8 промахов с одного IP — пауза на 60 с.
 LOGIN_FAILS = {}
@@ -256,11 +257,7 @@ LOGIN_WINDOW = 60.0
 # Адреса обратных прокси, которым можно верить в заголовках X-Real-IP /
 # X-Forwarded-For. За прокси иначе все клиенты выглядят как один IP и лимит
 # попыток входа становится общим на весь интернет.
-TRUSTED_PROXIES = {
-    p.strip()
-    for p in os.environ.get("TRUSTED_PROXIES", "192.168.1.1").split(":")
-    if p.strip()
-}
+TRUSTED_PROXIES = settings.trusted_proxies
 
 # Рендер миниатюр ограничен 3 одновременно: иначе сетка из 120 плиток даёт
 # 120 потоков, и каждый держит распакованный кадр (3456×4608 RGB ≈ 47 МБ).
@@ -299,8 +296,7 @@ SKIP_FILE_NAMES = {"Thumbs.db", "desktop.ini"}
 # Assets live in <repo>/web (formerly static/). The path is resolved from the
 # package location so the container layout (/app/src/gallery + /app/web) works
 # without extra configuration; STATIC_DIR overrides it when needed.
-STATIC_DIR = os.environ.get("STATIC_DIR") or os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web")
+STATIC_DIR = settings.static_dir
 
 SCAN = {
     "running": False, "seen": 0, "added": 0, "updated": 0, "removed": 0,
@@ -1472,7 +1468,7 @@ def probe_video(path):
 # Справочник городов (geonames cities15000, имена по-русски) лежит в /data.
 # Обратного геокодера в интернете не спрашиваем: один раз загрузили в память
 # и ищем ближайший город по сетке 1°. Файла нет — фича тихо выключается.
-CITIES_FILE = os.environ.get("CITIES_FILE", "/data/cities_ru.tsv")
+CITIES_FILE = settings.cities_file
 CITY_MAX_KM = 30.0        # дальше города не называем, только координаты
 CITY_SPRAWL_KM = 60.0      # пригород миллионника: Омск в 41 км от центра — Омск
 CITY_MID_KM = 45.0         # город от 50 тыс. — пригороды чуть шире обычного
@@ -1848,10 +1844,10 @@ def forget_ids(conn, ids):
 
 # Полный скан раз в столько секунд (0 — только по кнопке). Уборка сирот дешевле,
 # но не замечает новых файлов и не обновляет метаданные.
-SCAN_EVERY = int(os.environ.get("PHOTO_SCAN_EVERY", "21600") or 0)
+SCAN_EVERY = settings.scan_every
 
 # Раз в сколько секунд подчищать строки, чьих файлов давно нет.
-PRUNE_EVERY = int(os.environ.get("PHOTO_PRUNE_EVERY", "600") or 0)
+PRUNE_EVERY = settings.prune_every
 
 # Расписание полного скана. Живёт в таблице settings, а не в окружении: Вова
 # меняет его из админки и не должен ради этого перезапускать контейнер.
@@ -2277,7 +2273,7 @@ def render_poster(path, size, st=None):
         return data
 
 
-POSTER_WARM = os.environ.get("POSTER_WARM", "1") == "1"
+POSTER_WARM = settings.poster_warm
 WARM = {"running": False, "done": 0, "total": 0}
 
 # ------------------------------------------------------------ прокси-копии ---
@@ -2287,8 +2283,8 @@ WARM = {"running": False, "done": 0, "total": 0}
 # сколько ни меняй контейнер. Лечится только перекодированием, поэтому один
 # раз делаем H.264-копию в 720p и кладём в кэш. Приложение об этом не знает:
 # на запрос файла сервер сам отдаёт копию, и ролик просто играет.
-PROXY_DIR = os.environ.get("PROXY_DIR", "/cache/proxy")
-PROXY_WARM = os.environ.get("PROXY_WARM", "1") == "1"
+PROXY_DIR = settings.proxy_dir
+PROXY_WARM = settings.proxy_warm
 PROXY = {"running": False, "done": 0, "fail": 0, "skip": 0, "total": 0}
 
 # Кодеки без аппаратного декодера в Android (и без софтового в ExoPlayer).
@@ -2523,9 +2519,9 @@ def warm_posters():
 # несколько кадров-«ключей» из каждого ролика. Кадры делает ffmpeg здесь, на
 # NAS (на PC его нет, а тянуть 258 ГБ видео на PC — безумие), а забирает их
 # индексатор на PC прямо из этого кэша по SSH.
-FRAME_WARM = os.environ.get("FRAME_WARM", "1") == "1"
-FRAME_N = max(1, min(6, int(os.environ.get("FRAME_N", "3") or 3)))
-FRAME_SIZE = int(os.environ.get("FRAME_SIZE", "400") or 400)
+FRAME_WARM = settings.frame_warm
+FRAME_N = settings.frame_count
+FRAME_SIZE = settings.frame_size
 FRAME_DIR = os.path.join(CACHE_DIR, "frames")
 FRAME_SEM = threading.BoundedSemaphore(1)
 # Кадры — фоновая задача: на NAS всего два ядра, и без nice ffmpeg съедает

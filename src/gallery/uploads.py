@@ -32,7 +32,9 @@ ROOTS = []
 TAKEN = None
 UPSERT = None
 
-TMP_DIR = os.environ.get("UPLOAD_TMP", "/data/upload")
+from .config import settings
+
+TMP_DIR = settings.upload_tmp
 DEFAULT_QUOTA = 20 * 1024 ** 3          # 20 ГБ на человека, пока не сказано иное
 MAX_FILE = 8 * 1024 ** 3                # больше 8 ГБ с телефона не бывает
 MAX_PART = 64 * 1024 ** 2               # один кусок — не больше 64 МБ
