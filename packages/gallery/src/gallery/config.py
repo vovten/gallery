@@ -48,6 +48,7 @@ class Settings:
     # --- storage ---------------------------------------------------------
     roots: list[str]
     db_path: str
+    data_dir: str
     cache_dir: str
     trash_dir: str
     app_dir: str
@@ -97,6 +98,9 @@ def load() -> Settings:
     return Settings(
         roots=[p.rstrip("/") for p in _raw("PHOTO_ROOTS", "/photos").split(":") if p.strip()],
         db_path=_raw("PHOTO_DB", "/data/gallery.db"),
+        # Everything that is not the database but still has to survive a restart
+        # (crash reports from phones, upload journal) lives next to it.
+        data_dir=_raw("DATA_DIR", "/data"),
         cache_dir=_raw("PHOTO_CACHE", "/cache"),
         # Kept outside the photo roots so the scanner never sees deleted files,
         # but on the /data volume: moving a file must be a rename, not a 40 MB copy.

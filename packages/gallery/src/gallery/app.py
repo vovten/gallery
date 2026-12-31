@@ -4082,6 +4082,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _client_log(self, user):
         """Принять текст ошибки с телефона и дописать его в файл на сервере."""
+        log_path = os.path.join(settings.data_dir, "client_log.txt")
         try:
             data = self._read_json()
         except Exception:
@@ -4095,14 +4096,15 @@ class Handler(BaseHTTPRequestHandler):
             time.strftime("%Y-%m-%d %H:%M:%S"), user.get("username"),
             user.get("id"), text)
         try:
-            with open("/data/client_log.txt", "a", encoding="utf-8") as f:
+            os.makedirs(settings.data_dir, exist_ok=True)
+            with open(log_path, "a", encoding="utf-8") as f:
                 f.write(line)
             # файл не должен расти бесконечно: держим последние ~512 КБ
-            if os.path.getsize("/data/client_log.txt") > 512 * 1024:
-                with open("/data/client_log.txt", "r", encoding="utf-8",
+            if os.path.getsize(log_path) > 512 * 1024:
+                with open(log_path, "r", encoding="utf-8",
                           errors="replace") as f:
                     tail = f.read()[-262144:]
-                with open("/data/client_log.txt", "w", encoding="utf-8") as f:
+                with open(log_path, "w", encoding="utf-8") as f:
                     f.write(tail)
         except OSError as exc:
             return self._json(500, {"error": "не записалось: %s" % exc})
@@ -4115,8 +4117,9 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             tail = 8000
         tail = max(500, min(tail, 65536))
+        log_path = os.path.join(settings.data_dir, "client_log.txt")
         try:
-            with open("/data/client_log.txt", "r", encoding="utf-8",
+            with open(log_path, "r", encoding="utf-8",
                       errors="replace") as f:
                 f.seek(0, os.SEEK_END)
                 size = f.tell()
@@ -5156,6 +5159,23 @@ class Handler(BaseHTTPRequestHandler):
                     best = max(named, key=lambda r: r["size"] or 0)
                     conn.execute("UPDATE face_cluster SET name = ? WHERE id = ?",
                                  (best["name"], target))
+
+            # Birthdays travel the same way: the merged clusters are deleted,
+            # so a date left on one of them would be lost forever.
+            t_birth = conn.execute("SELECT birth FROM face_cluster WHERE id = ?",
+                                   (target,)).fetchone()[0]
+            if not (t_birth or "").strip():
+                for r in rows:
+                    if r["id"] == target:
+                        continue
+                    src_birth = conn.execute(
+                        "SELECT birth FROM face_cluster WHERE id = ?",
+                        (r["id"],)).fetchone()[0]
+                    if (src_birth or "").strip():
+                        conn.execute(
+                            "UPDATE face_cluster SET birth = ? WHERE id = ?",
+                            (src_birth, target))
+                        break
 
             srcs = [i for i in ids if i != target]
             smarks = ",".join("?" * len(srcs))

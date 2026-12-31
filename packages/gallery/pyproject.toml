@@ -42,6 +42,10 @@ addopts = "-q"
 
 [tool.coverage.run]
 branch = true
+parallel = true
+# The integration tests boot the server in a child process; without this switch
+# its lines would never be counted and the number would lie.
+patch = ["subprocess"]
 source = ["src"]
 omit = ["tests/*"]
 

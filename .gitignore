@@ -16,6 +16,12 @@ venv/
 .env
 *.local
 
+# Данные покрытия
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
 # Служебное
 .DS_Store
 Thumbs.db

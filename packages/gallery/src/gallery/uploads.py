@@ -286,13 +286,14 @@ def _ulog(msg):
 
     Пишем только отказы и обрывы, иначе журнал распухнет на первой же тысяче.
     """
+    path = os.path.join(settings.data_dir, "upload_log.txt")
     try:
-        with open("/data/upload_log.txt", "a", encoding="utf-8") as fh:
+        with open(path, "a", encoding="utf-8") as fh:
             fh.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
-        if os.path.getsize("/data/upload_log.txt") > 512 * 1024:
-            with open("/data/upload_log.txt", "r", encoding="utf-8") as fh:
+        if os.path.getsize(path) > 512 * 1024:
+            with open(path, "r", encoding="utf-8") as fh:
                 tail = fh.read()[-256 * 1024:]
-            with open("/data/upload_log.txt", "w", encoding="utf-8") as fh:
+            with open(path, "w", encoding="utf-8") as fh:
                 fh.write(tail)
     except OSError:
         pass
