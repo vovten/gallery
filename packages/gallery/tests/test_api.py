@@ -20,9 +20,8 @@ def test_без_входа_api_закрыт(guest):
     assert not (data or {}).get("items")
 
 
-def test_вход_неверный_пароль(server):
-    from conftest import Client
-    c = Client(server.base)
+def test_вход_неверный_пароль(server, client_cls):
+    c = client_cls(server.base)
     code, _ = c.login("admin", "неверный")
     assert code in (401, 403)
     code, _ = c.json("/api/me")
@@ -130,10 +129,9 @@ def test_несуществующий_файл_и_путь(admin):
     assert code == 404
 
 
-def test_смена_пароля_сбрасывает_сессию(server):
+def test_смена_пароля_сбрасывает_сессию(server, client_cls):
     """После смены пароля старый токен должен умереть, иначе утечка навсегда."""
-    from conftest import Client
-    c = Client(server.base)
+    c = client_cls(server.base)
     assert c.login("ksusha", "ksushapass1")[0] == 200
     old_cookie = c.cookie
     code, data = c.json("/api/password", "POST",
@@ -142,7 +140,7 @@ def test_смена_пароля_сбрасывает_сессию(server):
     # Клиент получил новый токен и продолжает работать...
     assert c.json("/api/me")[0] == 200
     # ...а старый токен — нет.
-    stale = Client(server.base)
+    stale = client_cls(server.base)
     stale.cookie = old_cookie
     assert stale.json("/api/me")[0] in (401, 403)
     # Вернём пароль, чтобы другие тесты не зависели от порядка.

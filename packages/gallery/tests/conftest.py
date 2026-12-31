@@ -195,6 +195,12 @@ def server():
 
 
 @pytest.fixture(scope="session")
+def client_cls():
+    """Класс клиента без импорта из conftest: имя модуля не уникально."""
+    return Client
+
+
+@pytest.fixture(scope="session")
 def admin(server):
     c = Client(server.base)
     code, data = c.login("admin", ADMIN_PASS)

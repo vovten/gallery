@@ -1093,7 +1093,9 @@ def own_upload_base(user):
     if not user:
         return ""
     try:
-        import uploads
+        # The module is imported once at the top of this file; a local
+        # `import uploads` stopped resolving after the move to the `gallery`
+        # package and silently disabled personal-folder rights.
         return uploads._base_dir(user) or ""
     except Exception:
         return ""

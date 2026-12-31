@@ -135,7 +135,7 @@ def ensure_root(conn, user):
         return None
     root = os.path.dirname(base.rstrip("/")) or base
     try:
-        import auth
+        from . import auth
         auth.add_root(conn, int(user["id"]), root)
     except Exception:
         return None
