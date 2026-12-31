@@ -35,7 +35,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-BASE = "/home/vovten/projects/gallery-semantic"
+CODE = os.path.dirname(os.path.abspath(__file__))
+BASE = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
 SEM = os.path.join(BASE, "semantic.db")
 LOCK = os.path.join(BASE, "faces_regular.lock")
 MEMBERS_CSV = "/home/vovten/.openclaw/workspace/out/face_members_fix.csv"

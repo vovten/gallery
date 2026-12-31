@@ -1,9 +1,12 @@
 import os, time, resource, torch, glob
-os.environ.setdefault("HF_HOME", "/home/vovten/projects/gallery-semantic/models")
+os.environ.setdefault("HF_HOME", os.path.join(DATA, "models"))
 
 from transformers import SiglipModel, AutoProcessor
 from PIL import Image, ImageOps
 import torch.nn.functional as F
+
+# Data lives outside the repository: see README.
+DATA = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
 
 mid = "google/siglip2-base-patch16-224"
 paths = sorted(glob.glob("/tmp/photos/*"))[:24]

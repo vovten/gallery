@@ -3,8 +3,10 @@
 cd /home/vovten/projects/gallery-semantic || exit 1
 while pgrep -f "chain.sh" > /dev/null; do sleep 60; done
 .venv/bin/python - <<'PY'
+import os
 import sqlite3
-c = sqlite3.connect("/home/vovten/projects/gallery-semantic/semantic.db")
+DATA = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
+c = sqlite3.connect(os.path.join(DATA, "semantic.db"))
 n = c.execute("select count(*) from face_done where n_faces=0").fetchone()[0]
 c.execute("delete from face_done where n_faces=0")
 c.commit()

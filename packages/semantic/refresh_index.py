@@ -14,7 +14,8 @@ import tempfile
 
 import paramiko
 
-BASE = "/home/vovten/projects/gallery-semantic"
+CODE = os.path.dirname(os.path.abspath(__file__))
+BASE = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
 PHOTOS_JSON = os.path.join(BASE, "photos_index.json")
 VIDEOS_JSON = os.path.join(BASE, "videos_index.json")
 NAS = ("192.168.1.51", 9222, "ananas", "MolotAn23")

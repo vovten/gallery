@@ -14,11 +14,14 @@ import numpy as np
 from PIL import Image
 
 import pillow_heif
+
+# Data lives outside the repository: see README.
+DATA = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
 pillow_heif.register_heif_opener()
 
-SEM = "/home/vovten/projects/gallery-semantic/semantic.db"
+SEM = os.path.join(DATA, "semantic.db")
 OUT = "/home/vovten/.openclaw/workspace/out"
-R1600 = "/home/vovten/projects/gallery-semantic/renders/1600"
+R1600 = os.path.join(DATA, "renders/1600")
 
 MIN_DET = 0.55
 MIN_AREA = 0.0015

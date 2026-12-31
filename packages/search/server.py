@@ -608,7 +608,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8092)
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--db", default=os.environ.get(
-        "SEMANTIC_DB", "/home/vovten/projects/gallery-semantic/semantic.db"))
+        "SEMANTIC_DB", "/home/vovten/data/semantic/semantic.db"))
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
 

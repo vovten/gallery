@@ -1,5 +1,5 @@
 import os, glob, torch, re
-os.environ.setdefault("HF_HOME", "/home/vovten/projects/gallery-semantic/models")
+os.environ.setdefault("HF_HOME", os.path.join(DATA, "models"))
 torch.set_num_threads(6)
 
 from transformers import SiglipModel, AutoProcessor
@@ -58,6 +58,9 @@ print(f"image->image: {hits}/{tot} top-5 соседей с той же дато�
 
 # baseline: случайные пары с той же датой
 import random
+
+# Data lives outside the repository: see README.
+DATA = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
 random.seed(0)
 dates = [date_of(p) for p in paths]
 rand_same = sum(1 for _ in range(2000) if random.choice(dates) == random.choice(dates) and random.choice(dates))

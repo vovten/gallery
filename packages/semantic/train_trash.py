@@ -17,7 +17,10 @@ import sys
 
 import numpy as np
 
-SEM_DB = "/home/vovten/projects/gallery-semantic/semantic.db"
+# Data lives outside the repository: see README.
+DATA = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
+
+SEM_DB = os.path.join(DATA, "semantic.db")
 MIN_LABELS = 3
 
 

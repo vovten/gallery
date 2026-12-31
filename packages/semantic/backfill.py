@@ -19,7 +19,8 @@ import threading
 import time
 import traceback
 
-BASE = "/home/vovten/projects/gallery-semantic"
+CODE = os.path.dirname(os.path.abspath(__file__))
+BASE = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
 DB = os.path.join(BASE, "semantic.db")
 R1600 = os.path.join(BASE, "renders/1600")
 R400 = os.path.join(BASE, "renders/400")

@@ -14,15 +14,25 @@ torch nor the CPU to keep up.
 Frames are cut on the NAS (`gallery` container, ffmpeg) because pulling 258 GB of video
 over the network for three stills per clip makes no sense.
 
-## State
+## Where the data lives
 
-- `semantic.db` — `photo_vec`, `video_vec` (vec0 virtual tables), `video_done`,
-  `face_*`, `doc_flags`, `trash_flags`, `doc_label`. Shared with `gallery-search`.
-- `models/` — ~1.5 GB of weights (SigLIP 2, insightface buffalo_l).
-- `tmp/`, `renders/` — scratch space; safe to delete, they grow again.
+Code stays in this directory, data does not: 42 GB of scratch and models used to sit
+next to the sources and made the repository impossible to clone. The scripts resolve
+data paths through `DATA = $SEMANTIC_DATA` (default `/home/vovten/data/semantic`):
 
-Paths are resolved through `~/projects/gallery-semantic`, a symlink into this directory,
-so the systemd units and the scripts keep working after the move to `packages/`.
+| Path | What | Size |
+|---|---|---|
+| `$SEMANTIC_DATA/semantic.db` | `photo_vec`, `video_vec` (vec0), `video_done`, `face_*`, `doc_flags`, `trash_flags`, `doc_label` — shared with `gallery-search` | 270 MB |
+| `$SEMANTIC_DATA/models/` | SigLIP 2 weights (`HF_HOME`) | 1.5 GB |
+| `$SEMANTIC_DATA/renders/` | 400 px and 1600 px stills used by the face pipeline | 6.7 GB |
+| `$SEMANTIC_DATA/tmp/` | scratch; safe to delete, it grows again | 33 GB |
+
+insightface keeps its own buffalo_l under `~/.insightface` (600 MB), unchanged.
+
+Scripts are located through `CODE = dirname(__file__)`, so `cwd` for subprocesses is the
+repository directory while all reads and writes go to `$SEMANTIC_DATA`.
+`~/projects/gallery-semantic` is a symlink into this directory, which is why the systemd
+units did not need a single edit.
 
 ## Install
 

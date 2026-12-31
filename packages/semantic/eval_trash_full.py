@@ -4,11 +4,14 @@ import numpy as np
 sys.path.insert(0, "/home/vovten/projects/gallery-search")
 from train_trash import load_vectors, read_labels
 
+# Data lives outside the repository: see README.
+DATA = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
+
 # полный список скриншотов — с NAS выгружен в /tmp/screens.txt
 truth = set(int(x.strip()) for x in open("/tmp/screens.txt") if x.strip())
 print("истинных скриншотов:", len(truth))
 
-ids, X = load_vectors("/home/vovten/projects/gallery-semantic/semantic.db")
+ids, X = load_vectors(os.path.join(DATA, "semantic.db"))
 pos, neg = read_labels("/tmp/labels_test.csv")
 idx = {int(p): i for i, p in enumerate(ids)}
 hp = [idx[p] for p in pos if p in idx]

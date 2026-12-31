@@ -1,11 +1,14 @@
 import os, glob, torch, textwrap
-os.environ.setdefault("HF_HOME", "/home/vovten/projects/gallery-semantic/models")
+os.environ.setdefault("HF_HOME", os.path.join(DATA, "models"))
 torch.set_num_threads(6)
 
 from transformers import SiglipModel, AutoProcessor
 from PIL import Image, ImageOps, ImageDraw, ImageFont
 import torch.nn.functional as F
 import pillow_heif
+
+# Data lives outside the repository: see README.
+DATA = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
 
 pillow_heif.register_heif_opener()
 

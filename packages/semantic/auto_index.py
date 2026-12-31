@@ -18,8 +18,9 @@ import sys
 import time
 import urllib.request
 
-BASE = "/home/vovten/projects/gallery-semantic"
-PY = os.path.join(BASE, ".venv/bin/python")
+CODE = os.path.dirname(os.path.abspath(__file__))
+BASE = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
+PY = os.path.join(CODE, ".venv/bin/python")
 DB = os.path.join(BASE, "semantic.db")
 PHOTOS_JSON = os.path.join(BASE, "photos_index.json")
 LOG = os.path.join(BASE, "logs_auto.log")
@@ -64,7 +65,7 @@ def pending():
 
 def run(stage):
     r = subprocess.run([PY, "backfill.py", stage, "--limit", str(LIMIT)],
-                       cwd=BASE, capture_output=True, text=True)
+                       cwd=CODE, capture_output=True, text=True)
     tail = [ln for ln in (r.stdout or "").splitlines() if ln.strip()][-1:]
     log("%s: rc=%d %s" % (stage, r.returncode, tail[0] if tail else ""))
     if r.returncode != 0 and r.stderr:
@@ -89,7 +90,7 @@ def main():
     except BlockingIOError:
         return 0
 
-    rc = subprocess.run(["/usr/bin/python3", "refresh_index.py"], cwd=BASE,
+    rc = subprocess.run(["/usr/bin/python3", "refresh_index.py"], cwd=CODE,
                         capture_output=True, text=True)
     for ln in (rc.stdout or "").splitlines():
         log(ln)

@@ -1,10 +1,13 @@
 import os, time, torch
-os.environ.setdefault("HF_HOME", "/home/vovten/projects/gallery-semantic/models")
+os.environ.setdefault("HF_HOME", os.path.join(DATA, "models"))
 torch.set_num_threads(6)
 
 from transformers import SiglipModel, AutoProcessor
 from PIL import Image
 import torch.nn.functional as F
+
+# Data lives outside the repository: see README.
+DATA = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
 
 mid = "google/siglip2-base-patch16-224"
 t0 = time.time()

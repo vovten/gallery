@@ -21,7 +21,8 @@ import time
 
 import numpy as np
 
-BASE = "/home/vovten/projects/gallery-semantic"
+CODE = os.path.dirname(os.path.abspath(__file__))
+BASE = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
 DB = os.path.join(BASE, "semantic.db")
 VIDEOS_JSON = os.path.join(BASE, "videos_index.json")
 LOCK = os.path.join(BASE, "video_index.lock")

@@ -1,5 +1,5 @@
 import os, time, torch
-os.environ.setdefault("HF_HOME", "/home/vovten/projects/gallery-semantic/models")
+os.environ.setdefault("HF_HOME", os.path.join(DATA, "models"))
 torch.set_num_threads(6)
 
 from transformers import Siglip2Model, AutoProcessor
@@ -35,6 +35,9 @@ print("image features:", tuple(iv.shape), "dtype", iv.dtype, "norm", float(iv.no
 
 # косинус: русский vs английский один и тот же смысл
 import torch.nn.functional as F
+
+# Data lives outside the repository: see README.
+DATA = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
 a, b = tv[0], tv[1]
 print("cos(ru, en):", round(float(F.cosine_similarity(a, b, dim=0)), 4))
 

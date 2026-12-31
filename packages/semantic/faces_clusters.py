@@ -1,10 +1,12 @@
 import os, time, glob
-os.environ.setdefault("INSIGHTFACE_HOME", "/home/vovten/projects/gallery-semantic/models/insightface")
+DATA = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
+os.environ.setdefault("INSIGHTFACE_HOME", os.path.join(DATA, "models/insightface"))
 
 import numpy as np
 from insightface.app import FaceAnalysis
 from PIL import Image, ImageOps
 import pillow_heif
+
 
 pillow_heif.register_heif_opener()
 

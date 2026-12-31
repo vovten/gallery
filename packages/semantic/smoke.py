@@ -1,5 +1,5 @@
 import os, time, torch
-os.environ.setdefault("HF_HOME", "/home/vovten/projects/gallery-semantic/models")
+os.environ.setdefault("HF_HOME", os.path.join(DATA, "models"))
 torch.set_num_threads(6)
 
 t0 = time.time()
@@ -14,6 +14,9 @@ print("model class:", model.__class__.__name__)
 print("params:", sum(p.numel() for p in model.parameters()) / 1e6, "M")
 
 from PIL import Image
+
+# Data lives outside the repository: see README.
+DATA = os.environ.get("SEMANTIC_DATA") or "/home/vovten/data/semantic"
 img = Image.new("RGB", (640, 480), (120, 160, 200))
 
 for texts in (["собака на пляже"], ["a dog on the beach"], ["собака на пляже", "красная машина", "закат над морем"]):
