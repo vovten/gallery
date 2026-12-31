@@ -1,8 +1,6 @@
 """Permissions: roots, deny lists, personal folders, SQL visibility."""
 import os
 
-import pytest
-
 
 def test_user_roots_are_intersected_with_real_roots(app, admin_user):
     assert app.user_roots(admin_user) == list(app.ROOTS)
