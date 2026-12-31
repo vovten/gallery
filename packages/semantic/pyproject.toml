@@ -1,0 +1,20 @@
+[project]
+name = "gallery-semantic"
+version = "0.1.0"
+description = "PC-side indexers: SigLIP embeddings, video frames, face clusters"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.0",
+    "torch==2.16.0",
+    "transformers>=5.27.1",
+    "insightface==2.2",
+    "onnxruntime>=1.32.0",
+    "opencv-python>=5.1.0",
+    "pillow>=13.0.0",
+    "pillow-heif>=1.9.0",
+    "paramiko>=4.0",
+]
+
+[tool.uv]
+# Independent project, not a workspace member: see the repository README.
+package = false

@@ -6,9 +6,21 @@ on:
   pull_request:
 
 jobs:
-  test:
-    name: lint + tests
+  lint:
+    name: lint
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/ruff-action@v3
+        with:
+          args: check .
+
+  test:
+    name: tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/gallery
     steps:
       - uses: actions/checkout@v4
 
@@ -19,9 +31,6 @@ jobs:
 
       - name: Install
         run: pip install -e ".[dev]"
-
-      - name: Lint
-        run: ruff check .
 
       - name: Tests
         # Integration tests boot the real server on a free port with a throwaway

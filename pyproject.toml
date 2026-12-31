@@ -1,78 +1,17 @@
-[build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
-
 [project]
-name = "gallery"
-version = "1.50.0"
-description = "Self-hosted photo and video gallery: scanning, thumbnails, events, semantic search"
-readme = "README.md"
+name = "gallery-workspace"
+version = "0.0.0"
+description = "Workspace root: self-hosted gallery, its search service and PC-side indexers"
 requires-python = ">=3.12"
-dependencies = [
-    "pillow==11.1.0",
-    "pillow-heif==0.21.0",
-]
+dependencies = []
 
-[project.optional-dependencies]
-# Everything needed to run the test suite and the linter. Installed on the PC,
-# because the NAS has no build tools.
-dev = [
-    "pytest==9.2.0",
-    "pytest-cov==7.0.0",
-    "ruff==0.14.0",
-]
+[tool.uv]
+# The root is not a package: it only ties the members together.
+package = false
 
-[project.scripts]
-gallery = "gallery.app:main"
-
-[tool.setuptools]
-package-dir = {"" = "src"}
-
-[tool.setuptools.packages.find]
-where = ["src"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-# Integration tests boot the real server on a free port, so the whole suite runs in
-# a couple of seconds; the marker still allows a unit-only run.
-markers = [
-    "integration: boots the real server and talks HTTP",
-    "unit: pure logic, no sockets, no filesystem outside tmp",
-]
-addopts = "-q"
-
-[tool.ruff]
-line-length = 110
-target-version = "py312"
-# Legacy single-file workers are excluded until they are moved under src/ as well.
-extend-exclude = ["semantic", "search", "index", "web", "tests"]
-
-[tool.ruff.lint]
-# Start with rules that catch real defects (undefined names, dead code, likely bugs).
-# Style rules are enabled separately once the split into modules is finished.
-select = ["F", "E9", "B"]
-
-[tool.ruff.lint.per-file-ignores]
-"src/gallery/app.py" = ["B008"]  # long legacy file, default args are intentional
-
-[tool.coverage.run]
-branch = true
-source = ["src"]
-omit = [
-    "tests/*",
-    "*/semantic/*",
-    "*/search/*",
-    "*/index/*",
-    "*/.venv/*",
-]
-
-[tool.coverage.report]
-show_missing = true
-skip_covered = true
-exclude_lines = [
-    "pragma: no cover",
-    "if __name__ == .__main__.:",
-    "raise NotImplementedError",
-]
-# Target for the refactor. Enforced from P5 on, both here and in CI:
-# fail_under = 80
+[tool.uv.workspace]
+# Members share one lock file and one virtual environment, and can depend on each
+# other by name. `packages/semantic` is deliberately NOT a member: it pins torch,
+# transformers and insightface, which would turn every CI run into a multi-GB
+# install. It keeps its own virtualenv and its own lock, see its README.
+members = ["packages/gallery", "packages/search"]
