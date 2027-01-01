@@ -2288,6 +2288,19 @@
     renderTree();
   }
 
+  /* Шапка названия для папки: «Новый год · 2009» → «Новый год»,
+     «Санкт-Петербург, 5–11 августа 2022» → «Санкт-Петербург». Пустая строка
+     значит «в папку не собирать»: короткие шапки, цифры, названия без букв. */
+  function albumGroupKey(title) {
+    var t = (title || "").trim();
+    if (!t) { return ""; }
+    var cut = t.split("·")[0].split(",")[0].trim();
+    if (cut.length < 3 || cut === t) { return ""; }
+    if (/\d/.test(cut)) { return ""; }
+    if (!/[А-Яа-яЁёA-Za-z]/.test(cut)) { return ""; }
+    return cut;
+  }
+
   /* --------------------------------------------------- доступ к альбомам */
   // Список альбомов берём из /api/valbums: админу он отдаёт заодно и тех,
   // кому доступ уже выдан (user_ids), поэтому одного запроса хватает.
@@ -2305,7 +2318,7 @@
       }
 
       var rows = [];
-      albums.forEach(function (a) {
+      var row = function (a, host) {
         var on = (a.user_ids || []).indexOf(u.id) >= 0;
         var lab = document.createElement("label");
         lab.className = "albumsacl__row";
@@ -2323,8 +2336,61 @@
         lab.appendChild(cb);
         lab.appendChild(nm);
         lab.appendChild(mt);
-        box.appendChild(lab);
+        host.appendChild(lab);
         rows.push({ id: a.id, cb: cb, was: on });
+      };
+
+      // Папки по «шапке» названия: «Новый год · 2009» и «Новый год · 2012» —
+      // одна папка «Новый год». Ключ — часть названия до «·» или запятой,
+      // если такая шапка повторяется у двух и более альбомов. Одиночные
+      // («Рыбалка», «Закаты») остаются как есть: прятать в папку нечего.
+      var groups = [];
+      var seen = {};
+      albums.forEach(function (a) {
+        var key = albumGroupKey(a.title);
+        if (!key) {
+          groups.push({ title: "", items: [a] });
+          return;
+        }
+        if (!seen[key]) {
+          seen[key] = { title: key, items: [] };
+          groups.push(seen[key]);
+        }
+        seen[key].items.push(a);
+      });
+
+      // «Рыбалка» и «Рыбалка · 2»: альбом без хвоста должен уехать в ту же
+      // папку, иначе на экране две «Рыбалки» — строка и папка рядом.
+      groups = groups.filter(function (g) {
+        if (g.items.length === 1 && seen[g.items[0].title]) {
+          seen[g.items[0].title].items.unshift(g.items[0]);
+          return false;
+        }
+        return true;
+      });
+
+      groups.forEach(function (g) {
+        var host = box;
+        if (g.items.length > 1) {
+          var det = document.createElement("details");
+          det.className = "albumsacl__group";
+          var sum = document.createElement("summary");
+          sum.className = "albumsacl__sum";
+          sum.appendChild(document.createTextNode(g.title));
+          var cnt = document.createElement("span");
+          cnt.className = "albumsacl__cnt";
+          cnt.textContent = g.items.length;
+          sum.appendChild(cnt);
+          det.appendChild(sum);
+          // Папку с уже выданным доступом раскрываем сразу: иначе админ
+          // видит свёрнутую строку и решает, что галочек нет.
+          det.open = !!u.is_admin || g.items.some(function (a) {
+            return (a.user_ids || []).indexOf(u.id) >= 0;
+          });
+          box.appendChild(det);
+          host = det;
+        }
+        g.items.forEach(function (a) { row(a, host); });
       });
 
       var actions = document.createElement("div");

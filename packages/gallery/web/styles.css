@@ -1809,6 +1809,31 @@ body.selecting .tile { cursor: pointer; }
 .albumsacl__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .albumsacl__meta { color: var(--muted); font-size: 12px; flex: none; }
 
+/* Папка альбомов: «Новый год» со счётчиком, дети с отступом. Свёрнутая
+   папка — одна строка, поэтому длинный список альбомов больше не ползёт
+   на два экрана. */
+.albumsacl__group { border-top: 1px solid rgba(255, 255, 255, .06); }
+.albumsacl__group:first-child { border-top: 0; }
+.albumsacl__sum {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  user-select: none;
+}
+.albumsacl__sum:hover { background: rgba(255, 255, 255, .04); }
+.albumsacl__sum::marker { color: var(--muted); }
+.albumsacl__cnt {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.albumsacl__group .albumsacl__row { padding-left: 22px; font-size: 13px; }
+
 /* --------------------------------- панель папок и альбомов (как в мобилке) */
 /* Одна карточка Panel с двумя разделами: сверху подборки, ниже диск.
    Заголовки мелкие серые, кнопки — маленькие чипы, списки в две колонки,
