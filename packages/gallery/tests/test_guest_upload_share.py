@@ -264,3 +264,18 @@ def test_shared_photo_needs_a_visible_file(admin, anon, guest, server):
     assert anon.raw("/share/" + urllib.parse.quote("неттакого") + "/download")[0] == 404
     assert anon.raw("/share/" + urllib.parse.quote("неттакого") + "/poster")[0] == 404
     assert anon.raw("/share/x/" + urllib.parse.quote("чтото"))[0] == 404
+
+
+def test_guest_upload_is_capped_per_link(client_cls, boot_extra):
+    """Ссылку нельзя превратить в насос: за час — не больше горстки файлов."""
+    srv, admin = boot_extra(extra_env={"GUEST_UP_FILES": "2"})
+    album = make_album(admin, "Дача в августе")
+    token = make_link(admin, album, can_upload=True)["token"]
+    guest = client_cls(srv.base)
+    codes = [upload(guest, token, "g%d.jpg" % i, make_jpeg())[0]
+             for i in range(3)]
+    assert codes[:2] == [200, 200]
+    assert codes[2] == 429
+    # По второй ссылке счёт свой: лимит не общий на всех гостей.
+    other = make_link(admin, album, can_upload=True)["token"]
+    assert upload(guest, other, "ok.jpg", make_jpeg())[0] == 200

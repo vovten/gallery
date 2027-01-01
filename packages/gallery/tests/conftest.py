@@ -422,6 +422,27 @@ def sem_server(search_stub):
         yield srv
 
 
+@pytest.fixture
+def boot_extra():
+    """Поднять отдельный сервер с доп. настройками и вернуть (сервер, админ).
+
+    Нужен там, где важна именно настройка окружения (лимиты, секреты): общий
+    сервер поднимается один раз на модуль и переопределять её в нём нельзя.
+    Серверы гасятся сами в конце теста.
+    """
+    started = []
+
+    def _boot(**kw):
+        cm = boot_server(**kw)
+        srv = cm.__enter__()
+        started.append(cm)
+        return srv, login_admin(srv)
+
+    yield _boot
+    for cm in reversed(started):
+        cm.__exit__(None, None, None)
+
+
 @pytest.fixture(scope="module")
 def token_sem_server(search_stub):
     """Сервер, у которого сервис поиска закрыт секретом (SEARCH_TOKEN).

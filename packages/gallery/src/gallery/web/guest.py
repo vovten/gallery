@@ -18,8 +18,20 @@ from ..media import render_poster
 import secrets
 import shutil
 import sqlite3
+import threading
 import time
 from .. import uploads
+
+
+# Сколько можно залить по одной ссылке за окно. Раньше ограничение было только
+# на размер файла: гость с правом загрузки заливал диск гигабайтами за вечер.
+# Счёт в памяти — ссылки живут днями, а точность до секунды здесь не нужна;
+# перезапуск сервиса счётчик обнуляет, и это осознанно дёшево.
+GUEST_UP_FILES = int(os.environ.get("GUEST_UP_FILES") or 100)
+GUEST_UP_BYTES = int(os.environ.get("GUEST_UP_BYTES") or 8 * 1024 ** 3)
+GUEST_UP_WINDOW = 3600.0
+_GUEST_UP = {}
+_GUEST_UP_LOCK = threading.Lock()
 
 
 class GuestMixin:
@@ -373,6 +385,25 @@ class GuestMixin:
         safe = re.sub(r"[^\w .\-]+", "_", title, flags=re.UNICODE).strip(" .")[:60]
         return os.path.join(home, "Гости", safe or "Альбом")
 
+    def _guest_up_check(self, token, size):
+        """(пускать?, сколько минут ждать). Окно — час на ссылку."""
+        now = time.time()
+        with _GUEST_UP_LOCK:
+            if len(_GUEST_UP) > 500:
+                for k in [k for k, v in _GUEST_UP.items()
+                          if now - v["ts"] > GUEST_UP_WINDOW]:
+                    _GUEST_UP.pop(k, None)
+            st = _GUEST_UP.get(token)
+            if not st or now - st["ts"] > GUEST_UP_WINDOW:
+                st = {"ts": now, "files": 0, "bytes": 0}
+                _GUEST_UP[token] = st
+            if st["files"] >= GUEST_UP_FILES or st["bytes"] + size > GUEST_UP_BYTES:
+                left = int((GUEST_UP_WINDOW - (now - st["ts"])) / 60) + 1
+                return False, left
+            st["files"] += 1
+            st["bytes"] += size
+            return True, 0
+
     def _guest_upload(self, token):
         """POST /api/guest/<токен>/upload — файл целиком в теле запроса.
 
@@ -399,6 +430,11 @@ class GuestMixin:
         if size > rt.GUEST_MAX_FILE:
             self._json(413, {"error": "файл больше %d МБ"
                                       % (rt.GUEST_MAX_FILE // (1024 * 1024))})
+            return
+        ok, wait = self._guest_up_check(token, size)
+        if not ok:
+            self._json(429, {"error": "по этой ссылке загружено слишком много, "
+                                      "попробуйте через %d мин" % wait})
             return
         name = uploads._safe_name(unquote(self.headers.get("X-File-Name") or ""))
         target = self._guest_target_dir(row)
