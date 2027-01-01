@@ -849,9 +849,10 @@
     }).catch(function () {});
   }
 
-  function makeAlbumRow(a) {
+  function makeAlbumRow(a, nested) {
     var row = document.createElement("div");
-    row.className = "albumrow" + (state.album === a.id ? " albumrow--active" : "");
+    row.className = "albumrow" + (state.album === a.id ? " albumrow--active" : "") +
+      (nested ? " albumrow--nested" : "");
 
     var open = document.createElement("button");
     open.type = "button";
@@ -917,6 +918,44 @@
     return row;
   }
 
+  /* Шапка названия для папки: «Новый год · 2009» → «Новый год»,
+     «Санкт-Петербург, 5–11 августа 2022» → «Санкт-Петербург». Пустая строка —
+     в папку не собирать (короткие шапки, цифры, одни эмодзи). Правило одно
+     с админкой (admin.js: albumGroupKey) — копия здесь осознанно: файлы грузятся
+     на разных страницах, общий модуль ради пятнадцати строк не заводим,
+     а расхождение ловится глазами в двух местах сразу. */
+  function albumFolderKey(title) {
+    var t = (title || "").trim();
+    if (!t) { return ""; }
+    var cut = t.split("·")[0].split(",")[0].trim();
+    if (cut.length < 3 || cut === t) { return ""; }
+    if (/\d/.test(cut)) { return ""; }
+    if (!/[А-Яа-яЁёA-Za-z]/.test(cut)) { return ""; }
+    return cut;
+  }
+
+  /* Раскладка альбомов по папкам с сохранением порядка сервера. Одиночка,
+     чьё имя целиком совпало с шапкой («Рыбалка» рядом с «Рыбалка · 2»),
+     уезжает в ту же папку и встаёт в ней первой. */
+  function albumGroups(albums) {
+    var groups = [];
+    var seen = {};
+    albums.forEach(function (a) {
+      var key = albumFolderKey(a.title);
+      if (!key) { groups.push({ title: "", items: [a] }); return; }
+      if (!seen[key]) { seen[key] = { title: key, items: [] }; groups.push(seen[key]); }
+      seen[key].items.push(a);
+    });
+    groups = groups.filter(function (g) {
+      if (g.items.length === 1 && seen[g.items[0].title]) {
+        seen[g.items[0].title].items.unshift(g.items[0]);
+        return false;
+      }
+      return true;
+    });
+    return groups;
+  }
+
   function renderAlbums() {
     if (!el.valbums) { return; }
     // пока в поиске есть текст, список показывает результаты — обычная
@@ -927,8 +966,48 @@
       el.albumsTitle.textContent = "Альбомы" +
         (state.albums.length ? " · " + state.albums.length : "");
     }
-    state.albums.forEach(function (a) {
-      el.valbums.appendChild(makeAlbumRow(a));
+    // Однотипные подборки — в раскрывающиеся папки, свёрнутые по умолчанию
+    // (просьба Вовы 01.01). Состояние — один объект «ключ → открыта»:
+    // два набора (открытые и закрытые) когда-то уже разъехались.
+    state.albumFolders = state.albumFolders || {};
+    albumGroups(state.albums).forEach(function (g) {
+      if (g.items.length > 1) {
+        var open = !!state.albumFolders[g.title];
+        var hasActive = g.items.some(function (a) { return a.id === state.album; });
+        var head = document.createElement("button");
+        head.type = "button";
+        head.className = "albumfolder" + (open ? " albumfolder--open" : "") +
+          (hasActive ? " albumfolder--active" : "");
+        head.title = g.title + " · альбомов: " + g.items.length;
+        var car = document.createElement("span");
+        car.className = "albumfolder__caret";
+        car.textContent = open ? "\u25BE" : "\u25B8";
+        var fol = document.createElement("span");
+        fol.className = "albumfolder__icon";
+        fol.textContent = "📁";
+        var nm = document.createElement("span");
+        nm.className = "albumfolder__name";
+        nm.textContent = g.title;
+        var cnt = document.createElement("span");
+        cnt.className = "albumfolder__cnt";
+        cnt.textContent = g.items.length;
+        head.appendChild(car);
+        head.appendChild(fol);
+        head.appendChild(nm);
+        head.appendChild(cnt);
+        head.addEventListener("click", function () {
+          state.albumFolders[g.title] = !open;
+          renderAlbums();
+          applyAlbumsFold();
+          startAllMarquees();
+        });
+        el.valbums.appendChild(head);
+        if (open) {
+          g.items.forEach(function (a) { el.valbums.appendChild(makeAlbumRow(a, true)); });
+        }
+      } else {
+        el.valbums.appendChild(makeAlbumRow(g.items[0], false));
+      }
     });
     applyAlbumsFold();
     startAllMarquees();

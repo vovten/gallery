@@ -2562,3 +2562,52 @@ body.no-scroll { overflow: hidden; }
   line-height: 1;
 }
 .askbar__x:hover { color: var(--text); }
+
+/* ------------------------------------------------------ папки в подборках ---
+   Однотипные альбомы («Новый год · 2009», «Новый год · 2010») собраны в папку
+   с шапкой — так же, как в админке. Шапка занимает всю ширину сетки (сетка
+   двухколоночная, иначе папка выглядела бы как ещё один альбом), вложенные
+   строки идут в одну колонку с отступом. Свёрнуто по умолчанию. */
+.sidepanel__list .albumfolder {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 9px;
+  padding: 5px 9px;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.sidepanel__list .albumfolder:hover { border-color: var(--accent); }
+.albumfolder--active { background: rgba(91, 141, 255, .18); border-color: rgba(91, 141, 255, .45); }
+.albumfolder__caret { flex: 0 0 auto; width: 11px; color: var(--muted); font-size: 11px; }
+.albumfolder--open .albumfolder__caret,
+.albumfolder--active .albumfolder__caret { color: var(--accent); }
+.albumfolder__icon { flex: 0 0 auto; opacity: .75; }
+.albumfolder__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.albumfolder__name::-webkit-scrollbar { width: 0; height: 0; }
+.albumfolder__cnt {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+/* внутри папки — по одной строке в колонке с отступом: видно, что это её дети */
+.sidepanel__list .albumrow--nested {
+  grid-column: 1 / -1;
+  width: calc(100% - 14px);
+  margin-left: 14px;
+}
