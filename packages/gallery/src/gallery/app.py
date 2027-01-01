@@ -659,8 +659,11 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
             with db() as conn:
                 delay = search_delay_ms(conn)
                 funnel = funnel_kinds(conn)
+            # all_roots — карта дерева сервера; обычному человеку она ни к чему
+            # (в мобилке её читает только админский экран), поэтому пусто.
             self._json(200, {"user": user, "roots": user_roots(user),
-                             "all_roots": rt.ROOTS, "can_scan": user["is_admin"],
+                             "all_roots": rt.ROOTS if user["is_admin"] else [],
+                             "can_scan": user["is_admin"],
                              "can_hide": can_hide(user),
                              "can_delete": can_delete(user),
                              "must_change": bool(user.get("must_change")),

@@ -120,6 +120,10 @@ class MediaMixin:
                     end = int(last) if last else size - 1
                 elif last:
                     start = max(size - int(last), 0)
+                # Конец за пределами файла — не ошибка клиента, а обычный
+                # «дай до конца». Без зажима Content-Length обещал больше
+                # байт, чем есть, и плеер ждал их до таймаута.
+                end = min(end, size - 1)
                 if start > end or start >= size:
                     raise ValueError
                 status = 206
@@ -130,7 +134,9 @@ class MediaMixin:
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(length))
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Cache-Control", "public, max-age=604800")
+        # private: файл отдаётся по правам человека, общий кэш (прокси)
+        # не должен хранить его и показывать другому.
+        self.send_header("Cache-Control", "private, max-age=604800")
         if status == 206:
             self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
         self.end_headers()

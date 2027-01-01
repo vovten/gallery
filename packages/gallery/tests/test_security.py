@@ -282,3 +282,46 @@ def test_search_service_without_secret_sends_no_header(sem_admin, search_stub):
     sem_admin.json("/api/search?q=%D0%BA%D0%BE%D1%82&sem=1")
     for h in search_stub.headers:
         assert not any(k.lower() == "x-search-token" for k in h)
+
+
+# ------------------------------------------------- карта сервера и диапазоны ---
+def test_non_admin_gets_no_server_roots_from_me_and_login(server, client_cls):
+    """Пути корней сервера — карта чужого дерева папок, не для всех.
+
+    `/api/scan` их уже не отдавал, а `/api/me` и `/api/login` отдавали: любой
+    вошедший видел, как разложен диск. В мобилке эти данные читает только
+    админский экран, так что обычному человеку они не нужны.
+    """
+    client = client_cls(server.base)
+    code, data = client.json("/api/login", "POST",
+                             {"username": "ksusha", "password": "ksushapass1"})
+    assert code == 200, data
+    assert data["all_roots"] == []
+    code, me = client.json("/api/me")
+    assert code == 200 and me["all_roots"] == []
+    assert me["roots"]            # свои корни человек видит
+
+
+def test_admin_still_gets_server_roots(admin):
+    code, data = admin.json("/api/me")
+    assert code == 200 and data["all_roots"]
+
+
+def test_range_request_is_clamped_to_the_file(admin, server):
+    """`Range: bytes=0-99999999` не должен обещать больше байт, чем есть.
+
+    Content-Length считался из запрошенного конца, клиент ждал недостающие
+    байты до таймаута: видео вставало на первом же перемотке за край.
+    """
+    import os
+    src = os.path.join(server.admin_root, "2024", "05", "p0.jpg")
+    size = os.path.getsize(src)
+    url = "/img/full/?p=" + __import__("urllib.parse", fromlist=["quote"]).quote(src)
+    code, body, headers = admin.raw(url, headers={"Range": "bytes=0-99999999"})
+    assert code in (200, 206)
+    if code == 206:
+        assert int(headers["Content-Length"]) == size
+        assert headers["Content-Range"] == "bytes 0-%d/%d" % (size - 1, size)
+    else:
+        assert int(headers["Content-Length"]) == size
+    assert headers["Cache-Control"].startswith("private")

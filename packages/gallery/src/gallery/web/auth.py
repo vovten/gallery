@@ -80,7 +80,8 @@ class AuthMixin:
                 conn, user["id"], remember=remember,
                 ua=self.headers.get("User-Agent", ""),
                 ip=ip)
-            payload = {"user": user, "roots": user_roots(user), "all_roots": rt.ROOTS,
+            payload = {"user": user, "roots": user_roots(user),
+                       "all_roots": rt.ROOTS if user["is_admin"] else [],
                        "can_scan": user["is_admin"],
                        "must_change": bool(user.get("must_change")),
                        # нативному клиенту кука неудобна — отдаём сам токен
