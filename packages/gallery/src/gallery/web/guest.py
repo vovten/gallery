@@ -250,9 +250,17 @@ class GuestMixin:
             return
         data = self._read_json() or {}
         pwd = str(data.get("password") or "")
+        # Счётчик по паре «токен + адрес»: без него пароль ссылки перебирался
+        # со сколь угодно большой скоростью (у входа лимит есть, здесь не было).
+        key = "guest:%s:%s" % (row["token"], self._client_ip())
+        if not self._throttle(key):
+            return
         if row["password"] and not auth.verify_password(pwd, row["password"]):
+            self._throttle_fail(key)
+            time.sleep(0.4)
             self._json(403, {"error": "неверный пароль"})
             return
+        self._throttle_ok(key)
         val = self._guest_cookie_val(row)
         body = json.dumps({"ok": True}).encode("utf-8")
         self.send_response(200)

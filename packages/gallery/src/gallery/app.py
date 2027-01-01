@@ -400,6 +400,30 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
         except (ValueError, UnicodeDecodeError):
             return None
 
+    # Заголовки, которые обязаны быть на каждом ответе. CSP строгий: весь JS
+    # лежит отдельными файлами в web/, инлайновых обработчиков в разметке нет.
+    # Инлайновые style="…" ещё остались, поэтому стилям нужен 'unsafe-inline'.
+    # Referrer-Policy no-referrer — из-за токена в адресе (нужен мобилке):
+    # иначе он уезжает в чужой Referer при переходе по ссылке.
+    SECURITY_HEADERS = (
+        ("X-Content-Type-Options", "nosniff"),
+        ("X-Frame-Options", "SAMEORIGIN"),
+        ("Referrer-Policy", "no-referrer"),
+        ("Content-Security-Policy",
+         "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+         "style-src 'self' 'unsafe-inline'; script-src 'self'; "
+         "connect-src 'self'; font-src 'self' data:; object-src 'none'; "
+         "base-uri 'self'; form-action 'self'; frame-ancestors 'self'"),
+    )
+
+    def end_headers(self):
+        # Одна точка на все ответы: и _send, и ручные send_response в web/*.
+        if not getattr(self, "_sec_headers_done", False):
+            self._sec_headers_done = True
+            for name, value in self.SECURITY_HEADERS:
+                self.send_header(name, value)
+        super().end_headers()
+
     def _send(self, code, body, ctype="application/json; charset=utf-8", cache=False):
         if isinstance(body, str):
             body = body.encode("utf-8")
@@ -415,7 +439,6 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "public, max-age=86400" if cache else "no-store")
         if etag:
             self.send_header("ETag", etag)
@@ -756,6 +779,8 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
         parsed = urlparse(self.path)
         path = parsed.path
         self.query = parse_qs(parsed.query)
+        if not self._csrf_ok():
+            return
 
         if path == "/api/login":
             self._login()
@@ -946,15 +971,51 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
     # Первый вход с временным паролем: из API доступно только «своё» — посмотреть
     # себя и сменить пароль. Всё остальное — 403, чтобы человек не гулял по чужой
     # галерее на пароле, который выдан при создании.
-    MUST_CHANGE_ALLOWED = ("/api/me", "/api/password", "/api/logout")
+    MUST_CHANGE_ALLOWED = (
+        "/api/me", "/api/password", "/api/logout", "/api/health",
+        "/api/app/version", "/login", "/login.html", "/login.js",
+        "/", "/index.html", "/app.js", "/newyear.js", "/styles.css",
+        "/auth.css", "/favicon.ico", "/app.apk",
+    )
 
     def _must_change_block(self, path, user):
+        """Пока пароль временный — только смена пароля и оболочка страницы.
+
+        Раньше проверка смотрела только на /api/*, и человек с временным паролем
+        мог тянуть файлы через /img/full/?p=… (если путь известен) и открывать
+        страницы админки. Теперь наоборот: перечислено то, что можно.
+        """
         if not user or not user.get("must_change"):
             return False
-        if path in self.MUST_CHANGE_ALLOWED or not path.startswith("/api/"):
+        if path in self.MUST_CHANGE_ALLOWED:
             return False
         self._json(403, {"error": "Сначала смените пароль",
                          "must_change": True})
+        return True
+
+    # ------------------------------------------------------------- CSRF ---
+    def _csrf_ok(self):
+        """Своя ли это страница. Без этого чужой сайт мог дёргать админку.
+
+        Кука стоит SameSite=Lax и одна уже закрывает кросс-сайтовый POST, но это
+        единственный слой и он браузерный: старые браузеры, поддомены и
+        расширения его обходят. Своих запросов без Origin (curl, мобилка,
+        серверные скрипты) не трогаем — браузер Origin присылает всегда.
+        """
+        host = (self.headers.get("Host") or "").strip().lower()
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin and origin.lower() not in ("null",):
+            if urlparse(origin).netloc.lower() != host:
+                self._json(403, {"error": "чужой origin"})
+                return False
+        elif origin == "null":
+            # Песочница/локальный файл: браузер не смог подтвердить источник.
+            self._json(403, {"error": "чужой origin"})
+            return False
+        site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if site in ("cross-site", "same-site"):
+            self._json(403, {"error": "чужой origin"})
+            return False
         return True
 
 
@@ -1190,7 +1251,8 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
                    "/auth.css": "auth.css",
                    "/admin": "admin.html", "/admin.html": "admin.html",
                    "/admin.js": "admin.js",
-                   "/login": "login.html", "/login.html": "login.html"}
+                   "/login": "login.html", "/login.html": "login.html",
+                   "/login.js": "login.js"}
         name = mapping.get(path)
         if not name:
             self._json(404, {"error": "not found"})

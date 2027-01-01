@@ -23,6 +23,34 @@ from ..rights import user_roots
 
 
 class AuthMixin:
+    # --------------------------------------------------------- антиперебор ---
+    def _throttle(self, key):
+        """Можно ли продолжать попытки. False — уже ответили 429.
+
+        Ключ — обычно IP. У гостевых ссылок в него примешивается токен: иначе
+        один человек, выбивший себя из лимита, блокировал бы вход соседям
+        с того же адреса (а из дома у всех один).
+        """
+        now = time.time()
+        with rt.LOGIN_LOCK:
+            hits = [t for t in rt.LOGIN_FAILS.get(key, []) if now - t < rt.LOGIN_WINDOW]
+            rt.LOGIN_FAILS[key] = hits
+            if len(hits) >= rt.LOGIN_MAX_FAILS:
+                wait = int(rt.LOGIN_WINDOW - (now - hits[0])) + 1
+                self._json(429, {"error": "Слишком много попыток. Подождите %d с." % wait})
+                return False
+        return True
+
+    @staticmethod
+    def _throttle_fail(key):
+        with rt.LOGIN_LOCK:
+            rt.LOGIN_FAILS.setdefault(key, []).append(time.time())
+
+    @staticmethod
+    def _throttle_ok(key):
+        with rt.LOGIN_LOCK:
+            rt.LOGIN_FAILS.pop(key, None)
+
     def _login(self):
         data = self._read_json() or {}
         username = (data.get("username") or "").strip()
@@ -30,18 +58,11 @@ class AuthMixin:
         remember = bool(data.get("remember"))
 
         ip = self._client_ip()
-        now = time.time()
-        with rt.LOGIN_LOCK:
-            hits = [t for t in rt.LOGIN_FAILS.get(ip, []) if now - t < rt.LOGIN_WINDOW]
-            rt.LOGIN_FAILS[ip] = hits
-            if len(hits) >= rt.LOGIN_MAX_FAILS:
-                wait = int(rt.LOGIN_WINDOW - (now - hits[0])) + 1
-                self._json(429, {"error": "Слишком много попыток. Подождите %d с." % wait})
-                return
+        if not self._throttle(ip):
+            return
 
         def failed():
-            with rt.LOGIN_LOCK:
-                rt.LOGIN_FAILS.setdefault(ip, []).append(time.time())
+            self._throttle_fail(ip)
             time.sleep(0.4)  # ровный темп на перебор паролей
             self._json(401, {"error": "Неверный логин или пароль"})
 
@@ -54,8 +75,7 @@ class AuthMixin:
             if not ok or user is None or user["disabled"]:
                 failed()
                 return
-            with rt.LOGIN_LOCK:
-                rt.LOGIN_FAILS.pop(ip, None)
+            self._throttle_ok(ip)
             token, ttl = auth.create_session(
                 conn, user["id"], remember=remember,
                 ua=self.headers.get("User-Agent", ""),

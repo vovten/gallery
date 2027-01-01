@@ -121,8 +121,15 @@
     return b + " Б";
   }
 
+  /* Экранирование для вставки в innerHTML. Раньше здесь стояла заглушка
+     (String(s)), то есть имя пользователя с «<» ломало разметку — сейчас
+     честно меняем четыре опасных символа. */
   function esc(s) {
-    return String(s == null ? "" : s);
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   }
 
   /* В буфер обмена: clipboard API требует https/localhost, поэтому запасной путь
