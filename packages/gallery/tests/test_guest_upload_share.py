@@ -163,11 +163,12 @@ def test_guest_upload_behind_password(admin, anon, server):
 def test_guest_page_shows_lock_and_upload_flags(admin, anon):
     locked = make_link(admin, make_album(admin, "Флаги-1"), password="gost12345")
     opened = make_link(admin, make_album(admin, "Флаги-2"), upload=False)
+    # Флаги едут в data-атрибутах <body>: инлайнового скрипта в странице нет
+    # (CSP `script-src 'self'`), скрипт читает их из dataset.
     page = anon.raw("/g/" + locked["token"])[1].decode("utf-8")
-    assert '"1" === "1"' in page          # LOCKED в шаблоне включён
+    assert 'data-lock="1"' in page and 'data-upload="1"' in page
     page = anon.raw("/g/" + opened["token"])[1].decode("utf-8")
-    assert 'var LOCKED = "0" === "1"' in page
-    page = anon.raw("/g/" + opened["token"])[1].decode("utf-8")
+    assert 'data-lock="0"' in page and 'data-upload="0"' in page
     assert "Флаги-2" in page
 
 

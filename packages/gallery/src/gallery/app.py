@@ -1004,7 +1004,7 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
         "/api/me", "/api/password", "/api/logout", "/api/health",
         "/api/app/version", "/login", "/login.html", "/login.js",
         "/", "/index.html", "/app.js", "/newyear.js", "/styles.css",
-        "/auth.css", "/favicon.ico", "/app.apk",
+        "/auth.css", "/favicon.ico", "/app.apk", "/guest.js", "/share.js",
     )
 
     def _must_change_block(self, path, user):
@@ -1281,7 +1281,8 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
                    "/admin": "admin.html", "/admin.html": "admin.html",
                    "/admin.js": "admin.js",
                    "/login": "login.html", "/login.html": "login.html",
-                   "/login.js": "login.js"}
+                   "/login.js": "login.js", "/guest.js": "guest.js",
+                   "/share.js": "share.js"}
         name = mapping.get(path)
         if not name:
             self._json(404, {"error": "not found"})
