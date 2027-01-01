@@ -362,7 +362,7 @@ class SearchMixin:
             req = urllib.request.Request(
                 rt.SEARCH_URL + "/search",
                 data=json.dumps(body).encode("utf-8"),
-                headers={"Content-Type": "application/json"}, method="POST")
+                headers=rt.SEARCH_HEADERS, method="POST")
             with urllib.request.urlopen(req, timeout=rt.SEARCH_TIMEOUT) as r:
                 payload = json.loads(r.read().decode("utf-8"))
         except Exception as e:  # noqa: BLE001
@@ -385,7 +385,7 @@ class SearchMixin:
             req = urllib.request.Request(
                 rt.SEARCH_URL + "/similar",
                 data=json.dumps(body).encode("utf-8"),
-                headers={"Content-Type": "application/json"}, method="POST")
+                headers=rt.SEARCH_HEADERS, method="POST")
             with urllib.request.urlopen(req, timeout=rt.SEARCH_TIMEOUT) as r:
                 payload = json.loads(r.read().decode("utf-8"))
         except Exception as e:  # noqa: BLE001

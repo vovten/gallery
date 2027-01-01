@@ -169,6 +169,7 @@ class SearchStub:
         self.scores = []        # [[photo_id, score]] — ответ /train_trash
         self.bodies = []        # что именно просили — для проверки разбора
         self.calls = []
+        self.headers = []       # заголовки запросов: проверяем секрет сервиса
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -185,6 +186,7 @@ class SearchStub:
 
             def do_GET(self):
                 stub.calls.append(("GET", self.path, None))
+                stub.headers.append(dict(self.headers))
                 if self.path == "/health":
                     if not stub.healthy:
                         return self._send(503, {"ok": False})
@@ -200,6 +202,7 @@ class SearchStub:
                     body = {}
                 stub.calls.append(("POST", self.path, body))
                 stub.bodies.append(body)
+                stub.headers.append(dict(self.headers))
                 if not stub.healthy:
                     return self._send(503, {"error": "лежит"})
                 if self.path == "/search":
@@ -417,6 +420,23 @@ def sem_server(search_stub):
     """
     with boot_server(search_url=search_stub.url) as srv:
         yield srv
+
+
+@pytest.fixture(scope="module")
+def token_sem_server(search_stub):
+    """Сервер, у которого сервис поиска закрыт секретом (SEARCH_TOKEN).
+
+    Отдельный сервер: включённый секрет меняет заголовки всех запросов к поиску,
+    и проверять это на общем сервере значило бы гадать, кто что послал.
+    """
+    with boot_server(search_url=search_stub.url,
+                     extra_env={"SEARCH_TOKEN": "s3cret"}) as srv:
+        yield srv
+
+
+@pytest.fixture(scope="module")
+def token_sem_admin(token_sem_server):
+    return login_admin(token_sem_server)
 
 
 @pytest.fixture(scope="session")

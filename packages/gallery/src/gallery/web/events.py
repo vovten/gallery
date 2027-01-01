@@ -502,8 +502,7 @@ class EventsMixin:
                 try:
                     body = json.dumps({"q": query, "k": rt.TH_K}).encode("utf-8")
                     req = urllib.request.Request(
-                        rt.SEARCH_URL + "/search", body,
-                        {"Content-Type": "application/json"})
+                        rt.SEARCH_URL + "/search", body, rt.SEARCH_HEADERS)
                     with urllib.request.urlopen(req, timeout=rt.TH_TIMEOUT) as r:
                         data = json.load(r)
                 except Exception:

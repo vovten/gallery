@@ -20,6 +20,7 @@ import argparse
 import json
 import logging
 import os
+import secrets
 import sys
 import threading
 import time
@@ -479,6 +480,17 @@ def train_trash(labels: list, threshold: float | None = None) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
+    # Секрет сервиса. Пусто -> проверка выключена (локальный запуск для отладки).
+    # Задаётся SEARCH_TOKEN и в юните systemd, и в контейнере галереи: без него
+    # на 8092 мог постучать любой в сети и, например, переобучить мусорный фильтр.
+    TOKEN = (os.environ.get("SEARCH_TOKEN") or "").strip()
+
+    def _allowed(self) -> bool:
+        if not self.TOKEN:
+            return True
+        got = (self.headers.get("X-Search-Token") or "").strip()
+        return secrets.compare_digest(got, self.TOKEN)
+
     server_version = "gallery-search/1.0"
     protocol_version = "HTTP/1.1"
 
@@ -506,6 +518,9 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n).decode("utf-8"))
 
     def do_GET(self):
+        if not self._allowed():
+            self._send(401, {"error": "нужен X-Search-Token"})
+            return
         path = urlparse(self.path).path
         nvec = 0 if STATE["ids"] is None else int(len(STATE["ids"]))
         if path in ("/health", "/healthz"):
@@ -524,6 +539,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "not found"})
 
     def do_POST(self):
+        if not self._allowed():
+            self._send(401, {"error": "нужен X-Search-Token"})
+            return
         path = urlparse(self.path).path
         if path == "/train_trash":
             try:
@@ -606,7 +624,9 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     ap = argparse.ArgumentParser(description="поиск по смыслу в фототеке")
     ap.add_argument("--port", type=int, default=8092)
-    ap.add_argument("--host", default="0.0.0.0")
+    # 0.0.0.0 значит "пусти всех в сети". По умолчанию слушаем только себя:
+    # наружу сервис выставляется явным адресом (юнит systemd) и с секретом.
+    ap.add_argument("--host", default=os.environ.get("SEARCH_HOST", "127.0.0.1"))
     ap.add_argument("--db", default=os.environ.get(
         "SEMANTIC_DB", "/home/vovten/data/semantic/semantic.db"))
     ap.add_argument("--verbose", action="store_true")
@@ -625,6 +645,9 @@ def main() -> None:
 
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     srv.daemon_threads = True
+    if a.host not in ("127.0.0.1", "localhost", "::1") and not Handler.TOKEN:
+        LOG.warning("SEARCH_TOKEN не задан, а сервис слушает %s — "
+                    "доступен всем в сети", a.host)
     LOG.info("слушаю %s:%d", a.host, a.port)
     try:
         srv.serve_forever()

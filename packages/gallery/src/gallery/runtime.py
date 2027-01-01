@@ -58,6 +58,12 @@ GUEST_TMP = settings.guest_tmp
 # держать нельзя: модели нужно ~700 МБ RSS, а контейнеру выделено 550 МБ.
 # Пусто -> поиск выключен, интерфейс просто не показывает переключатель.
 SEARCH_URL = settings.search_url
+SEARCH_TOKEN = settings.search_token
+# Один набор заголовков на все вызовы: Content-Type и, если задан, секрет.
+# Сервис на PC без секрета отвечает 401 — так он закрыт от чужих в сети.
+SEARCH_HEADERS = {"Content-Type": "application/json"}
+if SEARCH_TOKEN:
+    SEARCH_HEADERS["X-Search-Token"] = SEARCH_TOKEN
 
 # Группы дубликатов считаются на PC ~3,5 с. Держим последний ответ в памяти:
 # человек открывает экран, листает, удаляет — и не ждёт каждый раз заново.

@@ -22,6 +22,10 @@ SCRYPT_DKLEN = 32
 
 
 # ------------------------------------------------------------- passwords ---
+# Короче — уже подбирается перебором за часы, а галерея открыта в локальной сети.
+MIN_PASSWORD = 8
+
+
 def hash_password(password):
     salt = secrets.token_bytes(16)
     dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=SCRYPT_N,
@@ -241,8 +245,8 @@ def create_user(conn, username, password, is_admin=False, albums_only=False,
     username = (username or "").strip()
     if not (2 <= len(username) <= 32):
         raise ValueError("Имя пользователя: от 2 до 32 символов")
-    if len(password or "") < 6:
-        raise ValueError("Пароль: минимум 6 символов")
+    if len(password or "") < MIN_PASSWORD:
+        raise ValueError("Пароль: минимум %d символов" % MIN_PASSWORD)
     try:
         cur = conn.execute(
             "INSERT INTO users (username, pass_hash, is_admin, albums_only,"
@@ -285,8 +289,8 @@ def update_user(conn, user_id, password=None, is_admin=None, disabled=None,
             raise ValueError("Такой логин уже занят")
         conn.execute("UPDATE users SET username = ? WHERE id = ?", (name, user_id))
     if password is not None:
-        if len(password) < 6:
-            raise ValueError("Пароль: минимум 6 символов")
+        if len(password) < MIN_PASSWORD:
+            raise ValueError("Пароль: минимум %d символов" % MIN_PASSWORD)
         conn.execute("UPDATE users SET pass_hash = ? WHERE id = ?",
                      (hash_password(password), user_id))
         # смена пароля разлогинивает все устройства

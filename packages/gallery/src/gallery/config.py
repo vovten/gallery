@@ -72,6 +72,8 @@ class Settings:
     # --- semantic search (separate service on the PC) ---------------------
     search_url: str
     search_timeout: float
+    # Секрет сервиса поиска: без него на 8092 может постучать любой в сети.
+    search_token: str
 
     # --- scanning and background work ------------------------------------
     scan_on_start: bool
@@ -126,6 +128,7 @@ def load() -> Settings:
         # failing. The model needs ~700 MB RSS, which the container does not have.
         search_url=(os.environ.get("SEARCH_URL", "") or "").rstrip("/"),
         search_timeout=_float("SEARCH_TIMEOUT", 8.0),
+        search_token=(os.environ.get("SEARCH_TOKEN") or "").strip(),
         scan_on_start=_flag("SCAN_ON_START", True),
         scan_every=_int("PHOTO_SCAN_EVERY", 21600),
         prune_every=_int("PHOTO_PRUNE_EVERY", 600),

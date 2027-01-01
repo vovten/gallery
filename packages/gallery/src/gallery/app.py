@@ -346,6 +346,7 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
         токен сессии принимаем как `Authorization: Bearer <token>` или `?token=`.
         """
         token = self._cookie(auth.SESSION_COOKIE)
+        from_url = False
         if not token:
             hdr = self.headers.get("Authorization", "")
             if hdr.lower().startswith("bearer "):
@@ -353,7 +354,12 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
         if not token:
             q = parse_qs(urlparse(self.path).query)
             token = (q.get("token", [""])[0] or "").strip()
+            from_url = bool(token)
         if not token:
+            return None
+        # Токен в адресе — только для данных: страницу с ним не открываем
+        # (адрес попадёт в историю и в чужие логи). Кука и Bearer — можно везде.
+        if from_url and not self._token_url_ok():
             return None
         with db() as conn:
             row = auth.resolve_session(conn, token)
@@ -365,6 +371,22 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
             if not user or user["disabled"]:
                 return None
             return user
+
+    def _token_url_ok(self):
+        """Токен в адресе допустим только для данных, не для страниц.
+
+        Мобилке так проще (картинки грузятся голым URL), но страница с токеном
+        в адресе светит им в истории браузера и в чужих логах при переходах.
+        Поэтому `?token=` принимаем только на /api/ и /img/, а вход в вебе — по куке.
+        """
+        path = urlparse(self.path).path
+        return path.startswith("/api/") or path.startswith("/img/")
+
+    def _is_https(self):
+        """Пришёл ли запрос по TLS — свой или через доверенный прокси."""
+        if self.headers.get("X-Forwarded-Proto", "").lower() == "https":
+            return self.client_address[0] in rt.TRUSTED_PROXIES
+        return False
 
     def _auth_ok(self):
         return self._current_user() is not None
@@ -384,7 +406,7 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
                  "HttpOnly", "SameSite=Lax"]
         if remember:
             parts.append("Max-Age=%d" % ttl)
-        if rt.COOKIE_SECURE:
+        if rt.COOKIE_SECURE or self._is_https():
             parts.append("Secure")
         return "; ".join(parts)
 
@@ -422,6 +444,10 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
             self._sec_headers_done = True
             for name, value in self.SECURITY_HEADERS:
                 self.send_header(name, value)
+            # HSTS имеет смысл только поверх TLS; по голому http его игнорируют.
+            if self._is_https():
+                self.send_header("Strict-Transport-Security",
+                                 "max-age=31536000; includeSubDomains")
         super().end_headers()
 
     def _send(self, code, body, ctype="application/json; charset=utf-8", cache=False):
@@ -644,8 +670,11 @@ class Handler(AuthMixin, FiltersMixin, SettingsMixin, TrashMixin, PeopleMixin, F
                              "funnel_kinds": funnel,
                              "hide_documents": docs_hidden()})
         elif path == "/api/scan":
-            self._json(200, dict(rt.SCAN, total=self._total(user), roots=user_roots(user),
-                                 all_roots=rt.ROOTS, pct=scan_pct()))
+            # Процент скана нужен и обычному человеку, а список всех корней
+            # сервера — только админу: это карта чужого дерева папок.
+            extra = {"all_roots": rt.ROOTS} if user["is_admin"] else {}
+            self._json(200, dict(rt.SCAN, total=self._total(user),
+                                 roots=user_roots(user), pct=scan_pct(), **extra))
         elif path == "/api/upload/state":
             with db() as conn:
                 self._json(200, uploads.state(conn, user))

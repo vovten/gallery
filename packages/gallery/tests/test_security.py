@@ -6,8 +6,6 @@
 """
 import json
 
-from conftest import Client
-
 ADMIN_PASS = "adminpass1"
 
 
@@ -166,10 +164,10 @@ def _album_with_link(admin, password):
     return link["token"]
 
 
-def test_guest_password_is_rate_limited(anon):
+def test_guest_password_is_rate_limited(anon, client_cls):
     """Раньше пароль гостевой ссылки можно было перебирать без ограничений."""
     # Ссылку создаёт админ, перебор идёт с того же адреса — как в жизни.
-    admin = Client(anon.base)
+    admin = client_cls(anon.base)
     assert admin.login("admin", ADMIN_PASS)[0] == 200
     token = _album_with_link(admin, "gostpass1")
 
@@ -179,9 +177,9 @@ def test_guest_password_is_rate_limited(anon):
     assert codes[8] == 429
 
 
-def test_guest_password_still_works_after_limit_reset(anon):
+def test_guest_password_still_works_after_limit_reset(anon, client_cls):
     """Лимит не должен запирать знающего пароль навсегда: он по времени."""
-    admin = Client(anon.base)
+    admin = client_cls(anon.base)
     assert admin.login("admin", ADMIN_PASS)[0] == 200
     token = _album_with_link(admin, "gostpass2")
     code, body, _ = anon.raw("/api/guest/%s/unlock" % token, "POST",
@@ -208,3 +206,79 @@ def test_anonymous_api_still_closed(anon):
     """Контрольная: чужие ручки без входа по-прежнему 401."""
     for path in ("/api/photos", "/api/stats", "/api/admin/users", "/api/albums"):
         assert anon.json(path)[0] == 401, path
+
+
+# ------------------------------------------------- токен в адресе и секреты ---
+def test_token_in_url_does_not_open_pages(admin, server, client_cls):
+    """Ссылку с токеном нельзя открыть как страницу: адрес светится в истории."""
+    token = admin.cookie.split("=", 1)[1]
+    anon_page = client_cls(server.base)
+    code, _, _ = anon_page.get("/?token=" + token)
+    # Без куки страница уводит на вход, хотя токен верный.
+    assert code == 200 and b"loginform" in _body(anon_page, "/")
+    # Данные по тому же токену — открываются: так работает мобилка.
+    assert anon_page.json("/api/me?token=" + token)[0] == 200
+
+
+def test_image_by_token_still_works(admin, server, client_cls):
+    """Картинки мобилка грузит голым URL с ?token= — это должно остаться."""
+    token = admin.cookie.split("=", 1)[1]
+    photo = server.sql.value("SELECT path FROM photos LIMIT 1")
+    path = "/img/thumb/?p=%s&token=%s" % (photo.replace("/", "%2F"), token)
+    code, _, _ = client_cls(server.base).get(path)
+    assert code == 200
+
+
+def _body(client, path):
+    return client.get(path)[1]
+
+
+def test_scan_roots_are_hidden_from_non_admins(admin, guest):
+    """Процент скана — всем, список всех корней сервера — только админу."""
+    _, other = guest
+    code, data = admin.json("/api/scan")
+    assert code == 200 and data["all_roots"]
+    code, data = other.json("/api/scan")
+    assert code == 200 and "all_roots" not in data
+    assert data["roots"]          # свои корни человек видит
+
+
+# --------------------------------------------------------- пароли и лимиты ---
+def test_short_password_is_refused(guest):
+    """Минимум восемь символов: шесть подбирались перебором за часы."""
+    _, other = guest
+    code, data = other.json("/api/password", "POST",
+                            {"old": "ksushapass1", "new": "short12"})
+    assert code == 400
+    assert "8" in data["error"]
+
+
+def test_password_change_limits_wrong_old_password(guest):
+    """Старый пароль тоже проверяется — значит и его нельзя перебирать."""
+    _, other = guest
+    codes = [other.json("/api/password", "POST",
+                        {"old": "wrong%d" % i, "new": "newpass123"})[0]
+             for i in range(9)]
+    assert codes[:8] == [400] * 8
+    assert codes[8] == 429
+
+
+# --------------------------------------------- секрет сервиса поиска (8092) ---
+def test_search_service_gets_the_secret(token_sem_admin, search_stub):
+    """Когда задан SEARCH_TOKEN, галерея шлёт его в каждом запросе к поиску."""
+    search_stub.headers.clear()
+    code, _ = token_sem_admin.json("/api/search?q=%D0%BA%D0%BE%D1%82&sem=1")
+    assert code == 200
+    sent = [h for h in search_stub.headers
+            if any(k.lower() == "x-search-token" for k in h)]
+    assert sent, "заголовок с секретом не ушёл"
+    value = [v for k, v in sent[0].items() if k.lower() == "x-search-token"][0]
+    assert value == "s3cret"
+
+
+def test_search_service_without_secret_sends_no_header(sem_admin, search_stub):
+    """Обратная сторона: без настройки лишнего заголовка нет."""
+    search_stub.headers.clear()
+    sem_admin.json("/api/search?q=%D0%BA%D0%BE%D1%82&sem=1")
+    for h in search_stub.headers:
+        assert not any(k.lower() == "x-search-token" for k in h)

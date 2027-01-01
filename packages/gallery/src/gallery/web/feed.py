@@ -516,7 +516,7 @@ class FeedMixin:
             req = urllib.request.Request(
                 rt.SEARCH_URL + "/dups",
                 data=json.dumps(body).encode("utf-8"),
-                headers={"Content-Type": "application/json"}, method="POST")
+                headers=rt.SEARCH_HEADERS, method="POST")
             with urllib.request.urlopen(req, timeout=rt.SEARCH_TIMEOUT) as r:
                 return json.loads(r.read().decode("utf-8")), None
         except Exception as e:  # noqa: BLE001

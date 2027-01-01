@@ -158,12 +158,20 @@ class AuthMixin:
         data = self._read_json() or {}
         old = data.get("old") or ""
         new = data.get("new") or ""
+        # Старый пароль здесь проверяется, значит его тоже можно перебирать.
+        # Лимит по адресу и учётке: восемь попыток в минуту, как у входа.
+        key = "passwd:%s:%s" % (self._client_ip(), user["id"])
+        if not self._throttle(key):
+            return
         with db() as conn:
             row = conn.execute("SELECT pass_hash FROM users WHERE id = ?",
                                (user["id"],)).fetchone()
             if not row or not auth.verify_password(old, row[0]):
+                self._throttle_fail(key)
+                time.sleep(0.4)
                 self._json(400, {"error": "Текущий пароль неверен"})
                 return
+            self._throttle_ok(key)
             try:
                 auth.update_user(conn, user["id"], password=new)
             except ValueError as exc:

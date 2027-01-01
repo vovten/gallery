@@ -32,7 +32,9 @@ class FiltersMixin:
             return rt.SEARCH_HEALTH["ok"]
         ok = False
         try:
-            with urllib.request.urlopen(rt.SEARCH_URL + "/health", timeout=6) as r:
+            req = urllib.request.Request(rt.SEARCH_URL + "/health",
+                                        headers=rt.SEARCH_HEADERS)
+            with urllib.request.urlopen(req, timeout=6) as r:
                 ok = r.status == 200
         except Exception:
             ok = False

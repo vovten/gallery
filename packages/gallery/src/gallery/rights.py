@@ -402,11 +402,20 @@ def parse_ids(data):
 
 
 def valid_root_path(path):
-    """Путь допускается, если это корень или его потомок (и реально существует)."""
+    """Путь допускается, если это корень или его потомок.
+
+    Сравнение по нормализованному пути: `/photos/user/../чужое` пролетало мимо
+    прежней проверки `startswith`, потому что строка формально начиналась с корня.
+    Симлинки здесь не разворачиваем — на них своя проверка там, где файл читается.
+    """
     if not isinstance(path, str) or not path:
         return False
+    norm = os.path.normpath(path)
+    if ".." in norm.split(os.sep):
+        return False
     for root in rt.ROOTS:
-        if path == root or path.startswith(root + "/"):
+        root = os.path.normpath(root)
+        if norm == root or norm.startswith(root.rstrip(os.sep) + os.sep):
             return True
     return False
 

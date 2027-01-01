@@ -89,6 +89,15 @@ def test_valid_root_path(app):
     assert not rg.valid_root_path("/etc")
 
 
+def test_valid_root_path_rejects_dot_dot(app):
+    """`корень/../чужое` формально начинается с корня — раньше это пролетало."""
+    root = rt.ROOTS[0]
+    assert not rg.valid_root_path(os.path.join(root, "..", "чужое", "a.jpg"))
+    assert not rg.valid_root_path(root + "/sub/../../elsewhere/a.jpg")
+    # А обычная точка внутри имени папки — не повод отказывать.
+    assert rg.valid_root_path(os.path.join(root, "sub", "..фото", "a.jpg"))
+
+
 def test_safe_path_resolves_and_confines(app):
     root = rt.ROOTS[0]
     assert tx.safe_path(os.path.join(root, "sub")) == os.path.realpath(

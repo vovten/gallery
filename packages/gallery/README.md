@@ -71,6 +71,7 @@ Open <http://localhost:8091> and log in. Press ↻ in the UI to run the first sc
 | `TRUSTED_PROXIES` | `192.168.1.1` | Proxies whose `X-Real-IP` / `X-Forwarded-For` is trusted |
 | `SEARCH_URL` | _(empty)_ | Base URL of the semantic search service; empty disables it |
 | `SEARCH_TIMEOUT` | `8` | Timeout in seconds for calls to the search service |
+| `SEARCH_TOKEN` | _(empty)_ | Shared secret sent as `X-Search-Token`; the search service refuses requests without it |
 
 > **Behind a reverse proxy**, the app sees every client as the proxy address. Set
 > `TRUSTED_PROXIES` to the proxy IP so the login rate limiter keys on the real client

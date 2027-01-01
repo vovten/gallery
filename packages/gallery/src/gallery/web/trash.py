@@ -70,7 +70,7 @@ class TrashMixin:
             req = urllib.request.Request(
                 rt.SEARCH_URL + "/train_trash",
                 data=json.dumps({"labels": labels, "threshold": thr}).encode("utf-8"),
-                headers={"Content-Type": "application/json"}, method="POST")
+                headers=rt.SEARCH_HEADERS, method="POST")
             with urllib.request.urlopen(req, timeout=120) as r:
                 payload = json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
