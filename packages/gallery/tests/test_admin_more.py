@@ -29,7 +29,13 @@ def put_photo(server, rel, name, taken, size=1000):
 
 
 def ts(y, m, d, hh=12, mm=0):
-    return float(datetime(y, m, d, hh, mm).timestamp())
+    """Эпоха для настенного времени в UTC, а не в зоне прогона.
+
+    Раньше здесь было наивное `datetime(...)`: тест проходил на машине в UTC+6
+    и падал в CI, где раннер живёт в UTC — «9:30 по местному» превращалось в
+    другой час, и проверка «время суток сохранилось» врала.
+    """
+    return float(datetime(y, m, d, hh, mm, tzinfo=timezone.utc).timestamp())
 
 
 # ------------------------------------------------------------ даты папками ---
@@ -83,9 +89,12 @@ def test_dates_apply_spreads_photos_over_days(admin, server):
     days = [datetime.fromtimestamp(r["taken"], timezone.utc).day for r in rows]
     assert days == [15, 15, 16, 16]
     assert all(r["taken_fixed"] == 1 for r in rows)
-    # Время суток сохранилось: правим календарь, а не часы.
+    # Время суток сохранилось: правим календарь, а не часы. Ожидаемый час
+    # считаем от исходного снимка, а не числом: прогон в UTC и прогон в UTC+6
+    # дают разные эпохи для «9:30 по местному», и жёсткая «3» роняла CI.
+    want = datetime.fromtimestamp(ts(2024, 3, 3, 9, 30), timezone.utc).hour
     hours = {datetime.fromtimestamp(r["taken"], timezone.utc).hour for r in rows}
-    assert hours == {3}
+    assert hours == {want}
     # Исправленное больше не предлагается.
     _, again = admin.json("/api/admin/dates/suspect?tz=0")
     assert "ДР 15-16.07.06" not in [g["rel"] for g in again["groups"]]
