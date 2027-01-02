@@ -8,6 +8,7 @@ from ..db import db
 from ..rights import doc_hidden_path
 from ..rights import hidden_photo_path
 import os
+import time
 from ..media import fast_copy
 from ..media import placeholder
 from ..media import proxy_file
@@ -150,6 +151,8 @@ class MediaMixin:
         if self.command == "HEAD":
             fh.close()
             return
+        sent = 0
+        began = time.time()
         try:
             fh.seek(start)
             left = length
@@ -159,10 +162,20 @@ class MediaMixin:
                     break
                 self.wfile.write(chunk)
                 left -= len(chunk)
+                sent += len(chunk)
         except OSError:
             pass
         finally:
             fh.close()
+            # Диагностика скорости: сколько байт реально ушло клиенту и за какое
+            # время. По этой строке видно, упирается ли телефон в канал или в
+            # битрейт ролика.
+            if ctype.startswith("video/"):
+                took = time.time() - began
+                print("video %s -> %s bytes=%d of %d in %.2fs (%.2f MB/s)"
+                      % (os.path.basename(real)[:48], self.client_address[0], sent,
+                         length, took, sent / 1e6 / took if took > 0 else 0.0),
+                      flush=True)
 
     def _abs(self, path):
         host = self.headers.get("Host") or ("%s:%d" % (self.server.server_address[0],
