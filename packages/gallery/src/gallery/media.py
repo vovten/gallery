@@ -455,12 +455,11 @@ def warm_light():
             time.sleep(15)
         with db() as conn:
             rows = conn.execute(
-                "SELECT p.path AS path, p.size AS size, p.dur AS dur FROM photos p"
-                " LEFT JOIN proxy x ON x.path = p.path"
-                " WHERE p.kind = 'video' AND x.path IS NULL"
-                " ORDER BY p.taken DESC LIMIT ?",
+                "SELECT path, size, dur FROM photos WHERE kind = 'video'"
+                " ORDER BY taken DESC LIMIT ?",
                 (max(settings.light_warm * 6, 120),)).fetchall()
-        todo = [r["path"] for r in rows if too_heavy(r["size"], r["dur"])]
+        todo = [r["path"] for r in rows
+                if too_heavy(r["size"], r["dur"]) and not proxy_ready(r["path"])]
         todo = todo[: settings.light_warm]
         LIGHT["total"] = len(todo)
         if todo:
