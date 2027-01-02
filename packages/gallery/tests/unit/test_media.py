@@ -732,3 +732,47 @@ def test_read_meta_gps_goes_into_upsert(app, cache, tmp_path, monkeypatch):
         assert row["place"] == "Омск" and row["place_fold"]
     finally:
         rt.ROOTS = old
+
+
+def test_bitrate_is_size_over_duration():
+    # 100 МБ за 100 с — это 8 Мбит/с
+    assert round(md.bitrate_mbps(100_000_000, 100)) == 8
+
+
+def test_bitrate_needs_both_numbers():
+    assert md.bitrate_mbps(0, 100) is None
+    assert md.bitrate_mbps(1000, 0) is None
+    assert md.bitrate_mbps(None, None) is None
+
+
+def test_heavy_file_threshold_follows_the_settings(monkeypatch):
+    # порог 6 Мбит/с по умолчанию: 50 Мбит/с — тяжело, 3 Мбит/с — нет
+    assert md.too_heavy(625_000_000, 100) is True
+    assert md.too_heavy(37_500_000, 100) is False
+    monkeypatch.setattr(md, "PLAY_MAX_MBPS", 100.0)
+    assert md.too_heavy(625_000_000, 100) is False
+
+
+def test_heavy_file_looks_the_row_up(app, tmp_path):
+    path = str(tmp_path / "clip.mp4")
+    with open(path, "wb") as fh:
+        fh.write(b"0" * 1024)
+    with db.db() as conn:
+        conn.execute("DELETE FROM photos")
+        conn.execute(
+            "INSERT INTO photos(path, root, rel, name, ext, size, mtime, kind, dur)"
+            " VALUES (?,?,?,?,?,?,?,?,?)",
+            (path, str(tmp_path), "clip.mp4", "clip.mp4", ".mp4",
+             625_000_000, 1, "video", 100.0))
+        conn.commit()
+    assert md.heavy_file(path) is True
+    with db.db() as conn:
+        conn.execute("UPDATE photos SET dur = 400.0 WHERE path = ?", (path,))
+        conn.commit()
+    # 625 МБ за 400 с — уже 12 Мбит/с, всё ещё тяжело
+    assert md.heavy_file(path) is True
+    with db.db() as conn:
+        conn.execute("UPDATE photos SET dur = 2000.0 WHERE path = ?", (path,))
+        conn.commit()
+    assert md.heavy_file(path) is False
+    assert md.heavy_file(str(tmp_path / "нет-такого.mp4")) is False

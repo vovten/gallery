@@ -58,6 +58,11 @@ class Settings:
     # Потолок размера файла, для которого собирается копия с moov в начале:
     # копия занимает столько же, сколько оригинал.
     faststart_max_mb: int
+    # Потолок битрейта ролика для телефона: всё, что выше, сервер заранее
+    # пережимает в лёгкую копию (Mbps).
+    play_max_mbps: float
+    # Сколько свежих тяжёлых роликов готовить в фоне при запуске.
+    light_warm: int
     static_dir: str
     cities_file: str
 
@@ -115,6 +120,8 @@ def load() -> Settings:
         upload_tmp=_raw("UPLOAD_TMP", "/data/upload"),
         proxy_dir=_raw("PROXY_DIR", "/cache/proxy"),
         faststart_max_mb=_int("FASTSTART_MAX_MB", 600),
+        play_max_mbps=_float("PLAY_MAX_MBPS", 6.0),
+        light_warm=_int("LIGHT_WARM", 30),
         # Assets live in <repo>/web (formerly static/); the container layout is
         # /app/src/gallery + /app/web, so the path is derived from the package.
         static_dir=_raw("STATIC_DIR") or os.path.join(package_root, "web"),

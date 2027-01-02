@@ -261,6 +261,7 @@ from .media import (  # noqa: F401 — сборка фасада для тест
     video_fix_start,
     video_fix_state,
     warm_frames,
+    warm_light,
     warm_posters,
     warm_proxies,
 )
@@ -1313,6 +1314,7 @@ def main():
         threading.Thread(target=warm_posters, daemon=True).start()
     if PROXY_WARM:
         threading.Thread(target=warm_proxies, daemon=True).start()
+    threading.Thread(target=warm_light, daemon=True).start()
     if rt.PRUNE_EVERY > 0:
         threading.Thread(target=prune_loop, daemon=True).start()
     threading.Thread(target=geo_loop, daemon=True).start()

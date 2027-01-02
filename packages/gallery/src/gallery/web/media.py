@@ -10,6 +10,7 @@ from ..rights import hidden_photo_path
 import os
 import time
 from ..media import fast_copy
+from ..media import heavy_file
 from ..media import placeholder
 from ..media import proxy_file
 from ..media import render
@@ -102,6 +103,11 @@ class MediaMixin:
         alt = proxy_file(real)
         if os.path.isfile(alt):
             real = alt
+        elif heavy_file(real):
+            # Ролик тяжелее канала телефона: лёгкую копию начинаем готовить
+            # сейчас, а этот запрос отдаём из оригинала. Следующий просмотр
+            # пойдёт уже из копии — её подхватит первая же строка выше.
+            video_fix_start(real)
         # Ролик с оглавлением в конце иначе не начнёт играть, пока не скачается
         # целиком: отдаём копию с moov в начале (при первом обращении она
         # собирается, потом лежит в кэше).

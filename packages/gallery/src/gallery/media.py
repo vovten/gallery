@@ -201,6 +201,44 @@ def needs_proxy(codec, pix):
     return False
 
 
+# Потолок битрейта, который ещё тянет телефон в чужой сети: выше него
+# ролик пережимается в лёгкую копию.
+PLAY_MAX_MBPS = settings.play_max_mbps
+
+
+def bitrate_mbps(size, dur):
+    """Битрейт ролика в Мбит/с. None — длительность неизвестна."""
+    try:
+        size = float(size or 0)
+        dur = float(dur or 0)
+    except (TypeError, ValueError):
+        return None
+    if size <= 0 or dur <= 0:
+        return None
+    return size * 8.0 / dur / 1e6
+
+
+def too_heavy(size, dur):
+    """Ролик не пролезет в канал телефона: битрейт выше PLAY_MAX_MBPS."""
+    rate = bitrate_mbps(size, dur)
+    if rate is None:
+        return False
+    return rate > PLAY_MAX_MBPS
+
+
+def heavy_file(path):
+    """Тяжёлый ли файл — по размеру и длительности из базы."""
+    try:
+        with db() as conn:
+            row = conn.execute("SELECT size, dur FROM photos WHERE path = ?",
+                               (path,)).fetchone()
+    except Exception:  # noqa: BLE001
+        return False
+    if not row:
+        return False
+    return too_heavy(row["size"], row["dur"])
+
+
 def make_proxy(path):
     """Перекодировать файл в H.264 720p. True — копия готова."""
     dst = proxy_file(path)
@@ -215,6 +253,10 @@ def make_proxy(path):
                # выше 720p не поднимаем: смысл копии — совместимость, а не 4K
                "-vf", "scale=w=min(1280\\,iw):h=-2",
                "-pix_fmt", "yuv420p",
+               # Копию смотрит телефон по Wi-Fi или мобильной сети, а не
+               # телевизор: держим битрейт около 3 Мбит/с, иначе она снова
+               # не пролезет в канал и запнётся.
+               "-maxrate", "3M", "-bufsize", "6M",
                "-c:a", "aac", "-b:a", "128k", "-ac", "2",
                "-movflags", "+faststart", tmp]
         sc.run_timeout(cmd, 7200)
@@ -387,6 +429,62 @@ def video_fix_start(path):
 
     threading.Thread(target=work, daemon=True).start()
     return "running"
+
+
+LIGHT = {"running": False, "done": 0, "fail": 0, "total": 0}
+
+
+def warm_light():
+    """Фон: лёгкие копии для свежих тяжёлых роликов.
+
+    Телефон смотрит галерею через мобильную сеть или слабый Wi-Fi: 4K на
+    50 Мбит/с туда не пролезает ни при каком буфере, ролик вечно догоняет
+    сам себя. Копию готовим заранее, до просмотра: иначе первый просмотр
+    всё равно дёргается, а пережатие длинного 4K идёт минутами.
+    """
+    if settings.light_warm <= 0:
+        return
+    LIGHT["running"] = True
+    try:
+        # Скан, обложки и кадры — вперёд: ffmpeg на NAS один. Но ждём не
+        # вечно: очередь кадров может идти часами, а лёгкие копии нужны раньше.
+        time.sleep(20)
+        for _ in range(40):
+            if not (rt.SCAN["running"] or FRAMES["running"] or PROXY["running"]):
+                break
+            time.sleep(15)
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT p.path AS path, p.size AS size, p.dur AS dur FROM photos p"
+                " LEFT JOIN proxy x ON x.path = p.path"
+                " WHERE p.kind = 'video' AND x.path IS NULL"
+                " ORDER BY p.taken DESC LIMIT ?",
+                (max(settings.light_warm * 6, 120),)).fetchall()
+        todo = [r["path"] for r in rows if too_heavy(r["size"], r["dur"])]
+        todo = todo[: settings.light_warm]
+        LIGHT["total"] = len(todo)
+        if todo:
+            print("лёгкие копии: нужно %d" % len(todo), flush=True)
+        for i, path in enumerate(todo, 1):
+            if not os.path.isfile(path) or proxy_ready(path):
+                continue
+            with FIX_SEM:
+                ok = make_proxy(path)
+            if ok:
+                LIGHT["done"] += 1
+            else:
+                LIGHT["fail"] += 1
+            print("лёгкие копии: %d/%d %s — %s"
+                  % (i, len(todo), os.path.basename(path),
+                     "готово" if ok else "ошибка"), flush=True)
+            # Между файлами — пауза: галерея должна оставаться отзывчивой.
+            time.sleep(3)
+    except Exception as exc:  # pragma: no cover
+        print("лёгкие копии: остановлено (%s)" % exc, flush=True)
+    finally:
+        LIGHT["running"] = False
+        print("лёгкие копии: готово %d, ошибок %d"
+              % (LIGHT["done"], LIGHT["fail"]), flush=True)
 
 
 def warm_proxies():
