@@ -803,8 +803,9 @@ def test_fix_wait_grows_with_the_clip_but_has_a_ceiling():
     assert md.fix_wait_seconds(600) == 0.0
     assert md.fix_wait_seconds(0) == 0.0
     assert md.fix_wait_seconds(None) == 0.0
-    # потолок ожидания
-    assert md.fix_wait_seconds(119) == md.FIX_WAIT_MAX
+    # потолок ожидания держится ниже таймаута чтения у клиента
+    assert md.fix_wait_seconds(119) == md.FIX_WAIT_MAX == 7.0
+    assert md.fix_wait_seconds(9.2) == md.FIX_WAIT_MAX
 
 
 def test_fix_wait_finds_the_ready_copy(tmp_path, monkeypatch):
