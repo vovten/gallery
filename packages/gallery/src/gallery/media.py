@@ -167,6 +167,9 @@ WARM = {"running": False, "done": 0, "total": 0}
 # на запрос файла сервер сам отдаёт копию, и ролик просто играет.
 PROXY_DIR = settings.proxy_dir
 PROXY_WARM = settings.proxy_warm
+# Видеоядро NAS: с ним 4K HEVC декодируется быстрее реального времени,
+# без него — в шесть раз медленнее.
+HW_DEV = "/dev/dri/renderD128"
 PROXY = {"running": False, "done": 0, "fail": 0, "skip": 0, "total": 0}
 
 # Кодеки без аппаратного декодера в Android (и без софтового в ExoPlayer).
@@ -239,6 +242,46 @@ def heavy_file(path):
     return too_heavy(row["size"], row["dur"])
 
 
+def _proxy_sw(path, tmp):
+    """Пережатие в 720p одними ядрами процессора."""
+    return ["nice", "-n", "19", "ffmpeg", "-nostdin", "-loglevel", "error",
+            "-y", "-i", path,
+            "-map", "0:v:0", "-map", "0:a:0?",
+            # На двух ядрах NAS сильно быстрый режим важнее качества:
+            # смысл копии — уложиться в 3 Мбит/с, а не сохранить исходник.
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
+            # выше 720p не поднимаем: смысл копии — совместимость, а не 4K
+            "-vf", "scale=w=min(1280\\,iw):h=-2",
+            "-pix_fmt", "yuv420p",
+            # Копию смотрит телефон по Wi-Fi или мобильной сети, а не
+            # телевизор: держим битрейт около 3 Мбит/с, иначе она снова
+            # не пролезет в канал и запнётся.
+            "-maxrate", "3M", "-bufsize", "6M",
+            "-c:a", "aac", "-b:a", "128k", "-ac", "2",
+            "-movflags", "+faststart", tmp]
+
+
+def _proxy_hw(path, tmp):
+    """То же, но декодирование ролика берёт на себя видеоядро.
+
+    4K HEVC на двух ядрах Celeron декодируется в шесть раз медленнее
+    реального времени — программное пережатие длинного ролика занимает
+    десятки минут. С VAAPI тот же ролик идёт быстрее реального времени,
+    кодирует по-прежнему процессор (аппаратный кодировщик старых ядер
+    падает), а кадры возвращаются в память через hwdownload.
+    """
+    return ["nice", "-n", "19", "ffmpeg", "-nostdin", "-loglevel", "error",
+            "-y", "-init_hw_device", "vaapi=va:" + HW_DEV,
+            "-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi",
+            "-i", path,
+            "-map", "0:v:0", "-map", "0:a:0?",
+            "-vf", "scale_vaapi=w=min(1280\\,iw):h=-2,hwdownload,format=nv12",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
+            "-maxrate", "3M", "-bufsize", "6M",
+            "-c:a", "aac", "-b:a", "128k", "-ac", "2",
+            "-movflags", "+faststart", tmp]
+
+
 def make_proxy(path):
     """Перекодировать файл в H.264 720p. True — копия готова."""
     dst = proxy_file(path)
@@ -246,25 +289,25 @@ def make_proxy(path):
     tmp = dst + ".part.mp4"
     try:
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        cmd = ["nice", "-n", "19", "ffmpeg", "-nostdin", "-loglevel", "error",
-               "-y", "-i", path,
-               "-map", "0:v:0", "-map", "0:a:0?",
-               "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-               # выше 720p не поднимаем: смысл копии — совместимость, а не 4K
-               "-vf", "scale=w=min(1280\\,iw):h=-2",
-               "-pix_fmt", "yuv420p",
-               # Копию смотрит телефон по Wi-Fi или мобильной сети, а не
-               # телевизор: держим битрейт около 3 Мбит/с, иначе она снова
-               # не пролезет в канал и запнётся.
-               "-maxrate", "3M", "-bufsize", "6M",
-               "-c:a", "aac", "-b:a", "128k", "-ac", "2",
-               "-movflags", "+faststart", tmp]
-        sc.run_timeout(cmd, 7200)
-        if not os.path.isfile(tmp) or os.path.getsize(tmp) < 1024:
+        cmds = []
+        # Видеоядро может не поднять декодер под этот кодек (10 бит, VP9) —
+        # тогда остаётся второй заход по-старому, одними ядрами.
+        if os.path.exists(HW_DEV):
+            cmds.append(_proxy_hw(path, tmp))
+        cmds.append(_proxy_sw(path, tmp))
+        for cmd in cmds:
+            try:
+                sc.run_timeout(cmd, 7200)
+            except Exception as exc:  # noqa: BLE001
+                print("прокси: %s не вышло (%s)" % (cmd[cmd.index("-i") - 1], exc),
+                      flush=True)
+                _rm(tmp)
+                continue
+            if os.path.isfile(tmp) and os.path.getsize(tmp) >= 1024:
+                os.replace(tmp, dst)
+                return True
             _rm(tmp)
-            return False
-        os.replace(tmp, dst)
-        return True
+        return False
     except Exception as exc:  # noqa: BLE001
         print("прокси: ошибка на %s (%s)" % (path, exc), flush=True)
         _rm(tmp)

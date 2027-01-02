@@ -776,3 +776,40 @@ def test_heavy_file_looks_the_row_up(app, tmp_path):
         conn.commit()
     assert md.heavy_file(path) is False
     assert md.heavy_file(str(tmp_path / "нет-такого.mp4")) is False
+
+
+def test_hardware_proxy_command_decodes_on_the_gpu():
+    cmd = md._proxy_hw("/in.mp4", "/out.mp4")
+    text = " ".join(cmd)
+    assert "vaapi=va:" + md.HW_DEV in text
+    assert "scale_vaapi=" in text and "hwdownload" in text
+    # кодирует всё равно процессор: аппаратный кодировщик старых ядер падает
+    assert "libx264" in text
+    assert cmd[-1] == "/out.mp4"
+
+
+def test_software_proxy_command_has_no_vaapi():
+    text = " ".join(md._proxy_sw("/in.mp4", "/out.mp4"))
+    assert "vaapi" not in text and "hwdownload" not in text
+    assert "libx264" in text
+
+
+def test_make_proxy_falls_back_to_the_cpu_when_the_gpu_fails(app, cache, tmp_path,
+                                                             monkeypatch):
+    dev = tmp_path / "renderD128"
+    dev.write_bytes(b"")
+    monkeypatch.setattr(md, "HW_DEV", str(dev))
+    path = video_file(tmp_path / "v.avi")
+    seen = []
+
+    def fake(cmd, t):
+        seen.append(" ".join(cmd))
+        if "vaapi" in " ".join(cmd):
+            raise OSError("видеоядро не умеет этот кодек")
+        with open(cmd[-1], "wb") as fh:
+            fh.write(b"x" * 2048)
+
+    monkeypatch.setattr(sc, "run_timeout", fake)
+    assert md.make_proxy(path) is True
+    assert len(seen) == 2 and "vaapi" in seen[0] and "vaapi" not in seen[1]
+    assert md.proxy_ready(path) is True

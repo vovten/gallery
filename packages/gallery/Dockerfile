@@ -11,7 +11,7 @@ ENV PYTHONUNBUFFERED=1 \
     STATIC_DIR=/app/web
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg \
+ && apt-get install -y --no-install-recommends ffmpeg i965-va-driver \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
