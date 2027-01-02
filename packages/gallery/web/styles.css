@@ -1707,7 +1707,7 @@ body.selecting .tile { cursor: pointer; }
 /* Пояснение к галочке живёт под «i»: в диалоге важен сам переключатель,
    а абзац текста под ним отодвигал кнопки. */
 .checkrow { display: flex; align-items: center; gap: 6px; }
-.checkrow .check { margin-bottom: 0; gap: 10px; }
+.checkrow .check { margin-bottom: 0; gap: 12px; }
 .checkinfo {
   flex: 0 0 auto;
   width: 18px;
@@ -1759,7 +1759,7 @@ body.selecting .tile { cursor: pointer; }
 .check {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   font-size: 13px;
   color: #8e9cb5;
   cursor: pointer;
@@ -2029,7 +2029,7 @@ body.selecting .tile { cursor: pointer; }
 .prefs__check {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 11px;
   padding: 5px 2px;
   font-size: 13.5px;
   color: var(--text);
