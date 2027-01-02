@@ -1,0 +1,2613 @@
+/* Атрибут hidden обязан побеждать любые display: flex/inline-flex из классов.
+   Без !important `.menu__item { display: flex }` и `.lb__icon { display: inline-flex }`
+   перебивали встроенное правило браузера, и админские пункты (скрытые, глазик,
+   корзина) оставались на экране у обычного пользователя. */
+[hidden] { display: none !important; }
+
+:root {
+  --bg: #0c0e12;
+  --panel: #15181f;
+  --panel-2: #1c202a;
+  --line: #262b36;
+  --text: #e8ebf1;
+  --muted: #8d95a5;
+  --accent: #5b8dff;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+body { display: flex; flex-direction: column; }
+
+/* ---------------------------------------------------------------- topbar */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 18px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 600; }
+.brand__logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  color: var(--text);
+  cursor: pointer;
+}
+.brand__logo:hover { background: rgba(255, 255, 255, .08); color: var(--accent); }
+.brand__logo .icon { width: 21px; height: 21px; }
+.brand__name { letter-spacing: -0.01em; white-space: nowrap; }
+
+/* левая группа пиктограмм: сортировка и папки идут вплотную друг за другом */
+.usebar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+  margin: 6px 0 6px;
+}
+.usebar__fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width .25s ease;
+}
+.usebar__fill--warn { background: #e0a83a; }
+.usebar__fill--bad { background: #e2574c; }
+
+.bargroup { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+
+.search { flex: 1 1 auto; max-width: 560px; display: flex; gap: 6px; align-items: center; }
+
+/* поле с крошечной тыкалкой режима внутри слева */
+.search__field {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.search__input {
+  width: 100%;
+  flex: 1 1 auto;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--text);
+  font: inherit;
+  padding: 9px 30px 9px 12px;   /* слева ничего, справа — лупа */
+  outline: none;
+}
+.search__input:focus { border-color: var(--accent); }
+
+/* кнопка-лупа справа внутри поля */
+.search__go {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.search__go:hover { color: var(--accent); background: rgba(255, 255, 255, .07); }
+.search__go:active { background: rgba(91, 141, 255, .2); }
+.search__go[disabled] { opacity: .35; cursor: default; }
+/* в режиме «по смыслу» лупа не нужна: поиск идёт сам */
+.search__go[hidden] { display: none; }
+.search__field--sem .search__input { padding-right: 11px; }
+/* режим «только по кнопке»: лупа — главный способ, делаем её заметной */
+.search__go--main {
+  color: var(--accent);
+  background: rgba(91, 141, 255, .16);
+}
+.search__go--main:hover { background: rgba(91, 141, 255, .28); }
+
+/* --- диалог настроек --- */
+.prefs__hint { font-size: 12.5px; color: var(--muted); margin-bottom: 14px; }
+.prefs__opt {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.prefs__opt:hover { border-color: #8fb6ff; background: rgba(143, 182, 255, .07); }
+.prefs__opt input { margin-top: 3px; flex: 0 0 auto; accent-color: var(--accent); }
+.prefs__opt span { display: flex; flex-direction: column; gap: 3px; }
+.prefs__opt b { font-size: 13.5px; font-weight: 600; }
+.prefs__opt i { font-size: 12px; font-style: normal; color: var(--muted); line-height: 1.4; }
+
+/* секция админа внутри тех же настроек — отдельного значка в шапке больше нет */
+.prefs__sub {
+  margin: 14px 0 8px;
+  font-size: 11px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.prefs__sub:first-of-type { margin-top: 4px; }
+.share__title + .prefs__sub { margin-top: 2px; }
+.prefs__admin { display: flex; flex-direction: column; gap: 6px; }
+.prefs__row {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.prefs__row:hover { border-color: #8fb6ff; background: rgba(143, 182, 255, .07); }
+.prefs__row[disabled] { opacity: .55; cursor: default; }
+
+/* бейдж похожести в режиме смыслового поиска */
+.tile__score {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: rgba(0, 0, 0, .62);
+  color: #b8f5cf;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 6px;
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.topbar__right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+
+.whoami {
+  font-size: 12.5px;
+  color: var(--muted);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.select {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--text);
+  font: inherit;
+  padding: 8px 10px;
+  outline: none;
+}
+
+.btn {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  padding: 8px 16px;
+}
+.btn:hover { border-color: var(--accent); }
+.btn--ghost { padding: 8px 12px; font-size: 16px; line-height: 1; }
+
+/* Пиктограммы верхней панели: одна высота, без «прыжков» строки */
+.iconbtn {
+  padding: 6px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.icon { width: 20px; height: 20px; display: block; }
+
+
+
+/* Меню сортировки */
+.sortwrap { position: relative; flex: 0 0 auto; }
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  min-width: 190px;
+  padding: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .45);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.menu[hidden] { display: none; }
+.menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+}
+.menu__item:hover { background: rgba(255, 255, 255, .07); }
+.menu__item--on { color: var(--accent); }
+/* пункт, который админ выключил для обычных пользователей */
+.menu__item--off { color: var(--muted); }
+.menu__item--off .icon { opacity: .45; }
+.menu__item .icon { width: 18px; height: 18px; flex: 0 0 auto; }
+/* первый пункт воронки: у админа «Фото и видео» (кадр с треугольником),
+   у обычного пользователя — «Всё» (прежняя сетка из плиток) */
+.menu__item .ico-grid { display: none; }
+.menu__item--grid .ico-media { display: none; }
+.menu__item--grid .ico-grid { display: block; }
+/* счётчик справа от подписи: сколько файлов даст этот пункт при текущих фильтрах */
+.menu__item__n {
+  margin-left: auto;
+  padding-left: 10px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.menu__item--on .menu__item__n { color: var(--accent); }
+/* галочка админа «видят ли обычные пользователи» */
+.menu__chk {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: center;
+  color: transparent;
+}
+.menu__chk[hidden] { display: none !important; }
+.menu__chk--on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0d1621;
+}
+/* галочка заблокирована старшей «Всё»: видна, но не кликается */
+.menu__chk--dis {
+  opacity: .4;
+  cursor: default;
+}
+
+/* --------------------------------------------------------------- scanbar */
+.scanbar {
+  background: #16202e;
+  border-bottom: 1px solid var(--line);
+  padding: 8px 18px;
+  font-size: 13px;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+.scanbar__text { margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scanbar__bar { height: 3px; background: var(--panel-2); border-radius: 2px; overflow: hidden; }
+.scanbar__fill { height: 100%; width: 0; background: var(--accent); transition: width .4s ease; }
+
+/* ---------------------------------------------------------------- layout */
+.layout {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* -------------------------------------------------- строка папок под поиском */
+/* По умолчанию папки скрыты целиком: раскрываются кнопкой 📁 в шапке. */
+body.folders-collapsed .folderbar { display: none; }
+/* В панели показывается только тот раздел, чья кнопка нажата: папки — диск,
+   альбомы — подборки. Вместе они не влезали, и альбомам доставалось три строки. */
+body.panel-albums #foldersBox,
+body.panel-folders #albumsBox { display: none; }
+
+.folderbar {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 18px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+
+/* кнопка-папка в шапке, в правой группе пиктограмм */
+.foldersBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 7px;
+  flex: 0 0 auto;
+}
+.foldersBtn__icon { font-size: 15px; line-height: 1; }
+.foldersBtn__chev {
+  display: inline-block;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  transition: transform .18s ease;
+  transform: rotate(-90deg);
+}
+/* раскрыто: стрелка смотрит вниз */
+body:not(.folders-collapsed) .foldersBtn__chev { transform: rotate(0deg); }
+body:not(.folders-collapsed) .foldersBtn { border-color: var(--accent); color: var(--accent); }
+/* фильтр папки или альбома включён — кнопка синяя и в свёрнутой панели */
+body.folders-filtered .foldersBtn { border-color: var(--accent); color: var(--accent); }
+
+/* список папок — горизонтальная лента, переносится по строкам */
+.folderbar__list {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-height: 148px;
+  overflow-y: auto;
+}
+
+.folders { display: flex; flex-direction: column; gap: 2px; }
+
+.folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  cursor: pointer;
+  color: var(--text);
+  font-size: 13.5px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  text-align: left;
+  max-width: 260px;
+  font-family: inherit;
+  white-space: nowrap;
+  transition: border-color .15s, background .15s;
+}
+.folder:hover { border-color: var(--accent); }
+.folder--active { background: rgba(91, 141, 255, .18); color: #bcd0ff; border-color: rgba(91, 141, 255, .45); }
+.folder__icon { flex: 0 0 auto; opacity: .75; }
+.folder__name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder__count { flex: 0 0 auto; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+
+.folder--up .folder__name { color: var(--muted); }
+
+/* --------------------------------------------------------------- content */
+.content {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 14px 18px 60px;
+  overflow-y: auto;
+}
+
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 12px;
+  min-height: 20px;
+}
+.crumbs button {
+  background: none;
+  border: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+}
+.crumbs span { opacity: .5; }
+/* последний каталог в цепочке — то, где человек сейчас */
+.crumbs__cur { color: var(--accent-text, #8fb4ff); font-weight: 600; }
+
+.gridstatus { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+.gridstatus:empty { display: none; }
+
+/* ------------------------------------------------------------- timeline */
+.timeline {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  scrollbar-width: thin;
+}
+.timeline:empty { display: none; }
+
+.year {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  line-height: 1.2;
+}
+.year:hover { border-color: var(--accent); }
+.year--active { background: rgba(91, 141, 255, .18); border-color: var(--accent); color: #bcd0ff; }
+.year__label { font-weight: 600; font-size: 14px; }
+.year__count { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.year--active .year__count { color: #9db6ee; }
+
+/* --------------------------------------------------------- «В этот день» */
+/* Полка воспоминаний: карточка = один год. Снимки внутри — по 6 штук,
+   дальше человек жмёт «Все» и попадает в обычную ленту этого дня. */
+/* Полка «Собрать альбом?»: карточки-события с обложкой и двумя кнопками.
+   Стоит над воспоминаниями и так же сворачивается в горизонтальную ленту. */
+.evstrip {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 12px;
+  padding: 10px 12px 12px;
+  margin-bottom: 14px;
+}
+.evstrip[hidden] { display: none; }
+.evstrip__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 8px;
+  /* тап по шапке сворачивает и разворачивает полку: отдельного минуса нет */
+  cursor: pointer;
+}
+.evstrip__title { min-width: 0; }
+/* Свёрнутая полка — одна узкая строка, как «В этот день»: место на главной
+   дорогое, но и совсем убирать подсказку жалко. */
+.evstrip--closed { padding: 6px 12px; cursor: pointer; }
+.evstrip--closed .evstrip__head { margin-bottom: 0; }
+.evstrip--closed .evstrip__head { font-weight: 500; }
+.evstrip__chev { font-size: 12px; color: var(--muted); font-weight: 400; }
+/* Крестик у полки: убирает блок до захода в настройки. Сворачивает сама
+   шапка — тап по ней, поэтому кнопка осталась одна. Стоит абсолютно в правом
+   верхнем углу карточки: в потоке шапки он всё равно читался как «съехал
+   влево», потому что справа оставался padding карточки. */
+/* Крестик стоит в потоке шапки и прижат к правой кромке отрицательным
+   отступом — ровно как у полки «В этот день». Абсолютное позиционирование
+   пробовали: значок всё равно читался смещённым, потому что внутри кнопки
+   оставался её собственный padding. */
+.bandctl { display: flex; align-items: center; gap: 2px; margin-left: auto; margin-right: -8px; }
+.bandbtn {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  /* Горизонтальный padding маленький: символ ✕ должен стоять у самой кромки
+     карточки, а не внутри собственной площадки. */
+  padding: 5px 6px;
+  min-height: 30px;
+  min-width: 26px;
+  cursor: pointer;
+  border-radius: 7px;
+}
+.bandbtn:hover { color: var(--text); background: rgba(255, 255, 255, .07); }
+/* Дата пачкой: строка папки, дата, сколько дней и кнопка. Кнопка одна —
+   «поставить», потому что это действие, а не поле. */
+.datecard {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 10px;
+  padding: 9px 11px;
+  margin-bottom: 8px;
+}
+.datecard__main { flex: 1 1 240px; min-width: 0; }
+.datecard__title { font-size: 13px; color: var(--text); font-weight: 600; }
+.datecard__sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.datecard__date { width: 150px; }
+.datecard__days { width: 74px; }
+.datecard--done { opacity: .45; }
+
+/* Сообщение по центру экрана на полторы секунды: внизу в этот момент стоит
+   статус фильтра, и подсказка «вернуть можно в настройках» там бы потерялась. */
+/* Лёгкий текст по центру: без рамки и фона, только буквы. Плашка внизу
+   читается как ещё один элемент интерфейса, а это просто «сделано» —
+   появилось и растаяло. Тень нужна: под текстом бывает и белое фото. */
+/* Сообщение внизу экрана, а не по центру: по центру оно наезжало на
+   «Сохранение…» с крутилкой, и два текста читались как один. Плашка с фоном
+   нужна потому, что под текстом бывает фотография — без подложки светлые
+   буквы на светлом кадре не видно. */
+.noticebox {
+  position: fixed;
+  left: 50%;
+  bottom: 88px;
+  transform: translateX(-50%);
+  background: rgba(24, 27, 34, .96);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .55);
+  color: var(--text);
+  padding: 9px 15px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+  z-index: 90;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s ease, transform .18s ease;
+  max-width: 84vw;
+  text-align: center;
+}
+.noticebox--on { transform: translate(-50%, -4px); }
+.noticebox.noticebox--on { opacity: 1; }
+.evstrip__row {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+.evchip {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+  max-width: 320px;
+}
+.evchip__img {
+  width: 56px;
+  height: 56px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: #10131a;
+  flex: 0 0 auto;
+}
+.evchip__body { min-width: 0; }
+.evchip__title {
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 200px;
+  display: block;
+}
+.evchip__sub { font-size: 12px; color: var(--muted); margin: 1px 0 6px; }
+.evchip__act { display: flex; gap: 6px; }
+.evchip__yes, .evchip__no {
+  font: inherit;
+  font-size: 12px;
+  border-radius: 7px;
+  padding: 4px 10px;
+  min-height: 28px;
+  cursor: pointer;
+}
+/* Синяя плашка читалась как «главная кнопка экрана», хотя это рядовое
+   действие в подсказке. Теперь обе кнопки одинаковые, разница — в весе. */
+.evchip__yes, .evchip__no {
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--text);
+  font-weight: 400;
+}
+.evchip__yes:hover, .evchip__no:hover {
+  border-color: var(--muted);
+  background: rgba(255, 255, 255, .04);
+}
+.evchip__yes:disabled, .evchip__no:disabled { opacity: .5; cursor: default; }
+.mems {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 12px;
+  padding: 10px 12px 12px;
+  margin-bottom: 14px;
+}
+.mems[hidden] { display: none; }
+.mems__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  /* тап по шапке сворачивает и разворачивает полку: отдельного минуса нет */
+  cursor: pointer;
+}
+.mems__title { font-size: 14px; font-weight: 600; color: var(--text); }
+.mems__all {
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+  min-height: 30px;
+}
+.mems__all:hover { border-color: var(--accent); color: #bcd0ff; }
+/* Крестик сворачивает полку в одну строку; она остаётся на месте — вернуть
+   можно тем же тапом по строке, искать настройку не нужно. */
+.mems__hide {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  padding: 4px 6px;
+  margin-left: 4px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.mems__hide:hover { color: var(--text); background: rgba(255, 255, 255, .06); }
+.mems--closed { padding: 8px 12px; }
+.mems--closed .mems__head { margin-bottom: 0; cursor: pointer; }
+.mems__chev { font-size: 12px; color: var(--muted); }
+.mems__row {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+.mem {
+  flex: 0 0 auto;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.mem__pics { display: flex; cursor: pointer; }
+.mem__pics img {
+  width: 62px;
+  height: 62px;
+  object-fit: cover;
+  display: block;
+}
+.mem__pics img + img { border-left: 1px solid var(--bg); }
+.mem__cap {
+  display: block;
+  width: 100%;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  padding: 5px 8px;
+  text-align: left;
+  cursor: pointer;
+  min-height: 26px;
+  white-space: nowrap;
+}
+.mem__cap:hover { color: #bcd0ff; }
+
+/* --------------------------------------------------------------- months */
+.months {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.months:empty { display: none; }
+
+.month {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+.month:hover:not(:disabled) { border-color: var(--accent); }
+.month--active { background: rgba(91, 141, 255, .18); border-color: var(--accent); color: #bcd0ff; }
+.month:disabled { opacity: .3; cursor: default; }
+.month__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.month__count { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.month--active .month__count { color: #9db6ee; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.tile {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  background: var(--panel-2);
+  border-radius: 10px;
+  overflow: hidden;
+  cursor: zoom-in;
+  border: 1px solid transparent;
+}
+.tile:hover { border-color: var(--accent); }
+
+.tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform .25s ease;
+}
+.tile:hover img { transform: scale(1.05); }
+
+.tile__fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+  padding: 8px;
+  word-break: break-all;
+}
+
+.tile__name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 18px 8px 6px;
+  font-size: 11px;
+  color: #fff;
+  background: linear-gradient(transparent, rgba(0, 0, 0, .8));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity .2s ease;
+}
+.tile:hover .tile__name { opacity: 1; }
+
+/* скрытое от всех видит только админ — приглушаем плитку и помечаем глазиком */
+.tile--hidden img,
+.tile--hidden .tile__fallback { opacity: .45; }
+
+.tile__fav {
+  position: absolute;
+  left: 6px;
+  bottom: 4px;
+  color: #ff4d6d;
+  font-size: 12px;
+  line-height: 1;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .6);
+  pointer-events: none;
+}
+
+.tile__hidden {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  width: 15px;
+  height: 15px;
+  color: #fff;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .85));
+  pointer-events: none;
+}
+
+.tile__hidden svg { width: 100%; height: 100%; display: block; }
+
+/* видео: треугольник по центру и длительность справа снизу */
+.tile--video { cursor: pointer; }
+.tile__play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: rgba(6, 8, 12, .55);
+  border: 1px solid rgba(255, 255, 255, .35);
+  color: #fff;
+  font-size: 15px;
+  line-height: 44px;
+  text-align: center;
+  padding-left: 3px;
+  box-sizing: border-box;
+  pointer-events: none;
+  transition: background .2s ease;
+}
+.tile:hover .tile__play { background: rgba(160, 190, 255, .75); }
+.tile__dur {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(6, 8, 12, .78);
+  color: #fff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* переключатель «Все · Фото · Видео» — теперь воронка в шапке */
+.iconbtn.is-filtered {
+  color: var(--accent);
+  background: rgba(91, 141, 255, .16);
+  border-color: rgba(91, 141, 255, .45);
+}
+.menu__item .icon { flex: 0 0 auto; }
+
+.gridactions { display: flex; justify-content: center; padding: 24px 0 0; }
+
+/* Счётчик заметок на кнопке: без него непонятно, есть ли там что читать. */
+.lb__badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: #8fb6ff;
+  color: #0b0d12;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+/* -------------------------------------------------------------- lightbox */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  background: rgba(6, 8, 12, .96);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+.lightbox[hidden] { display: none; }
+
+.lb__img {
+  max-width: calc(100% - 140px);
+  max-height: calc(100% - 90px);
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .6);
+}
+
+.lb__img[hidden], .lb__video[hidden] { display: none; }
+
+/* подсказка двойного клика по ролику: два шеврона у края, без плашки */
+.lb__seek {
+  position: absolute;
+  top: 50%;
+  left: 6%;
+  transform: translateY(-50%);
+  font-size: 56px;
+  line-height: 1;
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, .65);
+  transition: opacity .12s linear;
+}
+.lb__seek--right { left: auto; right: 6%; }
+.lb__seek--on { opacity: .85; }
+.lb__video {
+  max-width: calc(100% - 140px);
+  max-height: calc(100% - 90px);
+  border-radius: 6px;
+  background: #000;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .6);
+}
+
+.lb__close, .lb__nav {
+  position: absolute;
+  background: rgba(255, 255, 255, .08);
+  border: 1px solid rgba(255, 255, 255, .14);
+  color: #fff;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 22px;
+  line-height: 1;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lb__close { top: 18px; right: 18px; }
+.lb__nav--prev { left: 18px; top: 50%; transform: translateY(-50%); }
+.lb__nav--next { right: 18px; top: 50%; transform: translateY(-50%); }
+.lb__close:hover, .lb__nav:hover { background: rgba(255, 255, 255, .18); }
+
+.lb__bottom {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 92%;
+}
+
+/* строка с именем файла и кнопкой «поделиться»: кнопка справа от названия,
+   название усекается, но не заезжает под кнопку */
+.lb__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  background: rgba(0, 0, 0, .5);
+  padding: 6px 6px 6px 14px;
+  border-radius: 20px;
+}
+
+.lb__name {
+  color: #eef2f9;
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.lb__icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .1);
+  color: #fff;
+  cursor: pointer;
+  transition: background .15s;
+}
+.lb__icon:hover { background: rgba(255, 255, 255, .22); }
+
+.lb__meta {
+  text-align: center;
+  color: #cfd6e4;
+  font-size: 12.5px;
+  background: rgba(0, 0, 0, .5);
+  padding: 5px 13px;
+  border-radius: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* дата в просмотре: кликабельная — «перенеси меня на этот месяц» */
+.lb__date {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 0 2px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.lb__date[hidden] { display: none !important; }
+.lb__date:hover { color: #fff; background: rgba(255, 255, 255, .16); }
+
+/* карандаш у даты и мини-редактор: только админу (кнопка скрыта через hidden) */
+.lb__edit {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 0 6px;
+  cursor: pointer;
+  border-radius: 6px;
+  opacity: .75;
+}
+
+.lb__edit:hover { opacity: 1; background: rgba(255, 255, 255, .16); }
+.lb__edit[hidden] { display: none !important; }
+
+.lb__dateedit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+}
+
+.lb__dateedit[hidden] { display: none !important; }
+
+.lb__dateedit input {
+  font: inherit;
+  font-size: 12.5px;
+  color: #10151f;
+  background: #eef1f7;
+  border: 1px solid rgba(255, 255, 255, .35);
+  border-radius: 6px;
+  padding: 2px 6px;
+  max-width: 190px;
+}
+
+.lb__editok {
+  border: 0;
+  border-radius: 6px;
+  background: #4c8bf5;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+
+.lb__editok:hover { background: #5f97f7; }
+
+/* каталог файла в просмотре: кликабельная строка — «покажи эту папку» */
+.lb__folder {
+  display: block;
+  margin: 6px auto 0;
+  max-width: 100%;
+  padding: 5px 13px;
+  border: 0;
+  border-radius: 20px;
+  background: rgba(0, 0, 0, .5);
+  color: #cfd6e4;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lb__folder[hidden] { display: none !important; }
+
+.lb__folder:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, .16);
+}
+
+/* ---------------------------------------------------------------- share --- */
+/* Заметки к фото: своя карточка, поверх лайтбокса и под окном «Поделиться». */
+.notes {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, .72);
+  z-index: 125;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  box-sizing: border-box;
+}
+.notes[hidden] { display: none; }
+.notes__card {
+  position: relative;
+  width: 100%;
+  max-width: 430px;
+  max-height: calc(100vh - 36px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #171b25;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 14px;
+  padding: 18px;
+  box-sizing: border-box;
+  color: #e7ecf5;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .7);
+}
+.notes__close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .08);
+  color: #cfd6e4;
+  font-size: 14px;
+  cursor: pointer;
+}
+.notes__title { font-size: 15px; font-weight: 600; padding-right: 34px; }
+.notes__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 46vh;
+  min-height: 28px;
+}
+.notes__item {
+  background: rgba(255, 255, 255, .05);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.35;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+.notes__who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 3px;
+  font-size: 11px;
+  color: #93a0b8;
+}
+.notes__del {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  color: #93a0b8;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.notes__del:hover { color: #ff8a8a; }
+.notes__empty { font-size: 12px; color: #93a0b8; }
+.notes__input {
+  width: 100%;
+  resize: vertical;
+  min-height: 46px;
+  max-height: 140px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid #262b36;
+  background: #1a1d25;
+  color: #e7ecf5;
+  font: inherit;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+.notes__foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.notes__hint { font-size: 11px; color: #93a0b8; }
+
+.share {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, .72);
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  box-sizing: border-box;
+}
+.share[hidden] { display: none; }
+
+.share__card {
+  position: relative;
+  width: 100%;
+  max-width: 430px;
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  background: #171b25;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 14px;
+  padding: 20px;
+  box-sizing: border-box;
+  color: #e7ecf5;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .7);
+}
+
+.share__close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, .08);
+  color: #cfd6e4;
+  font-size: 15px;
+  cursor: pointer;
+}
+.share__close:hover { background: rgba(255, 255, 255, .18); }
+
+.share__title { font-size: 16px; font-weight: 600; margin-bottom: 14px; padding-right: 34px; }
+
+.share__thumb { margin-bottom: 14px; border-radius: 10px; overflow: hidden; background: #0b0d12; }
+.share__thumb img { display: block; width: 100%; max-height: 220px; object-fit: cover; }
+
+.share__label {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: #8e9cb5;
+  margin-bottom: 7px;
+}
+
+.share__linkrow { display: flex; gap: 8px; margin-bottom: 6px; }
+
+.share__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: #0f131b;
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 9px;
+  color: #dfe6f3;
+  font-size: 13px;
+  padding: 9px 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.share__input:focus { outline: none; border-color: #8fb6ff; }
+
+/* поле «Название» в настройках альбома */
+.share__field { display: block; margin: 2px 0 12px; }
+.share__field > span {
+  display: block;
+  font-size: 11px;
+  color: #8e9cb5;
+  margin-bottom: 6px;
+}
+.share__field .share__input { width: 100%; box-sizing: border-box; font-family: inherit; }
+
+.share__copy { white-space: nowrap; padding: 9px 14px; }
+
+.share__hint { font-size: 12px; color: #8e9cb5; min-height: 16px; margin-bottom: 14px; }
+.share__hint--ok { color: #7fd7a1; }
+.share__hint--err { color: #ff9a9a; }
+
+.share__grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.share__tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 11px 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, .1);
+  background: rgba(255, 255, 255, .04);
+  color: #dfe6f3;
+  font-size: 11.5px;
+  text-decoration: none;
+  cursor: pointer;
+  text-align: center;
+}
+.share__tile:hover { background: rgba(143, 182, 255, .14); border-color: rgba(143, 182, 255, .35); }
+.share__tile span:first-child { font-size: 19px; line-height: 1; }
+/* иконка-эмодзи и иконка-SVG должны занимать одинаковую высоту */
+.share__glyph { display: inline-flex; align-items: center; justify-content: center; height: 19px; }
+.share__glyph svg { display: block; width: 19px; height: 19px; }
+/* фирменные иконки: цвет задаёт сама плитка (инлайн), поэтому дефолт не нужен */
+.share__tile--brand .share__glyph { color: inherit; }
+
+.share__foot { display: flex; gap: 8px; flex-wrap: wrap; }
+.share__foot .btn { flex: 1 1 auto; }
+
+/* ------------------------------------------- удаление фото (только админ) */
+.lb__icon--fav-on {
+  color: #ff4d6d;
+}
+
+.lb__icon--fav-on svg path { fill: currentColor; }
+
+.lb__icon--warn {
+  color: #ffc45c;
+}
+
+.lb__icon--danger { border-color: rgba(255, 110, 110, .38); color: #ff9090; }
+.lb__icon--danger:hover {
+  background: rgba(210, 55, 55, .34);
+  border-color: rgba(255, 110, 110, .72);
+}
+
+.confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, .78);
+}
+.confirm[hidden] { display: none; }
+
+.confirm__card {
+  width: 100%;
+  max-width: 380px;
+  background: #171b25;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 14px;
+  padding: 20px;
+  box-sizing: border-box;
+  color: #e7ecf5;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .7);
+}
+.confirm__title { font-size: 16px; font-weight: 600; margin-bottom: 10px; }
+.confirm__text {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: #cfd6e4;
+  word-break: break-all;
+}
+.confirm__hint {
+  margin-top: 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #cfd6e4;
+}
+.confirm__hint:empty { display: none; }
+.confirm__hint--err { color: #ff9b9b; }
+.confirm__btns { display: flex; gap: 10px; margin-top: 16px; }
+.confirm__btns .btn { flex: 1 1 0; padding: 10px 0; }
+.btn--danger { background: #c0392b; border-color: #d9483a; color: #fff; }
+.btn--danger:hover { background: #d14233; border-color: #ea5b4c; }
+.btn--danger:disabled { opacity: .6; cursor: default; }
+
+/* ------------------------------------------------------------- responsive */
+@media (max-width: 760px) {
+  .topbar { flex-wrap: wrap; gap: 10px; padding: 9px 12px; }
+  .search { order: 3; flex-basis: 100%; max-width: none; }
+  .folderbar { flex-direction: column; align-items: stretch; gap: 6px; padding: 7px 12px; }
+  .folderbar__list { max-height: 96px; }
+  .folder { max-width: 100%; font-size: 12.5px; }
+  .content { padding: 12px 12px 50px; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 7px; }
+  .months { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; }
+  .month { padding: 8px 10px; font-size: 12px; }
+  .timeline { gap: 5px; }
+  .year { padding: 6px 11px; }
+  .lb__img { max-width: 100%; max-height: calc(100% - 170px); }
+  .lb__video { max-width: 100%; max-height: calc(100% - 170px); }
+  .lb__nav--prev { left: 6px; }
+  .lb__nav--next { right: 6px; }
+  .share__grid { grid-template-columns: repeat(3, 1fr); }
+  .brand__name { display: none; }
+}
+
+/* --------------------------------------------------------------- альбомы */
+/* Полка альбомов живёт в той же строке, что и папки, но отдельным блоком:
+   слева диск, справа подборки. На узком экране панель и так в колонку. */
+.albums {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  max-width: 46%;
+}
+
+.albums__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.albums__title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--muted);
+}
+
+.albums__new {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+.albums__new:hover { border-color: var(--accent); color: var(--accent); }
+
+.albums__list { max-height: 118px; flex-wrap: nowrap; overflow-x: auto; }
+
+/* строка альбома: кнопка-открыть + мелкие кнопки справа */
+.albumrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 9px;
+  padding: 2px 0 2px 0;
+  max-width: 240px;
+}
+.albumrow--active { background: rgba(91, 141, 255, .18); border-color: rgba(91, 141, 255, .45); }
+
+.albumrow__open {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 6px 5px 9px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+  min-width: 0;
+  /* название занимает всю строку, счётчик и значки уходят к правому краю */
+  flex: 1 1 auto;
+}
+.albumrow--active .albumrow__open { color: #bcd0ff; }
+.albumrow__icon { flex: 0 0 auto; opacity: .75; }
+/* Название не обрезается многоточием: если не влезло — его тянут пальцем
+   влево, чтобы прочитать хвост. Полоса прокрутки спрятана, иначе строка
+   выглядит как отдельное окно внутри списка. */
+.albumrow__name {
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 150px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.albumrow__name::-webkit-scrollbar { width: 0; height: 0; }
+.albumrow__count {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 auto;
+  padding: 0 2px;
+  white-space: nowrap;
+}
+/* «альбом открыт всем» — отдельный значок перед шестерёнкой */
+.albumrow__shared {
+  flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--accent-text, #8fb4ff);
+  padding: 0 1px 0 3px;
+}
+
+/* Шестерёнка — последней в строке и вплотную к правому краю: так её ищут.
+   Квадрат остаётся 22/30 px (палец не промахивается), а сам значок прижат
+   к его правому краю — поэтому text-align, а не отрицательный margin: строка
+   не вылезает за панель и горизонтальной прокрутки не появляется. */
+.albumrow__act {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 1px 0 0;
+  text-align: right;
+  flex: 0 0 auto;
+}
+.albumrow__act:hover { background: rgba(255, 255, 255, .09); color: var(--text); }
+.albumrow__act--danger:hover { color: #ff8b8b; }
+/* альбом открыт всем: кнопка настроек подсвечена, чтобы это было видно
+   не только в диалоге */
+.albumrow__act--on { color: var(--accent-text, #8fb4ff); }
+.albumrow__act--on:hover { color: var(--accent-text, #8fb4ff); }
+
+/* кружок выделения на плитке — как в Google Фото и в мобилке */
+.tile__sel {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, .85);
+  background: rgba(12, 14, 18, .35);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .45);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  z-index: 3;
+}
+/* в обычном режиме кружок появляется при наведении, в режиме выделения — всегда */
+.tile:hover .tile__sel { display: flex; }
+body.selecting .tile__sel { display: flex; }
+.tile--checked .tile__sel {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.tile--checked .tile__sel::after { content: "✓"; font-weight: 700; }
+.tile--checked { border-color: var(--accent); }
+.tile--checked::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(91, 141, 255, .28);
+  z-index: 2;
+}
+body.selecting .tile { cursor: pointer; }
+
+/* нижняя панель выделения */
+.selbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: rgba(18, 21, 28, .97);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, .5);
+}
+.selbar[hidden] { display: none; }
+.selbar__info { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.selbar__x {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 14px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.selbar__x:hover { border-color: var(--accent); color: var(--accent); }
+.selbar__count { font-size: 13.5px; white-space: nowrap; }
+.selbar__all {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 4px 2px;
+  white-space: nowrap;
+}
+.selbar__all:hover { text-decoration: underline; }
+.selbar__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.selbar__btn {
+  padding: 8px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.selbar__btn:hover { border-color: var(--accent); }
+.selbar__btn:disabled { opacity: .45; cursor: default; border-color: var(--line); }
+.selbar__btn--danger { color: #ff8b8b; }
+.selbar__btn--danger:hover { border-color: #d9483a; color: #ffb0b0; }
+
+/* список выбора альбома / доступов */
+.albumpick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+  margin-bottom: 14px;
+}
+.albumpick:empty { display: none; }
+
+.albumpick__item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  background: #0f131b;
+  color: #e7ecf5;
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.albumpick__item:hover { border-color: #8fb6ff; }
+.albumpick__item--on { border-color: var(--accent); background: rgba(91, 141, 255, .14); }
+.albumpick__name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.albumpick__meta { color: #8e9cb5; font-size: 11.5px; flex: 0 0 auto; }
+.albumpick__empty { color: #8e9cb5; font-size: 13px; padding: 6px 2px; }
+
+.albumpick__new { display: flex; gap: 8px; margin-bottom: 8px; }
+.albumpick__new .share__input { font-family: inherit; }
+
+/* Пояснение к галочке живёт под «i»: в диалоге важен сам переключатель,
+   а абзац текста под ним отодвигал кнопки. */
+.checkrow { display: flex; align-items: center; gap: 6px; }
+.checkrow .check { margin-bottom: 0; gap: 10px; }
+.checkinfo {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .22);
+  /* серая заливка на тёмной панели сливалась с фоном: кружок акцентный,
+     чтобы читался как кнопка, а не как декоративная точка */
+  background: rgba(91, 141, 255, .18);
+  border-color: rgba(143, 182, 255, .55);
+  color: #e6eeff;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-style: italic;
+  line-height: 1;
+  cursor: pointer;
+  font-family: Georgia, "Times New Roman", serif;
+}
+.checkinfo:hover { color: #ffffff; background: rgba(91, 141, 255, .36); border-color: #8fb6ff; }
+.checkinfo[aria-expanded="true"] { color: #ffffff; background: rgba(91, 141, 255, .42); border-color: #8fb6ff; }
+.checkinfo:focus-visible { outline: 2px solid #8fb6ff; outline-offset: 1px; }
+
+/* Удаление — редкое действие, поэтому оно в настройках, а не в строке:
+   в списке на него легко попасть пальцем вместо «открыть» */
+.share__del {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(226, 87, 76, .5);
+  background: transparent;
+  color: #ff9a90;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.share__del:hover { background: rgba(226, 87, 76, .16); color: #ffb3aa; }
+.share__del[hidden] { display: none; }
+
+.share__note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #8e9cb5;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #8e9cb5;
+  cursor: pointer;
+  user-select: none;
+  margin-bottom: 6px;
+}
+.check input { accent-color: var(--accent); }
+.checkrow .check input { width: 15px; height: 15px; }
+
+@media (max-width: 760px) {
+  .albums { max-width: none; border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 7px; }
+  .albums__list { max-height: 76px; }
+  .albumrow__name { max-width: 120px; }
+  .selbar { flex-direction: column; align-items: stretch; gap: 8px; padding: 9px 12px; }
+  .selbar__actions { justify-content: space-between; }
+  .selbar__btn { flex: 1 1 0; padding: 9px 6px; font-size: 12.5px; }
+}
+
+/* Альбом в крошках: имя активное, рядом крестик выхода. */
+.crumbs__album { font-weight: 600; }
+.crumbs__x {
+  margin-left: 2px;
+  padding: 0 5px;
+  border: 0;
+  background: none;
+  color: inherit;
+  opacity: .6;
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+}
+.crumbs__x:hover { opacity: 1; color: var(--accent); }
+
+/* ------------------------------------------- админка: доступ к альбомам */
+.albumsacl { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.albumsacl__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.albumsacl__row:hover { background: rgba(255, 255, 255, .04); }
+.albumsacl__row input { accent-color: var(--accent); flex: none; }
+.albumsacl__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.albumsacl__meta { color: var(--muted); font-size: 12px; flex: none; }
+
+/* Папка альбомов: «Новый год» со счётчиком, дети с отступом. Свёрнутая
+   папка — одна строка, поэтому длинный список альбомов больше не ползёт
+   на два экрана. */
+.albumsacl__group { border-top: 1px solid rgba(255, 255, 255, .06); }
+.albumsacl__group:first-child { border-top: 0; }
+.albumsacl__sum {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  user-select: none;
+}
+.albumsacl__sum:hover { background: rgba(255, 255, 255, .04); }
+.albumsacl__sum::marker { color: var(--muted); }
+.albumsacl__cnt {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.albumsacl__group .albumsacl__row { padding-left: 22px; font-size: 13px; }
+
+/* --------------------------------- панель папок и альбомов (как в мобилке) */
+/* Одна карточка Panel с двумя разделами: сверху подборки, ниже диск.
+   Заголовки мелкие серые, кнопки — маленькие чипы, списки в две колонки,
+   свёрнуто — три строки (118 px), развёрнуто — шесть (236 px). */
+.folderbar {
+  display: flex;
+  justify-content: center;
+  padding: 8px 18px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.sidepanel {
+  width: 100%;
+  max-width: 1180px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  box-sizing: border-box;
+}
+
+.sidepanel__sec { display: flex; flex-direction: column; gap: 6px; }
+
+.sidepanel__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sidepanel__title {
+  flex: 1 1 auto;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.sidepanel__btn {
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.sidepanel__btn:hover { border-color: var(--accent); }
+.sidepanel__btn--new { color: var(--accent); }
+/* «+» вместо «+ Новый»: слово отнимало у поиска половину шапки */
+.sidepanel__btn--plus {
+  color: var(--accent);
+  padding: 0;
+  width: 26px;
+  height: 26px;
+  font-size: 17px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.sidepanel__chev { color: var(--muted); min-width: 26px; }
+.sidepanel__chev--open { color: var(--accent); }
+
+/* поле поиска папок: в шапке между «Папки · N» и уголком разворота —
+   отдельная строка съедала высоту списка */
+.sidepanel__find {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.sidepanel__find::placeholder { color: var(--muted); }
+.sidepanel__find:focus { border-color: var(--accent); }
+/* у папок и альбомов заголовок больше не тянется на всю ширину:
+   место отдано поиску в шапке */
+#foldersBox .sidepanel__title,
+#albumsBox .sidepanel__title { flex: 0 0 auto; white-space: nowrap; margin-right: 8px; }
+/* в узком окне поле не должно распирать шапку */
+@media (max-width: 720px) {
+  .sidepanel__head .sidepanel__find { font-size: 11.5px; }
+}
+
+/* список — сетка в две колонки, как chunked(2) в мобилке */
+.sidepanel__list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  max-height: 118px;
+  overflow-y: auto;
+  flex-wrap: nowrap;
+  align-content: start;
+}
+.sidepanel__list--open { max-height: 236px; }
+/* у альбомов строки выше: в них значки под палец, отсюда свои 3 и 6 строк */
+/* У альбомов своей прокрутки нет: показываем все подборки, а едет вся
+   страница. Длинное название читают, потянув его пальцем. */
+.sidepanel__list--albums,
+.sidepanel__list--albums.sidepanel__list--open {
+  max-height: none;
+  overflow: visible;
+}
+
+/* папка: чип на всю ширину колонки */
+.sidepanel__list .folder,
+.sidepanel__list .albumrow {
+  display: flex;
+  align-items: center;
+  max-width: none;
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  padding: 0;
+}
+.sidepanel__list .folder { padding: 6px 9px; gap: 6px; font-size: 12.5px; }
+.sidepanel__list .folder:hover,
+.sidepanel__list .albumrow:hover { border-color: var(--accent); }
+.sidepanel__list .albumrow__open {
+  flex: 1 1 auto;
+  width: 100%;
+  gap: 6px;
+  padding: 6px 9px;
+  font-size: 12.5px;
+}
+.sidepanel__list .albumrow__name { max-width: none; }
+/* название и счётчик — в одну строку, счётчик сразу за названием:
+   слово «фото» убрано, цифра и так читается */
+.albumrow__txt {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.25;
+}
+.albumrow__txt .albumrow__name { flex: 0 1 auto; min-width: 0; }
+.albumrow__txt .albumrow__count { flex: 0 0 auto; }
+/* Не влезло — не многоточие, а медленный проезд туда-обратно: три буквы
+   из названия прочитать нельзя. Скорость и амплитуду считает startMarquee(). */
+.marquee {
+  display: inline-block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.marquee--on {
+  text-overflow: clip;
+  /* Всегда справа налево: «туда-обратно» заставляло читать задом наперёд.
+     Восемь процентов цикла в начале и десять в конце — пауза, чтобы глаз
+     успевал зацепиться за первую букву и за конец названия. */
+  animation: marq var(--dur, 6s) linear infinite;
+}
+@keyframes marq {
+  0%, 8% { transform: translateX(0); }
+  90%, 100% { transform: translateX(var(--shift, 0px)); }
+}
+/* счётчик теперь отдельным блоком справа — подпись под названием больше не нужна */
+/* ⚙/👥 и ✕ были 22 px — в них не попасть пальцем; теперь квадрат 30 px */
+.sidepanel__list .albumrow__act {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 16px;
+  padding: 0 2px 0 0;
+}
+.sidepanel__list .albumrow__act--danger { font-size: 15px; }
+.sidepanel__list .albumrow__shared { font-size: 15px; padding: 0 2px 0 2px; }
+.sidepanel__list .albumrow { padding-right: 0; }
+
+@media (max-width: 720px) {
+  .folderbar { padding: 7px 12px; }
+  .sidepanel__list { grid-template-columns: 1fr; }
+}
+
+.sidepanel__list--closed { display: none !important; }
+
+.prefs__check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 2px;
+  font-size: 13.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+.prefs__check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+
+/* Вкладки настроек: «Просмотр» — что показывать, «Поиск» — как искать.
+   Раньше всё лежало одной колонкой, и настройки отображения искали в конце. */
+.prefs__tabs {
+  display: flex;
+  gap: 4px;
+  margin: 4px 0 2px;
+  border-bottom: 1px solid var(--line);
+}
+.prefs__tab {
+  flex: 0 0 auto;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 10px 8px;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+.prefs__tab:hover { color: var(--text); }
+.prefs__tab--on { color: var(--text); border-bottom-color: var(--accent); }
+
+/* Скрытые альбомы: название слева, «Вернуть» справа. */
+.prefs__hidden { display: flex; flex-direction: column; gap: 2px; }
+.prefs__hiddenrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.prefs__hiddenrow__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.prefs__hiddenrow__back {
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.prefs__hiddenrow__back:hover { border-color: #8fb6ff; }
+.prefs__hiddenempty { font-size: 12.5px; color: var(--muted); padding: 3px 0; }
+
+/* «Скрыть из моих подборок» в настройках чужого альбома. */
+.albumhide { display: flex; flex-direction: column; gap: 4px; }
+.share__input {
+  width: 100%;
+  font: inherit;
+  font-size: 14px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  margin: 4px 0 2px;
+}
+.share__input:focus { outline: none; border-color: var(--accent); }
+
+/* ---- экран «смените временный пароль» ---- */
+.pwgate {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(8, 10, 14, .88);
+  backdrop-filter: blur(6px);
+}
+.pwgate[hidden] { display: none !important; }
+.pwgate__card {
+  width: 100%;
+  max-width: 380px;
+  padding: 22px 22px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .5);
+}
+.pwgate__title { margin: 0 0 6px; font-size: 17px; color: var(--text); }
+.pwgate__hint { margin: 0 0 16px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.pwgate__label {
+  display: block;
+  margin-bottom: 12px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.pwgate__input {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--field, #1a1d25);
+  color: var(--text);
+  font-size: 14px;
+}
+.pwgate__input:focus { outline: none; border-color: #4a6fa5; }
+.pwgate__err {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: #ffb3ad;
+}
+.pwgate__err[hidden] { display: none !important; }
+.pwgate__row { display: flex; gap: 10px; margin-top: 4px; }
+.pwgate__row .btn { flex: 1; }
+
+/* Модальные экраны блокируют прокрутку страницы под собой */
+body.no-scroll { overflow: hidden; }
+
+/* «сохранено» без плашки: подпись внизу, почти прозрачная, гаснет сама.
+   Пользователь видит, что правка ушла на сервер, и ничего не заслоняет. */
+.savedflash {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%) translateY(6px);
+  font-size: 12px;
+  letter-spacing: .2px;
+  color: var(--muted, #8b93a3);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 60;
+  transition: opacity .4s ease, transform .4s ease;
+}
+.savedflash--on {
+  opacity: .5;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* Имя файла — отдельной плашкой под фотографией и под каталогом:
+   в одной строке с кнопками оно спорило за место и обрезалось. */
+.lb__namepill {
+  display: flex;
+  max-width: 100%;
+  background: rgba(0, 0, 0, .5);
+  padding: 4px 12px;
+  border-radius: 14px;
+}
+.lb__namepill:empty,
+.lb__namepill .lb__name:empty { display: none; }
+.lb__row { justify-content: center; }
+/* display:flex перебивает [hidden] — правило нужно с !important */
+.lb__namepill[hidden] { display: none !important; }
+
+
+/* Гостевая ссылка в настройках альбома: блок живёт ниже галочки «Доступен
+   всем» и не должен с ней сливаться — отдельная линия сверху. */
+.guestlink {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.guestlink__head {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+.guestlink__note {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.guestlink__form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.guestlink__days,
+.guestlink__pwd {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: #1a1d25;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.guestlink__days { flex: 0 0 auto; }
+.guestlink__pwd { flex: 1 1 140px; min-width: 0; }
+.guestlink__up {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.guestlink__make {
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+.guestlink__list { margin-top: 10px; }
+.guestlink__none {
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 6px 0;
+}
+.guestlink__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.guestlink__row:first-child { border-top: 0; }
+.guestlink__main { flex: 1 1 auto; min-width: 0; }
+.guestlink__url {
+  font-size: 12.5px;
+  color: #8fb4ff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guestlink__meta {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guestlink__act {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #1a1d25;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.guestlink__act:hover { background: #222734; }
+.guestlink__act--del { color: #ff9a9a; }
+.guestlink__act:disabled { opacity: .5; cursor: default; }
+
+/* --- дубликаты и серии ------------------------------------------------ */
+.dups {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(6, 8, 12, .72);
+  backdrop-filter: blur(3px);
+}
+
+.dups[hidden] { display: none; }
+
+.dups__card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 720px;
+  max-height: calc(100vh - 36px);
+  background: #171b25;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 14px;
+  padding: 18px 18px 14px;
+  box-sizing: border-box;
+  color: #e7ecf5;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .7);
+}
+
+.dups__head { display: flex; align-items: flex-start; gap: 10px; }
+
+.dups__title { font-size: 16px; font-weight: 600; flex: 1; }
+
+.dups__close {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, .1);
+  color: #e7ecf5;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.dups__sub { font-size: 12.5px; color: var(--muted); margin: 6px 0 12px; }
+
+.dups__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+}
+
+.dups__picked { font-size: 12.5px; color: var(--muted); flex: 1; min-width: 150px; }
+
+.dups__list { overflow-y: auto; padding: 12px 2px 4px; flex: 1; }
+
+.dups__foot { padding-top: 8px; text-align: center; }
+
+.dupgrp { margin-bottom: 16px; }
+
+.dupgrp__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.dupgrp__info { font-size: 12.5px; color: #b9c3d4; flex: 1; }
+
+.dupgrp__btn {
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(255, 255, 255, .06);
+  color: #cfd8e6;
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dupgrp__btn:hover { border-color: #8fb6ff; background: rgba(143, 182, 255, .1); }
+
+.dupgrp__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dupitem {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0f1217;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.dupitem img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.dupitem__tag {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(6, 8, 12, .72);
+  font-size: 10.5px;
+  color: #dfe6f2;
+}
+
+/* уже скрыто раньше: файл на месте, из галереи пропал */
+.dupitem--off { opacity: .55; }
+.dupitem__off {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(80, 120, 200, .85);
+  font-size: 10.5px;
+  color: #fff;
+}
+
+/* отмеченное к удалению: рамка + затемнение, видно без наведения */
+.dupitem--sel { border-color: #d9483a; }
+.dupitem--sel::after {
+  content: "✕";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  color: #fff;
+  background: rgba(192, 57, 43, .45);
+}
+
+/* ⓘ у вкладки «Просмотр»: настройка неочевидная, пояснение нужно под рукой */
+.prefs__info {
+  margin-left: auto;
+  align-self: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-style: italic;
+  line-height: 1;
+  cursor: pointer;
+}
+.prefs__info:hover { border-color: var(--accent); color: var(--accent); }
+
+/* «Скрыть из моих подборок»: абзац пояснения убран под «i», иначе он
+   отодвигал «Удалить альбом» и читался как часть кнопки. */
+.prefs__row--grow { flex: 1 1 auto; }
+.guestlink__title { flex: 1 1 auto; }
+
+/* Домик — не украшение, а индикатор: синий значит «ты уже в начале».
+   В альбоме или под фильтром он серый: напоминание, что сюда можно вернуться. */
+.brand__logo--on { color: var(--accent); }
+.brand__logo--on:hover { color: var(--accent); }
+
+/* ---------- Новогоднее оформление ---------------------------------------
+   Снегопад — canvas поверх интерфейса, но без перехвата касаний: он фон, а
+   не помеха. Гирлянда — тонкая полоса вверху; лампочки мерцают вразнобой,
+   чтобы это не было гирляндой из одного кадра. */
+#snow {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 900;
+}
+.garland {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 901;
+  pointer-events: none;
+  display: flex;
+  justify-content: space-between;
+  padding: 0 6px;
+}
+.garland__lamp {
+  width: 4px;
+  height: 4px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+  animation: garlandGlow 2.6s ease-in-out infinite;
+}
+.garland__lamp:nth-child(3n) { color: #7fd0ff; animation-delay: -0.7s; }
+.garland__lamp:nth-child(3n+1) { color: #ffd479; animation-delay: -1.4s; }
+.garland__lamp:nth-child(3n+2) { color: #ff8f8f; animation-delay: -2.1s; }
+@keyframes garlandGlow {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+/* Снежинка у логотипа: знак сезона, без изменения самого логотипа */
+.brand__flake {
+  color: #9fd2ff;
+  font-size: 13px;
+  margin-left: 2px;
+  opacity: 0.9;
+  animation: flakeTurn 9s linear infinite;
+  display: inline-block;
+}
+@keyframes flakeTurn {
+  0%, 100% { transform: rotate(-8deg); }
+  50% { transform: rotate(8deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #snow, .garland { display: none; }
+  .garland__lamp, .brand__flake { animation: none; }
+}
+
+/* «Понял так» — разбор свободной фразы на фильтры. Плашка объясняет выдачу:
+   человек ввёл «Ксюша на море в 2019», а получил фотографии, и видит, почему
+   именно эти. Без неё умный разбор выглядит как lost-фокус. */
+.askbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.askbar__lead { margin-right: 2px; }
+.askbar__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, .04);
+  color: var(--text);
+  white-space: nowrap;
+}
+.askbar__chip--person { border-color: rgba(91, 141, 255, .45); color: #9fc0ff; }
+.askbar__chip--time { border-color: rgba(255, 212, 121, .40); color: #ffd479; }
+.askbar__chip--place { border-color: rgba(126, 217, 168, .40); color: #8fd7b0; }
+.askbar__none { color: var(--muted); }
+.askbar__x {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 0 2px;
+  line-height: 1;
+}
+.askbar__x:hover { color: var(--text); }
+
+/* ------------------------------------------------------ папки в подборках ---
+   Однотипные альбомы («Новый год · 2009», «Новый год · 2010») собраны в папку
+   с шапкой — так же, как в админке. Шапка занимает всю ширину сетки (сетка
+   двухколоночная, иначе папка выглядела бы как ещё один альбом), вложенные
+   строки идут в одну колонку с отступом. Свёрнуто по умолчанию. */
+.sidepanel__list .albumfolder {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 9px;
+  padding: 5px 9px;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.sidepanel__list .albumfolder:hover { border-color: var(--accent); }
+.albumfolder--active { background: rgba(91, 141, 255, .18); border-color: rgba(91, 141, 255, .45); }
+.albumfolder__caret { flex: 0 0 auto; width: 11px; color: var(--muted); font-size: 11px; }
+.albumfolder--open .albumfolder__caret,
+.albumfolder--active .albumfolder__caret { color: var(--accent); }
+.albumfolder__icon { flex: 0 0 auto; opacity: .75; }
+.albumfolder__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.albumfolder__name::-webkit-scrollbar { width: 0; height: 0; }
+.albumfolder__cnt {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+/* внутри папки — по одной строке в колонке с отступом: видно, что это её дети */
+.sidepanel__list .albumrow--nested {
+  grid-column: 1 / -1;
+  width: calc(100% - 14px);
+  margin-left: 14px;
+}

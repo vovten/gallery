@@ -1,0 +1,16 @@
+# One lint configuration for the whole workspace; ruff finds this file upwards.
+line-length = 110
+target-version = "py312"
+
+extend-exclude = [
+    "packages/semantic",   # research scripts, pinned to their own interpreter
+    "packages/index",      # dead experiment, kept for history
+    "packages/gallery/web",# frontend assets, not Python
+    "packages/search/venv",
+    "**/.venv",
+]
+
+[lint]
+# Rules that catch real defects. Style rules are enabled once the module split
+# is finished — see docs/PLAN.md.
+select = ["F", "E9", "B"]

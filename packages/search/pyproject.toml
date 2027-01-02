@@ -1,0 +1,11 @@
+[project]
+name = "gallery-search"
+version = "0.1.0"
+description = "SigLIP text tower: turns a query into a vector and ranks photos and video frames"
+requires-python = ">=3.12"
+dependencies = ["numpy>=2.0"]
+
+[tool.uv]
+# A single-file service: installed in editable mode for development, but never
+# published and never imported by the gallery server (they talk over HTTP).
+package = false

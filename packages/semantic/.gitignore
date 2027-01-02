@@ -1,0 +1,4 @@
+# Only the interpreter stays local now: all data lives outside the repository.
+.venv/
+__pycache__/
+*.pyc
