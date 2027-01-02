@@ -778,6 +778,54 @@ def test_heavy_file_looks_the_row_up(app, tmp_path):
     assert md.heavy_file(str(tmp_path / "нет-такого.mp4")) is False
 
 
+def test_heavy_info_returns_the_duration_too(app, tmp_path):
+    path = str(tmp_path / "clip.mp4")
+    with open(path, "wb") as fh:
+        fh.write(b"0" * 1024)
+    with db.db() as conn:
+        conn.execute("DELETE FROM photos")
+        conn.execute(
+            "INSERT INTO photos(path, root, rel, name, ext, size, mtime, kind, dur)"
+            " VALUES (?,?,?,?,?,?,?,?,?)",
+            (path, str(tmp_path), "clip.mp4", "clip.mp4", ".mp4",
+             625_000_000, 1, "video", 100.0))
+        conn.commit()
+    assert md.heavy_info(path) == (True, 100.0)
+    # строки нет — не тяжело и длительность неизвестна
+    assert md.heavy_info(str(tmp_path / "нет.mp4")) == (False, 0.0)
+
+
+def test_fix_wait_grows_with_the_clip_but_has_a_ceiling():
+    # секундный ролик — ждём около двух секунд: пережатие быстрее реального времени
+    assert round(md.fix_wait_seconds(1), 1) == 2.1
+    assert round(md.fix_wait_seconds(7.4), 1) == 5.9
+    # длинный ролик не ждём: пережатие минутного 4K идёт минутами
+    assert md.fix_wait_seconds(600) == 0.0
+    assert md.fix_wait_seconds(0) == 0.0
+    assert md.fix_wait_seconds(None) == 0.0
+    # потолок ожидания
+    assert md.fix_wait_seconds(119) == md.FIX_WAIT_MAX
+
+
+def test_fix_wait_finds_the_ready_copy(tmp_path, monkeypatch):
+    path = str(tmp_path / "clip.mp4")
+    copy = tmp_path / "copy.mp4"
+    copy.write_bytes(b"x")
+    monkeypatch.setattr(md, "proxy_file", lambda _p: str(copy))
+    # копия уже лежит — ждать нечего
+    assert md.video_fix_wait(path, 10.0) is True
+
+
+def test_fix_wait_without_a_copy_and_without_time_is_false(tmp_path, monkeypatch):
+    path = str(tmp_path / "clip.mp4")
+    monkeypatch.setattr(md, "proxy_file", lambda _p: str(tmp_path / "нет.mp4"))
+    started = []
+    monkeypatch.setattr(md, "video_fix_start", lambda p: started.append(p))
+    # нулевой лимит — не запускаем пережатие и не ждём
+    assert md.video_fix_wait(path, 0) is False
+    assert started == []
+
+
 def test_hardware_proxy_command_decodes_on_the_gpu():
     cmd = md._proxy_hw("/in.mp4", "/out.mp4")
     text = " ".join(cmd)
