@@ -803,9 +803,13 @@ def test_fix_wait_grows_with_the_clip_but_has_a_ceiling():
     assert md.fix_wait_seconds(600) == 0.0
     assert md.fix_wait_seconds(0) == 0.0
     assert md.fix_wait_seconds(None) == 0.0
-    # потолок ожидания держится ниже таймаута чтения у клиента
-    assert md.fix_wait_seconds(119) == md.FIX_WAIT_MAX == 7.0
-    assert md.fix_wait_seconds(9.2) == md.FIX_WAIT_MAX
+    # если пережатие заведомо не успеет — ждём только на запуск, а не потолок
+    assert md.FIX_WAIT_MAX == 7.0
+    assert md.fix_wait_seconds(119) == 0.5
+    assert md.fix_wait_seconds(20) == 0.5
+    # на границе: 1.5 + 0.6 * 10 = 7.5 > потолка, значит тоже не ждём
+    assert md.fix_wait_seconds(10) == 0.5
+    assert round(md.fix_wait_seconds(8), 2) == 6.3
 
 
 def test_fix_wait_finds_the_ready_copy(tmp_path, monkeypatch):
