@@ -8,6 +8,7 @@
 import io
 import json
 import os
+import struct
 import time
 
 from gallery import runtime as rt
@@ -29,6 +30,7 @@ def cache(app, monkeypatch, tmp_path):
     monkeypatch.setattr(rt, "CACHE_DIR", str(root))
     monkeypatch.setattr(md, "FRAME_DIR", str(root / "frames"))
     monkeypatch.setattr(md, "PROXY_DIR", str(root / "proxy"))
+    monkeypatch.setattr(md, "FAST_DIR", str(root / "faststart"))
     monkeypatch.setattr(md, "POSTER_WARM", 0)
     for name in ("SCAN", "WARM", "PROXY", "FRAMES"):
         state = getattr(app, name, None)
@@ -447,6 +449,125 @@ def test_warm_posters_waits_for_scan(app, cache, tmp_path, monkeypatch):
     monkeypatch.setattr(time, "sleep", fake_sleep)
     md.warm_posters()
     assert ticks[:2] == [5, 5]
+
+
+# ------------------------------------------------------------ быстрый старт ---
+def atom(kind, payload=b""):
+    """Один атом MP4: размер, тип, содержимое."""
+    return struct.pack(">I", 8 + len(payload)) + kind + payload
+
+
+def test_moov_first_reads_atom_order(app, tmp_path):
+    fast = tmp_path / "fast.mp4"
+    fast.write_bytes(atom(b"ftyp", b"isom") + atom(b"moov", b"\0" * 32)
+                     + atom(b"mdat", b"\0" * 64))
+    assert md.moov_first(str(fast)) is True
+
+    late = tmp_path / "late.mp4"
+    late.write_bytes(atom(b"ftyp", b"isom") + atom(b"mdat", b"\0" * 64)
+                     + atom(b"moov", b"\0" * 32))
+    assert md.moov_first(str(late)) is False
+
+
+def test_moov_first_handles_sixty_four_bit_size(app, tmp_path):
+    # 64-битный размер: «1» в поле и настоящая длина в следующих 8 байтах
+    mdat = struct.pack(">I", 1) + b"mdat" + struct.pack(">Q", 1 + 8 + 8 + 64) + b"\0" * 64
+    path = tmp_path / "big.mp4"
+    path.write_bytes(atom(b"ftyp", b"isom") + mdat + atom(b"moov", b"\0" * 32))
+    assert md.moov_first(str(path)) is False
+
+
+def test_moov_first_true_for_truncated_and_missing(app, tmp_path):
+    assert md.moov_first(str(tmp_path / "nope.mp4")) is True
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"\0\1")
+    assert md.moov_first(str(broken)) is True
+
+
+def test_needs_fast_only_for_mp4_family_with_late_moov(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(md, "FAST_MAX", 10 * 1024 * 1024)
+    late = tmp_path / "late.mp4"
+    late.write_bytes(atom(b"ftyp", b"isom") + atom(b"mdat", b"\0" * 64)
+                     + atom(b"moov", b"\0" * 32))
+    assert md.needs_fast(str(late)) is True
+
+    # не mp4 — копия не нужна
+    avi = tmp_path / "v.avi"
+    avi.write_bytes(late.read_bytes())
+    assert md.needs_fast(str(avi)) is False
+
+    # уже с moov в начале
+    fast = tmp_path / "fast.mp4"
+    fast.write_bytes(atom(b"ftyp", b"isom") + atom(b"moov", b"\0" * 32)
+                     + atom(b"mdat", b"\0" * 64))
+    assert md.needs_fast(str(fast)) is False
+
+    # больше потолка — копию не делаем, диск не резиновый
+    monkeypatch.setattr(md, "FAST_MAX", 8)
+    assert md.needs_fast(str(late)) is False
+
+
+def test_make_fast_copies_atomically(app, cache, tmp_path, monkeypatch):
+    monkeypatch.setattr(md, "FAST_DIR", str(cache / "faststart"))
+    path = video_file(tmp_path / "v.mp4")
+    dst = md.fast_file(path)
+
+    def fake(cmd, t):
+        assert "+faststart" in cmd
+        assert cmd[cmd.index("-c") + 1] == "copy"
+        with open(cmd[-1], "wb") as fh:
+            fh.write(b"x" * 2048)
+
+    monkeypatch.setattr(sc, "run_timeout", fake)
+    assert md.make_fast(path) is True
+    assert os.path.isfile(dst)
+    assert not os.path.exists(dst + ".part.mp4")
+
+
+def test_make_fast_rejects_empty_and_survives_errors(app, cache, tmp_path, monkeypatch):
+    monkeypatch.setattr(md, "FAST_DIR", str(cache / "faststart"))
+    path = video_file(tmp_path / "v.mp4")
+    monkeypatch.setattr(sc, "run_timeout",
+                        lambda cmd, t: open(cmd[-1], "wb").close())
+    assert md.make_fast(path) is False
+
+    def boom(cmd, t):
+        raise OSError("ffmpeg сломался")
+
+    monkeypatch.setattr(sc, "run_timeout", boom)
+    assert md.make_fast(path) is False
+
+
+def test_fast_copy_builds_once_and_reuses(app, cache, tmp_path, monkeypatch):
+    monkeypatch.setattr(md, "FAST_DIR", str(cache / "faststart"))
+    monkeypatch.setattr(md, "FAST_MAX", 10 * 1024 * 1024)
+    late = tmp_path / "late.mp4"
+    late.write_bytes(atom(b"ftyp", b"isom") + atom(b"mdat", b"\0" * 64)
+                     + atom(b"moov", b"\0" * 32))
+    calls = []
+
+    def fake(cmd, t):
+        calls.append(cmd)
+        with open(cmd[-1], "wb") as fh:
+            fh.write(b"x" * 2048)
+
+    monkeypatch.setattr(sc, "run_timeout", fake)
+    first = md.fast_copy(str(late))
+    assert first == md.fast_file(str(late)) and os.path.isfile(first)
+    assert md.fast_copy(str(late)) == first
+    assert len(calls) == 1
+
+
+def test_fast_copy_none_when_not_needed_or_failed(app, cache, tmp_path, monkeypatch):
+    monkeypatch.setattr(md, "FAST_DIR", str(cache / "faststart"))
+    fast = tmp_path / "fast.mp4"
+    fast.write_bytes(atom(b"ftyp", b"isom") + atom(b"moov", b"\0" * 32)
+                     + atom(b"mdat", b"\0" * 64))
+    assert md.fast_copy(str(fast)) is None
+
+    monkeypatch.setattr(md, "needs_fast", lambda p: True)
+    monkeypatch.setattr(md, "make_fast", lambda p: False)
+    assert md.fast_copy(str(fast)) is None
 
 
 # ---------------------------------------------------------------------- кадры ---

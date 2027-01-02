@@ -4,6 +4,7 @@ These are the routes where permissions and file paths meet: a mistake here
 either leaks a photo or breaks a link that Вова already sent to someone.
 """
 import os
+import struct
 import urllib.parse
 
 JPEG = (b"\xff\xd8", b"\xff\xd9")
@@ -35,6 +36,48 @@ def test_full_image_is_the_file_itself(admin, server):
     assert code == 200
     with open(src, "rb") as f:
         assert payload == f.read()
+
+
+def test_video_with_late_moov_is_served_as_a_faststart_copy(admin, server):
+    """Камера кладёт оглавление MP4 в конец — такой ролик не играет, пока не
+    скачается целиком. Сервер отдаёт готовую копию с moov в начале.
+
+    Сервер живёт в отдельном процессе, а ffmpeg на машине тестов нет, поэтому
+    копия кладётся в кэш заранее: проверяется сама подмена файла на выдаче.
+    """
+    import hashlib
+
+    def atom(kind, payload=b""):
+        return struct.pack(">I", 8 + len(payload)) + kind + payload
+
+    src = os.path.join(server.admin_root, "2024", "05", "clip.mp4")
+    late = atom(b"ftyp", b"isom") + atom(b"mdat", b"\0" * 4096) + atom(b"moov", b"\0" * 2048)
+    with open(src, "wb") as fh:
+        fh.write(late)
+    fixed = atom(b"ftyp", b"isom") + atom(b"moov", b"\0" * 2048) + atom(b"mdat", b"\0" * 4096)
+
+    # тем же ключом, что считает fast_file(): sha1 от пути, путь — уже realpath
+    key = hashlib.sha1(os.path.realpath(src).encode("utf-8", "replace")).hexdigest()
+    cache = os.path.join(server.tmp, "cache", "faststart", key[:2])
+    os.makedirs(cache, exist_ok=True)
+    with open(os.path.join(cache, key + ".mp4"), "wb") as fh:
+        fh.write(fixed)
+
+    code, payload, headers = img(admin, "/img/full/", src)
+    assert code == 200
+    assert payload == fixed
+    assert headers["Content-Type"] == "video/mp4"
+
+    # и только запрошенная часть файла, как при обычном воспроизведении
+    code, part, headers = admin.raw(
+        "/img/full/?p=" + urllib.parse.quote(src), headers={"Range": "bytes=0-99"})
+    assert code == 206
+    assert part == fixed[:100]
+    assert headers["Content-Range"] == "bytes 0-99/%d" % len(fixed)
+
+    # оригинал в архиве не тронут
+    with open(src, "rb") as fh:
+        assert fh.read() == late
 
 
 def test_images_need_a_path_and_rights(admin, guest, server):

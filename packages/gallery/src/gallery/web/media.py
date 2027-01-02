@@ -8,6 +8,7 @@ from ..db import db
 from ..rights import doc_hidden_path
 from ..rights import hidden_photo_path
 import os
+from ..media import fast_copy
 from ..media import placeholder
 from ..media import proxy_file
 from ..media import render
@@ -100,6 +101,12 @@ class MediaMixin:
         alt = proxy_file(real)
         if os.path.isfile(alt):
             real = alt
+        # Ролик с оглавлением в конце иначе не начнёт играть, пока не скачается
+        # целиком: отдаём копию с moov в начале (при первом обращении она
+        # собирается, потом лежит в кэше).
+        fast = fast_copy(real)
+        if fast:
+            real = fast
         ext = os.path.splitext(real)[1].lower()
         ctype = rt.CTYPES.get(ext, "application/octet-stream")
         try:

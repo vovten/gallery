@@ -55,6 +55,9 @@ class Settings:
     guest_tmp: str
     upload_tmp: str
     proxy_dir: str
+    # Потолок размера файла, для которого собирается копия с moov в начале:
+    # копия занимает столько же, сколько оригинал.
+    faststart_max_mb: int
     static_dir: str
     cities_file: str
 
@@ -111,6 +114,7 @@ def load() -> Settings:
         guest_tmp=_raw("GUEST_TMP", "/data/guest_tmp"),
         upload_tmp=_raw("UPLOAD_TMP", "/data/upload"),
         proxy_dir=_raw("PROXY_DIR", "/cache/proxy"),
+        faststart_max_mb=_int("FASTSTART_MAX_MB", 600),
         # Assets live in <repo>/web (formerly static/); the container layout is
         # /app/src/gallery + /app/web, so the path is derived from the package.
         static_dir=_raw("STATIC_DIR") or os.path.join(package_root, "web"),

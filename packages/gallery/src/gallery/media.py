@@ -9,6 +9,7 @@ import hashlib
 import io
 import os
 import shutil
+import struct
 import threading
 import time
 
@@ -233,6 +234,107 @@ def _rm(path):
         os.unlink(path)
     except OSError:
         pass
+
+
+# ------------------------------------------------------ быстрый старт видео ---
+# ExoPlayer (как и любой прогрессивный HTTP-плеер) читает MP4 по порядку и не
+# может начать воспроизведение, пока не найдёт атом moov — оглавление с
+# индексами кадров. Камера Android пишет его в конец файла, поэтому ролик
+# играет только после того, как скачался целиком: сотня мегабайт по Wi-Fi — это
+# десятки секунд пустого экрана. Копия с moov в начале (faststart) снимает
+# проблему: первые секунды приходят по Range-запросу сразу, остальное качается
+# по ходу. Кадры не перекодируются, меняется только порядок атомов.
+FAST_DIR = os.path.join(settings.cache_dir, "faststart")
+FAST_LOCK = threading.Lock()
+FAST_EXTS = (".mp4", ".m4v", ".mov")
+# Копия весит столько же, сколько оригинал, и лежит на том же диске, что архив.
+FAST_MAX = settings.faststart_max_mb * 1024 * 1024
+
+
+def fast_file(path):
+    """Путь кэша копии с moov в начале."""
+    key = hashlib.sha1(path.encode("utf-8", "replace")).hexdigest()
+    return os.path.join(FAST_DIR, key[:2], key + ".mp4")
+
+
+def moov_first(path):
+    """Оглавление раньше данных? False — файл играет только целиком."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as fh:
+            pos = 0
+            for _ in range(24):
+                fh.seek(pos)
+                head = fh.read(8)
+                if len(head) < 8:
+                    return True
+                n, kind = struct.unpack(">I4s", head)
+                if n == 1:
+                    n = struct.unpack(">Q", fh.read(8))[0]
+                elif n == 0:
+                    n = size - pos
+                if kind == b"moov":
+                    return True
+                if kind == b"mdat":
+                    return False
+                if n < 8:
+                    return True
+                pos += n
+        return True
+    except (OSError, struct.error):
+        return True
+
+
+def needs_fast(path):
+    """Нужна ли копия: mp4-семейство с оглавлением после данных."""
+    if os.path.splitext(path)[1].lower() not in FAST_EXTS:
+        return False
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return False
+    if size <= 0 or size > FAST_MAX:
+        return False
+    return not moov_first(path)
+
+
+def make_fast(path):
+    """Собрать копию с moov в начале. True — копия готова."""
+    dst = fast_file(path)
+    tmp = dst + ".part.mp4"
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        cmd = ["nice", "-n", "19", "ffmpeg", "-nostdin", "-loglevel", "error",
+               "-y", "-i", path,
+               # только перестановка атомов: ни один кадр не декодируется
+               "-map", "0", "-c", "copy", "-movflags", "+faststart", tmp]
+        sc.run_timeout(cmd, 3600)
+        if not os.path.isfile(tmp) or os.path.getsize(tmp) < 1024:
+            _rm(tmp)
+            return False
+        os.replace(tmp, dst)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        print("faststart: ошибка на %s (%s)" % (path, exc), flush=True)
+        _rm(tmp)
+        return False
+
+
+def fast_copy(path):
+    """Копия с moov в начале, если она нужна и собралась. Иначе None."""
+    if not needs_fast(path):
+        return None
+    dst = fast_file(path)
+    if os.path.isfile(dst):
+        return dst
+    # Второй запрос ждёт первый: два ffmpeg на один файл читают его дважды
+    # и пишут один и тот же .part.
+    with FAST_LOCK:
+        if os.path.isfile(dst):
+            return dst
+        if not make_fast(path):
+            return None
+    return dst
 
 
 # ------------------------------------------- перекодировка по запросу клиента ---
