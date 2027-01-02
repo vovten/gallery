@@ -164,6 +164,13 @@
   /* «Сохранено» — подпись без плашки, почти незаметная. Всплывает внизу и
      сама гаснет: человек видит, что правка ушла на сервер, и ничего не мешает. */
   var savedFlashTimer = null;
+
+  /* Что ещё не ушло на сервер из открытой карточки: правки имени живут до
+     потери фокуса, а закрыть окно можно и с полем в фокусе. */
+  var flushWhoPending = null;
+  window.addEventListener("pagehide", function () {
+    if (flushWhoPending) { flushWhoPending(); }
+  });
   function savedFlash(text) {
     var n = document.getElementById("savedflash");
     if (!n) {
@@ -1666,13 +1673,14 @@
     meta.textContent = "Создан: " + new Date(u.created_at * 1000).toLocaleDateString("ru-RU");
     pwdPanel.appendChild(meta);
 
-    // Имя, фамилия и дата рождения правятся сами, как и всё остальное:
-    // три поля — одна отправка через 900 мс после последней правки.
+    // Имя, фамилия и дата рождения уходят одной посылкой, но не на каждую букву:
+    // правка копится, пока поле в фокусе, и сохраняется, когда фокус уходит
+    // (или по Enter). Так человек дописывает имя спокойно, без десятка запросов.
     var firstName = textInput(u.first_name || "", "text", "Владимир");
     var lastName = textInput(u.last_name || "", "text", "Алешков");
     // Год впереди видеть непривычно: русский интерфейс пишет день первым.
     var birth = textInput(birthRu(u.birth), "text", "дд.мм.гггг или дд.мм");
-    var whoTimer = null;
+    var whoDirty = false;
     function saveWho() {
       post("/api/admin/users", {
         action: "update", id: u.id,
@@ -1692,14 +1700,24 @@
         savedFlash("сохранено");
       }).catch(function (e) { toast(e.message, "err"); });
     }
+    // Правка уходит на сервер только когда поле отпустили: недописанное имя
+    // больше не сохраняется само посреди набора.
+    function flushWho() {
+      if (!whoDirty) { return; }
+      // Пользователя могли уже удалить, пока правка висела в поле.
+      if (!findUser(u.id)) { whoDirty = false; return; }
+      whoDirty = false;
+      saveWho();
+    }
+    // Уход со вкладки или закрытие окна: blur у поля в этом случае не всегда
+    // успевает, поэтому подстраховываемся.
+    flushWhoPending = flushWho;
     [firstName, lastName, birth].forEach(function (inp) {
-      inp.addEventListener("input", function () {
-        if (whoTimer) { clearTimeout(whoTimer); }
-        whoTimer = setTimeout(saveWho, 900);
-      });
-      inp.addEventListener("change", function () {
-        if (whoTimer) { clearTimeout(whoTimer); }
-        saveWho();
+      inp.addEventListener("input", function () { whoDirty = true; });
+      inp.addEventListener("change", flushWho);
+      inp.addEventListener("blur", flushWho);
+      inp.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { inp.blur(); }
       });
     });
     var rowWho = document.createElement("div");
@@ -1945,9 +1963,9 @@
     sep2.className = "sep";
     pwdPanel.appendChild(sep2);
 
-    /* --- опасные действия --- */
+    /* --- опасные действия: отдельным блоком, иначе кнопки читаются как поля --- */
     var danger = document.createElement("div");
-    danger.className = "formrow";
+    danger.className = "formrow dangerrow";
 
     var kill = document.createElement("button");
     kill.className = "btn";
