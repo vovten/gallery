@@ -231,15 +231,20 @@ def too_heavy(size, dur):
 
 def heavy_file(path):
     """Тяжёлый ли файл — по размеру и длительности из базы."""
+    return heavy_info(path)[0]
+
+
+def heavy_info(path):
+    """(тяжёлый ли, длительность) по записи в базе. Длительность 0 — неизвестна."""
     try:
         with db() as conn:
             row = conn.execute("SELECT size, dur FROM photos WHERE path = ?",
                                (path,)).fetchone()
     except Exception:  # noqa: BLE001
-        return False
+        return False, 0.0
     if not row:
-        return False
-    return too_heavy(row["size"], row["dur"])
+        return False, 0.0
+    return too_heavy(row["size"], row["dur"]), float(row["dur"] or 0.0)
 
 
 def _proxy_sw(path, tmp):
@@ -474,6 +479,61 @@ def video_fix_start(path):
     return "running"
 
 
+# Клиент, открывший тяжёлый ролик, получает оригинал и встаёт насмерть: канал
+# занят целиком, буфер не набирается, «крутилка» висит до бесконечности. Короткий
+# ролик мы успеваем перекодировать, пока клиент ждёт первый кадр, — и тогда первый
+# же запрос уходит уже лёгкой копией.
+# Ждём не дольше семи секунд: клиент бросает запрос по таймауту чтения, и
+# ответ, который придёт позже, до плеера уже не дойдёт.
+FIX_WAIT_MAX = 7.0
+# Сколько живых запросов ждут копию прямо сейчас. Фоновой грелке это важно: её
+# пережатие занимает единственный семафор, и запрос человека стоял бы в очереди
+# за десятком роликов, которые никто не просил.
+HOT = {"n": 0}
+
+
+def fix_wait_seconds(dur):
+    """Сколько ждать лёгкую копию: короткий ролик пережимается быстрее, чем играет."""
+    if not dur or dur <= 0 or dur > 120:
+        # Минутный 4K на двух ядрах пережимается минутами — ждать бессмысленно,
+        # такой ролик отдаём как есть, копия доедет в фоне.
+        return 0.0
+    # Пережатие 720p на NAS идёт примерно вдвое быстрее реального времени, плюс
+    # полторы секунды на запуск ffmpeg и запись файла.
+    estimate = 1.5 + dur * 0.6
+    if estimate > FIX_WAIT_MAX:
+        # Заведомо не успеет: ждать семь секунд впустую — значит задерживать
+        # первый кадр на пустом месте. Пережатие запускаем и отдаём оригинал.
+        return 0.5
+    return estimate
+
+
+def video_fix_wait(path, limit):
+    """Ждать готовой копии не дольше limit секунд. True — копия есть."""
+    if proxy_ready(path):
+        return True
+    if limit <= 0:
+        return False
+    with FIX_LOCK:
+        HOT["n"] += 1
+    try:
+        video_fix_start(path)
+        # Ждём именно файл, а не поток: пережатие идёт под общим семафором, и
+        # «running» может значить, что ролик ещё стоит в очереди за чужим.
+        deadline = time.time() + limit
+        while time.time() < deadline:
+            if proxy_ready(path):
+                return True
+            with FIX_LOCK:
+                if FIX.get(path) == "fail":
+                    return False
+            time.sleep(0.25)
+        return proxy_ready(path)
+    finally:
+        with FIX_LOCK:
+            HOT["n"] -= 1
+
+
 LIGHT = {"running": False, "done": 0, "fail": 0, "total": 0}
 
 
@@ -510,6 +570,13 @@ def warm_light():
         for i, path in enumerate(todo, 1):
             if not os.path.isfile(path) or proxy_ready(path):
                 continue
+            # Живой запрос важнее фона: пока кто-то ждёт копию, грелку не пускаем,
+            # иначе его ролик встанет в очередь за всем списком.
+            for _ in range(120):
+                with FIX_LOCK:
+                    if HOT["n"] == 0:
+                        break
+                time.sleep(0.5)
             with FIX_SEM:
                 ok = make_proxy(path)
             if ok:
