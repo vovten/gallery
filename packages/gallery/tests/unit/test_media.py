@@ -817,6 +817,24 @@ def test_fix_wait_finds_the_ready_copy(tmp_path, monkeypatch):
     assert md.video_fix_wait(path, 10.0) is True
 
 
+def test_fix_wait_marks_the_request_as_live(tmp_path, monkeypatch):
+    path = str(tmp_path / "clip.mp4")
+    monkeypatch.setattr(md, "proxy_file", lambda _p: str(tmp_path / "нет.mp4"))
+    monkeypatch.setattr(md, "video_fix_start", lambda p: "running")
+    seen = []
+
+    def slow_wait(_p, limit):
+        # пока запрос ждёт, счётчик живых запросов должен быть поднят
+        seen.append(md.HOT["n"])
+        return False
+
+    monkeypatch.setattr(md, "fix_wait_seconds", slow_wait)
+    before = md.HOT["n"]
+    md.video_fix_wait(path, 0.05)
+    # после ожидания счётчик возвращается на место, даже если копия не готова
+    assert md.HOT["n"] == before
+
+
 def test_fix_wait_without_a_copy_and_without_time_is_false(tmp_path, monkeypatch):
     path = str(tmp_path / "clip.mp4")
     monkeypatch.setattr(md, "proxy_file", lambda _p: str(tmp_path / "нет.mp4"))

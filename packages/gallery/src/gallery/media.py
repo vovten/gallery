@@ -486,6 +486,10 @@ def video_fix_start(path):
 # Ждём не дольше семи секунд: клиент бросает запрос по таймауту чтения, и
 # ответ, который придёт позже, до плеера уже не дойдёт.
 FIX_WAIT_MAX = 7.0
+# Сколько живых запросов ждут копию прямо сейчас. Фоновой грелке это важно: её
+# пережатие занимает единственный семафор, и запрос человека стоял бы в очереди
+# за десятком роликов, которые никто не просил.
+HOT = {"n": 0}
 
 
 def fix_wait_seconds(dur):
@@ -505,18 +509,24 @@ def video_fix_wait(path, limit):
         return True
     if limit <= 0:
         return False
-    video_fix_start(path)
-    # Ждём именно файл, а не поток: пережатие идёт под общим семафором, и
-    # «running» может значить, что ролик ещё стоит в очереди за чужим.
-    deadline = time.time() + limit
-    while time.time() < deadline:
-        if proxy_ready(path):
-            return True
+    with FIX_LOCK:
+        HOT["n"] += 1
+    try:
+        video_fix_start(path)
+        # Ждём именно файл, а не поток: пережатие идёт под общим семафором, и
+        # «running» может значить, что ролик ещё стоит в очереди за чужим.
+        deadline = time.time() + limit
+        while time.time() < deadline:
+            if proxy_ready(path):
+                return True
+            with FIX_LOCK:
+                if FIX.get(path) == "fail":
+                    return False
+            time.sleep(0.25)
+        return proxy_ready(path)
+    finally:
         with FIX_LOCK:
-            if FIX.get(path) == "fail":
-                return False
-        time.sleep(0.25)
-    return proxy_ready(path)
+            HOT["n"] -= 1
 
 
 LIGHT = {"running": False, "done": 0, "fail": 0, "total": 0}
@@ -555,6 +565,13 @@ def warm_light():
         for i, path in enumerate(todo, 1):
             if not os.path.isfile(path) or proxy_ready(path):
                 continue
+            # Живой запрос важнее фона: пока кто-то ждёт копию, грелку не пускаем,
+            # иначе его ролик встанет в очередь за всем списком.
+            for _ in range(120):
+                with FIX_LOCK:
+                    if HOT["n"] == 0:
+                        break
+                time.sleep(0.5)
             with FIX_SEM:
                 ok = make_proxy(path)
             if ok:
