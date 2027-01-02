@@ -26,7 +26,7 @@
     scanAtRow: document.getElementById("scanAtRow"),
     scanNow: document.getElementById("scanNow"),
     scanLast: document.getElementById("scanLast"),
-    facesBtn: document.getElementById("facesBtn"),
+    facesBtn: document.querySelector('.admintab[data-tab="faces"]'),
     facesPane: document.getElementById("facespane"),
     facesStat: document.getElementById("facesStat"),
     facesSearch: document.getElementById("facesSearch"),
@@ -41,12 +41,18 @@
     facesMerge: document.getElementById("facesMerge"),
     faceBusy: document.getElementById("faceBusy"),
     facesPickCancel: document.getElementById("facesPickCancel"),
-    datesBtn: document.getElementById("datesBtn"),
+    tabs: document.getElementById("admintabs"),
+    editbar: document.getElementById("editbar"),
+    editBack: document.getElementById("editBack"),
+    editWho: document.getElementById("editWho"),
+    usersPane: document.getElementById("userspane"),
+    settingsPane: document.getElementById("settingspane"),
+    datesBtn: document.querySelector('.admintab[data-tab="dates"]'),
     datesPane: document.getElementById("datespane"),
     datesList: document.getElementById("datesList"),
     datesStat: document.getElementById("datesStat"),
     datesReload: document.getElementById("datesReload"),
-    trashBtn: document.getElementById("trashBtn"),
+    trashBtn: document.querySelector('.admintab[data-tab="trash"]'),
     trashPane: document.getElementById("trashpane"),
     trashStat: document.getElementById("trashStat"),
     trashSearch: document.getElementById("trashSearch"),
@@ -61,6 +67,8 @@
   };
 
   var state = {
+    // Одна вкладка за раз, как в телефоне: "users" | "faces" | "trash" | "dates" | "settings"
+    tab: "users",
     dates: false,
     users: [],
     allRoots: [],
@@ -191,6 +199,7 @@
     }
     el.me.textContent = d.user.username;
     state.allRoots = d.all_roots || [];
+    setTab("users");
     loadUsers();
     loadSettings();
     loadScanCfg();
@@ -527,11 +536,9 @@
   });
 
   el.newuser.addEventListener("click", function () {
-    // Панели «Люди на фото» и «Мусор» прячут редактор целиком. Если их не
-    // закрыть, форма нового пользователя создаётся, но остаётся невидимой —
-    // снаружи это выглядит как «кнопка не работает».
-    state.faces = false;
-    state.trash = false;
+    // Форма создания живёт на вкладке учёток: с другой вкладки она бы просто
+    // не показалась, и это выглядело бы как «кнопка не работает».
+    setTab("users");
     state.creating = true;
     state.selected = null;
     state.checked = {};
@@ -1117,21 +1124,41 @@
     return card;
   }
 
-  el.datesBtn.addEventListener("click", function () {
-    state.dates = !state.dates;
-    if (state.dates) { state.faces = false; state.trash = false; }
+  /**
+   * Переключение вкладок. Одна панель за раз, как в телефоне: раньше каждая
+   * кнопка была отдельным тумблером, и приходилось помнить, что открыто.
+   * Данные грузятся при первом заходе на вкладку, повторный заход не дёргает сервер.
+   */
+  function setTab(tab) {
+    state.tab = tab;
+    state.faces = tab === "faces";
+    state.trash = tab === "trash";
+    state.dates = tab === "dates";
+    Array.prototype.forEach.call(el.tabs.querySelectorAll(".admintab"), function (b) {
+      var on = b.getAttribute("data-tab") === tab;
+      b.classList.toggle("admintab--on", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
     render();
-    if (state.dates) { loadDates(); }
+    if (tab === "dates") { loadDates(); }
+    if (tab === "trash" && !state.trashLoaded.length) { loadTrash(true); }
+    if (tab === "faces" && !state.facesLoaded.length) { loadFaces(true); }
+  }
+
+  el.tabs.addEventListener("click", function (ev) {
+    var b = ev.target.closest(".admintab");
+    if (b) { setTab(b.getAttribute("data-tab")); }
   });
+
+  el.editBack.addEventListener("click", function () {
+    state.selected = null;
+    state.creating = false;
+    state.notice = null;
+    render();
+  });
+
 
   el.datesReload.addEventListener("click", function () { loadDates(); });
-
-  el.trashBtn.addEventListener("click", function () {
-    state.trash = !state.trash;
-    if (state.trash) { state.faces = false; state.dates = false; }
-    render();
-    if (state.trash && !state.trashLoaded.length) { loadTrash(true); }
-  });
 
   el.trashMore.addEventListener("click", function () { loadTrash(false); });
   el.trashView.addEventListener("change", function () { loadTrash(true); });
@@ -1176,13 +1203,6 @@
     trashTimer = setTimeout(function () { loadTrash(true); }, 300);
   });
 
-  el.facesBtn.addEventListener("click", function () {
-    state.faces = !state.faces;
-    if (state.faces) { state.trash = false; state.dates = false; }
-    render();
-    if (state.faces && !state.facesLoaded.length) { loadFaces(true); }
-  });
-
   el.facesMore.addEventListener("click", function () { loadFaces(false); });
 
   el.facesPickAll.addEventListener("click", function () {
@@ -1217,12 +1237,23 @@
   });
 
   function render() {
+    var users = state.tab === "users";
+    var card = users && (state.creating || state.selected !== null);
     renderList();
-    el.editor.hidden = state.faces || state.trash || state.dates;
-    el.facesPane.hidden = !state.faces;
-    el.trashPane.hidden = !state.trash;
-    el.datesPane.hidden = !state.dates;
-    renderEditor();
+    el.usersPane.hidden = !users || card;
+    el.editbar.hidden = !card;
+    el.editor.hidden = !card;
+    el.settingsPane.hidden = state.tab !== "settings";
+    el.facesPane.hidden = state.tab !== "faces";
+    el.trashPane.hidden = state.tab !== "trash";
+    el.datesPane.hidden = state.tab !== "dates";
+    if (card) {
+      renderEditor();
+      var u = state.creating ? null : findUser(state.selected);
+      el.editWho.textContent = state.creating
+        ? "Новый пользователь"
+        : (u ? userTitle(u) : "");
+    }
   }
 
   /** Как зовут человека: имя и фамилия, логин — только если имени нет. */
@@ -1287,8 +1318,6 @@
       b.appendChild(dot);
 
       b.addEventListener("click", function () {
-        state.faces = false;
-        state.trash = false;
         state.creating = false;
         state.selected = u.id;
         state.userTab = "general";

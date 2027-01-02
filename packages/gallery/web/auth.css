@@ -123,13 +123,74 @@ body.admin { display: block; padding: 0; }
 .admintop__title { font-size: 16px; font-weight: 650; margin-right: auto; }
 .admintop__user { font-size: 13px; color: var(--muted); }
 
+/* Одна колонка, как в телефоне: вкладки сверху, под ними одна панель.
+   Двухколоночная сетка с длинным списком слева и была той «кашей». */
 .adminwrap {
-  display: grid;
-  grid-template-columns: 260px 1fr;
-  gap: 18px;
-  padding: 18px 20px 40px;
-  max-width: 1180px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 20px 40px;
+  max-width: 1100px;
 }
+
+.admintabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  padding: 10px 0;
+  margin: -10px 0 0;
+  background: var(--bg, #0d0f14);
+}
+.admintab {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 6px 15px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.admintab:hover { color: var(--text); }
+.admintab--on {
+  background: rgba(91, 141, 255, .16);
+  border-color: rgba(91, 141, 255, .55);
+  color: #d3e2ff;
+}
+
+.adminpane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.panehead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.panetitle { font-size: 19px; font-weight: 600; }
+.panehint { font-size: 13px; color: var(--muted); flex: 1 1 auto; min-width: 0; }
+.panehead .btn { flex: 0 0 auto; }
+
+/* Список учёток карточками: в широкой панели строки лучше читаются сеткой. */
+.usergrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+  gap: 8px;
+}
+
+/* Настройки разложены по группам-карточкам, а не одной простынёй. */
+.setcard {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.setcard .setrow { padding: 0; }
 
 .userlist {
   background: var(--panel);
@@ -570,8 +631,7 @@ body.admin { display: block; padding: 0; }
 .trash__train .faces__hint { flex: 1 1 220px; }
 
 @media (max-width: 760px) {
-  .adminwrap { grid-template-columns: 1fr; }
-  .grid2, .grid3 { grid-template-columns: 1fr; }
+  .usergrid, .grid2, .grid3 { grid-template-columns: 1fr; }
 }
 
 /* Родня: человек → кто он вам, у каждого пользователя своё */

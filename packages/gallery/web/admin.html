@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Админка · Фото</title>
-<link rel="stylesheet" href="/styles.css?v=1.50.0">
-<link rel="stylesheet" href="/auth.css?v=1.50.0">
+<link rel="stylesheet" href="/styles.css?v=1.51.16">
+<link rel="stylesheet" href="/auth.css?v=1.51.16">
 </head>
 <body class="admin">
 <header class="admintop">
   <a class="btn" href="/">← К фото</a>
-  <div class="admintop__title">Пользователи и доступы</div>
+  <div class="admintop__title">Администрирование</div>
   <span class="admintop__user" id="me"></span>
   <button class="btn iconbtn" id="logout" type="button" title="Выйти" aria-label="Выйти">
     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -22,156 +22,163 @@
 </header>
 
 <main class="adminwrap">
-  <aside class="userlist">
-    <div class="userlist__title">Пользователи</div>
-    <div id="userlist"></div>
-    <div class="sep"></div>
-    <button class="btn btn--primary" id="newuser" style="width:100%">+ Новый пользователь</button>
+  <!-- Вкладки те же, что в телефоне: экран открывается с одной из них, а не
+       с длинной колонки, где люди, мусор, даты и настройки свалены вместе. -->
+  <nav class="admintabs" id="admintabs" role="tablist">
+    <button class="admintab admintab--on" type="button" role="tab" data-tab="users">Учётки</button>
+    <button class="admintab" type="button" role="tab" data-tab="faces">Люди</button>
+    <button class="admintab" type="button" role="tab" data-tab="trash">Мусор</button>
+    <button class="admintab" type="button" role="tab" data-tab="dates">Даты</button>
+    <button class="admintab" type="button" role="tab" data-tab="settings">Настройки</button>
+  </nav>
 
-    <div class="sep"></div>
-    <div class="userlist__title">Люди на фото</div>
-    <button class="btn" id="facesBtn" style="width:100%">👤 Кластеры лиц и имена</button>
-    <div class="setrow">
-      <span class="setrow__name">Люди на фото</span>
-      <span class="infodot" role="button" tabindex="0"
-            data-i="Сгруппированные лица со всего архива. Имя, заданное здесь, станет подписью человека.">i</span>
+  <section id="userspane" class="adminpane">
+    <div class="panehead">
+      <div class="panetitle">Учётки</div>
+      <span class="panehint">Кому можно смотреть галерею и что именно</span>
+      <button class="btn btn--primary" id="newuser" type="button">+ Новый пользователь</button>
     </div>
-    <div class="sep"></div>
-    <div class="userlist__title">Мусор</div>
-    <button class="btn" id="trashBtn" style="width:100%">🚫 Разметить мусор</button>
-    <div class="setrow">
-      <span class="setrow__name">Мусор</span>
-      <span class="infodot" role="button" tabindex="0"
-            data-i="Ткните фото, которое не должно быть в галерее. По вашим отметкам алгоритм спрячет похожие.">i</span>
+    <div id="userlist" class="usergrid"></div>
+  </section>
+
+  <div id="editbar" class="panehead" hidden>
+    <button class="btn" id="editBack" type="button">← К списку</button>
+    <span class="panehint" id="editWho"></span>
+  </div>
+
+  <section id="editor" class="adminpane" hidden>
+    <div class="notice">Выберите пользователя или создайте нового.</div>
+  </section>
+
+  <section id="settingspane" class="adminpane" hidden>
+    <div class="panehead">
+      <div class="panetitle">Настройки</div>
+      <span class="panehint">Действуют на всю галерею</span>
     </div>
-    <div class="sep"></div>
-    <div class="userlist__title">Даты</div>
-    <button class="btn" id="datesBtn" style="width:100%">📅 Даты в папках</button>
-    <div class="setrow">
-      <span class="setrow__name">Даты</span>
-      <span class="infodot" role="button" tabindex="0"
-            data-i="Папки, где дата снимков похожа на ошибку: в имени папки написана другая дата или вся папка стоит на 1 января. Дату можно поставить всей папке сразу — время суток у каждого снимка сохранится, файлы не меняются.">i</span>
-    </div>
-    <div class="sep"></div>
-    <div class="userlist__title">Настройки</div>
 
     <!-- Пояснения живут в пиктограммке «i»: абзацы серого текста превращали
          панель в справку и выталкивали поля за экран. -->
-    <div class="setrow">
-      <span class="setrow__name">Поиск</span>
-      <span class="infodot" role="button" tabindex="0"
-            data-i="Сколько ждать после последней буквы, прежде чем начать поиск. Действует на всех.">i</span>
-    </div>
-    <div class="formrow">
-      <div class="field">
-        <label class="field__label" for="delayInput">Поиск после паузы, мс</label>
-        <input class="input" id="delayInput" type="number" min="300" max="5000" step="100" value="1200">
+    <div class="setcard">
+      <div class="setrow">
+        <span class="setrow__name">Поиск</span>
+        <span class="infodot" role="button" tabindex="0"
+              data-i="Сколько ждать после последней буквы, прежде чем начать поиск. Действует на всех.">i</span>
+      </div>
+      <div class="formrow">
+        <div class="field">
+          <label class="field__label" for="delayInput">Поиск после паузы, мс</label>
+          <input class="input" id="delayInput" type="number" min="300" max="5000" step="100" value="1200">
+        </div>
       </div>
     </div>
 
-    <div class="setrow">
-      <span class="setrow__name">Полное сканирование</span>
-      <span class="infodot" role="button" tabindex="0"
-            data-i="Скан обходит все фото-корни, подхватывает новые файлы и убирает записи удалённых. Идёт фоном, галерея в это время работает.">i</span>
-    </div>
-    <div class="formrow">
-      <div class="field">
-        <label class="field__label" for="scanMode">Когда</label>
-        <select class="input" id="scanMode">
-          <option value="off">не сканировать</option>
-          <option value="interval">каждые несколько часов</option>
-          <option value="daily">раз в сутки в заданное время</option>
-        </select>
+    <div class="setcard">
+      <div class="setrow">
+        <span class="setrow__name">Полное сканирование</span>
+        <span class="infodot" role="button" tabindex="0"
+              data-i="Скан обходит все фото-корни, подхватывает новые файлы и убирает записи удалённых. Идёт фоном, галерея в это время работает.">i</span>
       </div>
-    </div>
-    <div class="formrow" id="scanEveryRow">
-      <div class="field">
-        <label class="field__label" for="scanEvery">Частота</label>
-        <select class="input" id="scanEvery">
-          <option value="1800">каждые 30 минут</option>
-          <option value="3600">каждый час</option>
-          <option value="10800">каждые 3 часа</option>
-          <option value="21600">каждые 6 часов</option>
-          <option value="43200">каждые 12 часов</option>
-          <option value="86400">раз в сутки</option>
-        </select>
+      <div class="formrow">
+        <div class="field">
+          <label class="field__label" for="scanMode">Когда</label>
+          <select class="input" id="scanMode">
+            <option value="off">не сканировать</option>
+            <option value="interval">каждые несколько часов</option>
+            <option value="daily">раз в сутки в заданное время</option>
+          </select>
+        </div>
       </div>
-    </div>
-    <div class="formrow" id="scanAtRow" hidden>
-      <div class="field">
-        <label class="field__label" for="scanAt">Время</label>
-        <input class="input" id="scanAt" type="time" value="04:00">
+      <div class="formrow" id="scanEveryRow">
+        <div class="field">
+          <label class="field__label" for="scanEvery">Частота</label>
+          <select class="input" id="scanEvery">
+            <option value="1800">каждые 30 минут</option>
+            <option value="3600">каждый час</option>
+            <option value="10800">каждые 3 часа</option>
+            <option value="21600">каждые 6 часов</option>
+            <option value="43200">каждые 12 часов</option>
+            <option value="86400">раз в сутки</option>
+          </select>
+        </div>
       </div>
+      <div class="formrow" id="scanAtRow" hidden>
+        <div class="field">
+          <label class="field__label" for="scanAt">Время</label>
+          <input class="input" id="scanAt" type="time" value="04:00">
+        </div>
+      </div>
+      <div class="formrow">
+        <button class="btn" id="scanNow" type="button">🔍 Сканировать сейчас</button>
+      </div>
+      <div class="hint" id="scanLast"></div>
     </div>
-    <button class="btn" id="scanNow" type="button" style="width:100%">🔍 Сканировать сейчас</button>
-    <div class="hint" id="scanLast"></div>
 
-    <div class="setrow">
-      <label class="switch" for="hideDocs" style="margin:0">
-        <input type="checkbox" id="hideDocs">
-        <span class="switch__track"><span class="switch__thumb"></span></span>
-        <span class="switch__text">Скрыть документы</span>
-      </label>
-      <span class="infodot" role="button" tabindex="0"
-            data-i="Скрываются сканы и фото бумаг: квитанции, бланки, схемы, распечатки. Порог задаёт, насколько уверенно модель должна распознать документ.">i</span>
-    </div>
-    <div class="formrow">
-      <div class="field">
-        <label class="field__label" for="docsThr">Порог</label>
-        <input class="input" id="docsThr" type="number" min="-1" max="1" step="0.01" value="0.90">
+    <div class="setcard">
+      <div class="setrow">
+        <label class="switch" for="hideDocs" style="margin:0">
+          <input type="checkbox" id="hideDocs">
+          <span class="switch__track"><span class="switch__thumb"></span></span>
+          <span class="switch__text">Скрыть документы</span>
+        </label>
+        <span class="infodot" role="button" tabindex="0"
+              data-i="Скрываются сканы и фото бумаг: квитанции, бланки, схемы, распечатки. Порог задаёт, насколько уверенно модель должна распознать документ.">i</span>
       </div>
+      <div class="formrow">
+        <div class="field">
+          <label class="field__label" for="docsThr">Порог</label>
+          <input class="input" id="docsThr" type="number" min="-1" max="1" step="0.01" value="0.90">
+        </div>
+      </div>
+      <div class="hint" id="docsStat"></div>
     </div>
-    <div class="hint" id="docsStat"></div>
 
-    <div class="setrow">
-      <span class="setrow__name">Очистка корзины</span>
-      <span class="infodot" role="button" tabindex="0"
-            data-i="Удалённые фото лежат в корзине на сервере. Здесь задаётся, когда её чистить и сколько дней хранить файлы: старые удаляются безвозвратно, свежие остаются.">i</span>
-    </div>
-    <div class="formrow">
-      <div class="field">
-        <label class="field__label" for="trashMode">Когда</label>
-        <select class="input" id="trashMode">
-          <option value="off">не чистить</option>
-          <option value="interval">каждые несколько часов</option>
-          <option value="daily">раз в сутки в заданное время</option>
-        </select>
+    <div class="setcard">
+      <div class="setrow">
+        <span class="setrow__name">Очистка корзины</span>
+        <span class="infodot" role="button" tabindex="0"
+              data-i="Удалённые фото лежат в корзине на сервере. Здесь задаётся, когда её чистить и сколько дней хранить файлы: старые удаляются безвозвратно, свежие остаются.">i</span>
       </div>
-    </div>
-    <div class="formrow" id="trashEveryRow" hidden>
-      <div class="field">
-        <label class="field__label" for="trashEvery">Частота</label>
-        <select class="input" id="trashEvery">
-          <option value="3600">каждый час</option>
-          <option value="10800">каждые 3 часа</option>
-          <option value="86400">раз в сутки</option>
-          <option value="604800">раз в неделю</option>
-        </select>
+      <div class="formrow">
+        <div class="field">
+          <label class="field__label" for="trashMode">Когда</label>
+          <select class="input" id="trashMode">
+            <option value="off">не чистить</option>
+            <option value="interval">каждые несколько часов</option>
+            <option value="daily">раз в сутки в заданное время</option>
+          </select>
+        </div>
       </div>
-    </div>
-    <div class="formrow" id="trashAtRow" hidden>
-      <div class="field">
-        <label class="field__label" for="trashAt">Время</label>
-        <input class="input" id="trashAt" type="time" value="05:00">
+      <div class="formrow" id="trashEveryRow" hidden>
+        <div class="field">
+          <label class="field__label" for="trashEvery">Частота</label>
+          <select class="input" id="trashEvery">
+            <option value="3600">каждый час</option>
+            <option value="10800">каждые 3 часа</option>
+            <option value="86400">раз в сутки</option>
+            <option value="604800">раз в неделю</option>
+          </select>
+        </div>
       </div>
-    </div>
-    <div class="formrow">
-      <div class="field">
-        <label class="field__label" for="trashDays">Хранить, дней</label>
-        <input class="input" id="trashDays" type="number" min="1" max="3650" step="1" value="30">
+      <div class="formrow" id="trashAtRow" hidden>
+        <div class="field">
+          <label class="field__label" for="trashAt">Время</label>
+          <input class="input" id="trashAt" type="time" value="05:00">
+        </div>
       </div>
+      <div class="formrow">
+        <div class="field">
+          <label class="field__label" for="trashDays">Хранить, дней</label>
+          <input class="input" id="trashDays" type="number" min="1" max="3650" step="1" value="30">
+        </div>
+      </div>
+      <div class="hint" id="trashLast"></div>
     </div>
-    <div class="hint" id="trashLast"></div>
-  </aside>
-
-  <section id="editor">
-    <div class="notice">Выберите пользователя слева или создайте нового.</div>
   </section>
 
-  <section id="trashpane" hidden>
-    <div class="faces__head">
-      <div class="faces__title">Мусор</div>
-      <div class="faces__stat" id="trashStat"></div>
+  <section id="trashpane" class="adminpane" hidden>
+    <div class="panehead">
+      <div class="panetitle">Мусор</div>
+      <span class="panehint" id="trashStat"></span>
     </div>
     <div class="faces__bar">
       <input class="input" id="trashSearch" type="search" placeholder="Найти по имени файла">
@@ -207,24 +214,24 @@
     <div class="faces__more"><button class="btn" id="trashMore" hidden>Показать ещё</button></div>
   </section>
 
-  <section id="datespane" hidden>
-    <div class="faces__head">
-      <div class="faces__title">Даты в папках</div>
-      <div class="faces__stat" id="datesStat"></div>
+  <section id="datespane" class="adminpane" hidden>
+    <div class="panehead">
+      <div class="panetitle">Даты в папках</div>
+      <span class="panehint" id="datesStat"></span>
+      <button class="btn" id="datesReload" type="button">Пересчитать</button>
     </div>
     <div class="faces__bar">
       <span class="faces__hint">Дата ставится всей папке сразу. Время суток у каждого
         снимка остаётся своё, файлы не меняются — правку можно снять в просмотрщике
         кнопкой «Дата из файла».</span>
-      <button class="btn" id="datesReload" type="button">Пересчитать</button>
     </div>
     <div id="datesList"></div>
   </section>
 
-  <section id="facespane" hidden>
-    <div class="faces__head">
-      <div class="faces__title">Люди на фото</div>
-      <div class="faces__stat" id="facesStat"></div>
+  <section id="facespane" class="adminpane" hidden>
+    <div class="panehead">
+      <div class="panetitle">Люди на фото</div>
+      <span class="panehint" id="facesStat"></span>
     </div>
     <div class="faces__bar">
       <input class="input" id="facesSearch" type="search" placeholder="Найти по имени">
@@ -251,6 +258,6 @@
 </main>
 
 <div class="infopop" id="infoPop" hidden></div>
-<script src="/admin.js?v=1.50.0"></script>
+<script src="/admin.js?v=1.51.16"></script>
 </body>
 </html>
